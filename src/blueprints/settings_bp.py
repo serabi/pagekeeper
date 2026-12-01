@@ -12,7 +12,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 
 from src.api.kosync_auth import _is_private_ip
 from src.blueprints.helpers import get_container, get_database_service
-from src.utils.config_loader import load_settings, validate_timezone
+from src.utils.config_loader import PAIRING_ONLY_SETTINGS, load_settings, validate_timezone
 from src.utils.logging_utils import redact_log_secrets
 from src.utils.secret_settings import SECRET_SETTING_KEYS
 from src.version import APP_VERSION, get_update_status
@@ -84,7 +84,7 @@ TEXT_SETTING_KEYS = {
     for field in ("LABEL", "LIBRARY_ID", "POLL_MODE", "POLL_SECONDS", "SHELF_NAME", "USER")
 } | {
     f"{prefix}_HEADER_URL_MODE" for prefix in ("ABS", "STORYTELLER", "GRIMMORY", "GRIMMORY_2", "CWA")
-} | URL_SETTING_KEYS | (SECRET_SETTING_KEYS - {"LIBBY_IDENTITY_TOKEN", "LIBBY_SYNC_TOKEN"})
+} | URL_SETTING_KEYS | (SECRET_SETTING_KEYS - PAIRING_ONLY_SETTINGS)
 
 CONNECTION_CREDENTIALS = {
     "ABS_SERVER": ("ABS_KEY",),

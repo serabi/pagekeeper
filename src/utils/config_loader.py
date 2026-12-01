@@ -123,6 +123,9 @@ ALL_SETTINGS = [
 ]
 
 # Default values
+# Written only by Libby pairing, so a blank stored value means the user removed access.
+PAIRING_ONLY_SETTINGS = {"LIBBY_IDENTITY_TOKEN", "LIBBY_SYNC_TOKEN"}
+
 DEFAULT_CONFIG = {
     "TZ": "America/New_York",
     "LOG_LEVEL": "INFO",
@@ -321,7 +324,7 @@ class ConfigLoader:
                     continue
 
                 # Preserve existing non-empty env vars when DB value is blank.
-                if val_str != "":
+                if val_str != "" or key in PAIRING_ONLY_SETTINGS:
                     os.environ[key] = val_str
                 else:
                     existing_env = os.environ.get(key, "")
