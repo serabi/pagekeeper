@@ -558,6 +558,8 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 
 /* ─── Libby pairing ─── */
+var libbyRequestId = 0;
+
 function libbyConnect(btn) {
     var input = document.getElementById('libby_setup_code');
     libbyRequest(btn, '/api/libby/connect', { code: input.value.trim() }, input);
@@ -596,22 +598,35 @@ function showLibbyStatus(data) {
 }
 
 async function libbyRequest(btn, url, data, input) {
-    if (btn) btn.disabled = true;
+    if (btn && btn.getAttribute('aria-disabled') === 'true') return;
+    var requestId = ++libbyRequestId;
+    var buttons = btn ? document.querySelectorAll('#panel-libby button') : [];
+    if (btn) {
+        buttons.forEach(function(button) { button.setAttribute('aria-disabled', 'true'); });
+        document.getElementById('libby_connect_result').textContent = {
+            '/api/libby/connect': 'Connecting to Libby…',
+            '/api/libby/status': 'Refreshing shelf…',
+            '/api/libby/positions/remove': 'Removing browser access…',
+            '/api/libby/disconnect': 'Disconnecting Libby…'
+        }[url];
+    }
     try {
         var options = btn ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data || {}) } : {};
         var response = await fetch(url, options);
         var result = await response.json();
+        if (requestId !== libbyRequestId) return;
         if (input && result.success) input.value = '';
         showLibbyStatus(result);
     } catch {
-        showLibbyStatus({ success: false });
+        if (requestId === libbyRequestId) showLibbyStatus({ success: false });
     } finally {
-        if (btn) btn.disabled = false;
+        buttons.forEach(function(button) { button.removeAttribute('aria-disabled'); });
     }
 }
 
 function libbyDisconnect(btn) {
+    if (btn.getAttribute('aria-disabled') === 'true') return;
     PKModal.confirm({
         title: 'Disconnect Libby',
         message: 'PageKeeper will forget the saved credentials and ask Libby to revoke its setup-code connection.',

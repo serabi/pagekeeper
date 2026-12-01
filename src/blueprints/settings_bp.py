@@ -480,9 +480,8 @@ def libby_status():
     if not dashboard_admin_allowed():
         return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
     poller = get_container().libby_sync_client()
-    if request.method == "POST":
-        poller.fetch_bulk_state(force=True)
-    return jsonify({"success": True, **_libby_status(poller)})
+    result = poller.refresh_shelf() if request.method == "POST" else {"success": True}
+    return jsonify({**result, **_libby_status(poller)})
 
 
 @settings_bp.route("/api/libby/positions/remove", methods=["POST"])
