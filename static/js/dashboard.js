@@ -412,9 +412,11 @@ function retryTranscription(bookId, btn) {
 }
 
 function cancelTranscription(bookId, btn) {
+    const title = document.querySelector(`.book-card[data-book-id="${CSS.escape(String(bookId))}"] .book-title`);
+    const name = title ? '"' + title.textContent.replace(/\s+/g, ' ').trim() + '"' : 'This book';
     PKModal.confirm({
         title: 'Cancel transcription?',
-        message: 'The book stays in PageKeeper. Starting transcription again will process the audio from the beginning.',
+        message: name + ' stays in PageKeeper and keeps any earlier alignment. Saved transcription progress is discarded, so starting again begins from the first audio part.',
         confirmLabel: 'Cancel transcription',
         onConfirm: () => updateTranscriptionJob('/api/cancel-transcription/', bookId, btn)
     });
