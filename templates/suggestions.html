@@ -84,6 +84,15 @@
             </div>
         </header>
         <p class="pairings-status" id="rescan-status" role="status" aria-live="polite"></p>
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-messages mb-16">
+            {% for category, msg in messages %}
+            <div class="flash flash-{{ category }} flash-msg-container" role="status">{{ msg }}</div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% endwith %}
 
         {% if libby_items %}
         <section aria-labelledby="libby-inbox-heading">
@@ -93,6 +102,7 @@
                 <li>
                     <strong>{{ title or "Untitled loan" }}</strong>{% if author %} · {{ author }}{% endif %}
                     <form action="{{ url_for('matching.review_libby_suggestion', suggestion_id=id) }}" method="post">
+                        {% if request.args.get('unlinked') == '1' %}<input type="hidden" name="unlinked" value="1">{% endif %}
                         {% if source == 'libby_hold' %}
                         <button class="btn" name="action" value="add">Add to Want to Read</button>
                         <button class="btn" name="action" value="dismiss_hold">Dismiss</button>

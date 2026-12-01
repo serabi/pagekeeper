@@ -967,6 +967,8 @@ def review_libby_suggestion(suggestion_id):
         updated = False
     if not updated:
         flash("That Libby item could not be updated. Refresh the inbox and try again.", "error")
+    if request.form.get("unlinked") == "1":
+        return redirect(url_for("matching.suggestions", unlinked="1"))
     return redirect(url_for("matching.suggestions"))
 
 

@@ -113,6 +113,12 @@ def test_libby_pair_match_progress_return_and_reconnect(flask_app, db, monkeypat
         hold = inbox.select_one('button[value=add]').find_parent("form")
         assert web.post(hold["action"], data={"action": "add"}).status_code == 302
         assert [item.title for item in db.get_tbr_items()] == ["Hold Fixture"]
+        unlinked_form = BeautifulSoup(web.get("/suggestions?unlinked=1").data, "html.parser").select_one(
+            "button[value=match]").find_parent("form")
+        hidden = {field["name"]: field["value"] for field in unlinked_form.select("input[type=hidden]")}
+        failed = web.post(unlinked_form["action"], data={**hidden, "action": "match"})
+        assert failed.headers["Location"].endswith("unlinked=1")
+        assert "could not be updated" in web.get(failed.headers["Location"]).get_data(as_text=True)
 
         progress = web.post("/api/libby/connect", json={"token": VALID_TOKEN}).get_json()
         assert "Reading progress fetched" in progress["positions"]
