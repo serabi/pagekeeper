@@ -265,8 +265,9 @@ class TestReadingServiceMarkComplete:
 
         client = Mock()
         client.is_configured.return_value = True
+        libby = Mock()
         container = Mock()
-        container.sync_clients.return_value = {"Storyteller": client}
+        container.sync_clients.return_value = {"Storyteller": client, "Libby": libby}
 
         svc = ReadingService(db)
         svc.status_machine = Mock()
@@ -280,4 +281,5 @@ class TestReadingServiceMarkComplete:
 
         assert result["success"] is True
         client.update_progress.assert_called_once()
+        libby.update_progress.assert_not_called()
         db.save_state.assert_called_once()
