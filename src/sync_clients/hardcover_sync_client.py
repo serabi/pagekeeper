@@ -16,6 +16,7 @@ from src.services.hardcover_service import (
     HC_PAUSED,
     HC_READ,
     HC_WANT_TO_READ,
+    LIBBY_PROGRESS_CEILING,
     PROGRESS_COMPLETE_THRESHOLD,
     PROGRESS_START_THRESHOLD,
     uses_hardcover_audio_progress,
@@ -171,6 +172,8 @@ class HardcoverSyncClient(SyncClient):
             return SyncResult(None, False)
 
         percentage = request.locator_result.percentage
+        if request.from_libby:
+            percentage = min(percentage, LIBBY_PROGRESS_CEILING)
 
         hardcover_details = self.database_service.get_hardcover_details(book.id)
         if not hardcover_details or not hardcover_details.hardcover_book_id:
@@ -230,6 +233,8 @@ class HardcoverSyncClient(SyncClient):
         else:
             page_num = max(1, min(int(total_pages * percentage), total_pages))
 
+        if request.from_libby:
+            page_num = min(page_num, total_pages - 1)
         is_finished = percentage > PROGRESS_COMPLETE_THRESHOLD or (total_pages > 0 and page_num == total_pages)
         if is_finished and total_pages > 0:
             page_num = total_pages

@@ -37,6 +37,7 @@ class UpdateProgressRequest:
     txt: str | None = None
     # can be percentage or timestamp (ABS)
     previous_location: float | None = None
+    from_libby: bool = False
 
 
 @dataclass
