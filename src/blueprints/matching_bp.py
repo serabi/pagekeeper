@@ -986,7 +986,8 @@ def suggestions():
         pairings = _group_detected_pairings(active_detected)
         total_detected = database_service.get_detected_book_count()
         libby_items, libby_books = [], {}
-        if hasattr(container, "libby_client") and container.libby_client().is_configured() is True:
+        libby_configured = hasattr(container, "libby_client") and container.libby_client().is_configured() is True
+        if libby_configured:
             libby_items, libby_books = container.libby_service().review_items(include_unlinked=request.args.get("unlinked") == "1")
         return render_template(
             "suggestions.html",
@@ -996,7 +997,7 @@ def suggestions():
             pairings=pairings,
             pairing_count=len(pairings),
             has_detected_history=isinstance(total_detected, int) and total_detected > 0,
-            progress_sources_configured=_progress_sources_configured(container),
+            progress_sources_configured=libby_configured or _progress_sources_configured(container),
         )
 
     raw_suggestions = database_service.get_all_actionable_suggestions()

@@ -340,6 +340,12 @@ def test_currently_reading_empty_states_use_existing_configuration(client, mock_
     unconfigured = client.get("/suggestions").get_data(as_text=True)
     assert "Connect a reading source" in unconfigured
 
+    mock_container.mock_libby_client.is_configured.return_value = True
+    mock_container.mock_libby_service.review_items.return_value = ([], {})
+    libby_only = client.get("/suggestions").get_data(as_text=True)
+    assert "Nothing found yet" in libby_only
+    mock_container.mock_libby_client.is_configured.return_value = False
+
     db.get_detected_book_count.return_value = 3
     resolved = client.get("/suggestions").get_data(as_text=True)
     assert "All caught up" in resolved
