@@ -36,7 +36,8 @@ def audio_pipeline(tmp_path, monkeypatch):
 
     monkeypatch.setattr("src.utils.transcriber.requests.get", download)
     monkeypatch.setattr(AudioTranscriber, "CHUNK_SECONDS", 3)
-    provider = Mock(spec=["transcribe"])
+    provider = Mock(spec=["transcribe", "get_name"])
+    provider.get_name.return_value = "LocalWhisper (base)"
     monkeypatch.setattr("src.utils.transcriber.get_transcription_provider", lambda: provider)
     return lambda: AudioTranscriber(tmp_path, Mock(), Mock()), audio, provider, downloads
 
@@ -159,3 +160,49 @@ def test_low_space_during_decode_stops_owned_process(audio_pipeline, monkeypatch
     with pytest.raises(TranscriptionInterrupted, match="Free up disk space"):
         make_transcriber()._run_ffmpeg(["-i", "input", str(tmp_path / "output.wav")], Mock())
     process.kill.assert_called_once()
+
+
+def test_saved_chunks_are_dropped_when_backend_or_audio_changes(audio_pipeline, monkeypatch):
+    make_transcriber, audio, provider, downloads = audio_pipeline
+    audio = audio[1:2]
+    provider.transcribe.side_effect = [[{"start": 0, "end": 1, "text": "base"}], TimeoutError()]
+    with pytest.raises(TranscriptionInterrupted):
+        make_transcriber().process_audio("book-42", audio)
+
+    provider.get_name.return_value = "Deepgram (nova-2)"
+    provider.transcribe.side_effect = [[{"start": 0, "end": 1, "text": "nova"}], TimeoutError()]
+    with pytest.raises(TranscriptionInterrupted):
+        make_transcriber().process_audio("book-42", audio)
+    assert provider.transcribe.call_count == 4
+
+    replaced = silent_wav(6)[:-1] + b"\x01"
+
+    @contextmanager
+    def download(url, **kwargs):
+        yield Mock(headers={}, iter_content=Mock(return_value=[replaced]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    (make_transcriber()._job_cache("book-42") / "source.wav").unlink()
+    provider.reset_mock()
+    provider.transcribe.side_effect = None
+    provider.transcribe.return_value = [{"start": 0, "end": 1, "text": "new audio"}]
+    transcript = make_transcriber().process_audio("book-42", audio)
+    assert [entry["text"] for entry in transcript] == ["new audio", "new audio"]
+
+
+def test_manifest_missing_a_chunk_is_replanned(audio_pipeline):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    audio = audio[1:2]
+    provider.transcribe.return_value = []
+    transcriber = make_transcriber()
+    transcriber.process_audio("book-42", audio)
+    path = transcriber._job_cache("book-42") / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["parts"][0]["chunks"].pop()
+    path.write_text(json.dumps(manifest))
+
+    provider.reset_mock()
+    progress = []
+    transcriber.process_audio("book-42", audio, progress_callback=progress.append)
+    assert provider.transcribe.call_count == 2
+    assert progress == [0.5, 1.0]

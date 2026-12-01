@@ -316,10 +316,16 @@ class AudioTranscriber:
         for audio in audio_urls:
             url = urlsplit(audio["stream_url"])
             identities.append(hashlib.sha256(f"{url.netloc}{url.path}".encode()).hexdigest())
-        manifest = {"parts": [{"identity": identity} for identity in identities], "chunk_seconds": self.CHUNK_SECONDS}
+        try:
+            provider = get_transcription_provider()
+        except ValueError as exc:
+            raise TranscriptionInterrupted(str(exc)) from None
+        backend = provider.get_name()
+        manifest = {"parts": [{"identity": identity} for identity in identities],
+                    "chunk_seconds": self.CHUNK_SECONDS, "backend": backend}
         try:
             saved = json.loads(path.read_text())
-            if (saved["chunk_seconds"] == self.CHUNK_SECONDS
+            if (saved["chunk_seconds"] == self.CHUNK_SECONDS and saved["backend"] == backend
                     and [part["identity"] for part in saved["parts"]] == identities):
                 for part in saved["parts"]:
                     # Replan anything this version would not have planned, such as a stuck tiny tail.
@@ -335,7 +341,7 @@ class AudioTranscriber:
             # A legacy or changed manifest cannot prove that any old file belongs to this input.
             download.unlink(missing_ok=True)
             source.unlink(missing_ok=True)
-        provider = None
+        prepared = False
         cumulative = 0.0
         transcript = []
         output = directory / "chunk.wav"
@@ -351,6 +357,8 @@ class AudioTranscriber:
                         raise TranscriptionInterrupted(
                             f"Could not download audio part {index + 1} of {len(audio_urls)}. Check the source and retry."
                         ) from None
+                    with download.open("rb") as handle:
+                        digest = hashlib.file_digest(handle, "sha256").hexdigest()
                     # Compressed sources can misreport their length and seek inexactly, so decode once.
                     staging = directory / "decoding.wav"
                     try:
@@ -365,6 +373,11 @@ class AudioTranscriber:
                         download.unlink(missing_ok=True)
                         staging.unlink(missing_ok=True)
                     manifest["source_part"] = index
+                    if part.get("sha256") != digest:
+                        # The file at this location changed, so its saved chunks describe other audio.
+                        part["sha256"] = digest
+                        part.pop("chunks", None)
+                        chunks = None
                 if chunks is None:
                     duration = self.get_audio_duration(source)
                     if not math.isfinite(duration) or duration <= 0:
@@ -384,14 +397,11 @@ class AudioTranscriber:
                     report(f"Preparing {label}")
                     try:
                         self._prepare_chunk(source, output, offset, duration, check_current)
-                        if provider is None:
+                        if not prepared:
                             report("Loading transcription backend (the local model may download on first use)")
-                            try:
-                                provider = get_transcription_provider()
-                            except ValueError as exc:
-                                raise TranscriptionInterrupted(str(exc)) from None
                             if callable(getattr(provider, "prepare", None)):
                                 provider.prepare()
+                            prepared = True
                         report(f"Transcribing {label}")
                         segments = provider.transcribe(output)
                         if not isinstance(segments, list):
