@@ -197,6 +197,12 @@ class TestCheckPendingJobs:
 # ---------------------------------------------------------------------------
 
 
+def _recorded_failure(db):
+    session = db.get_session.return_value.__enter__.return_value
+    status = session.query.return_value.filter_by.return_value.update.call_args[0][0]["status"]
+    return session.add.call_args[0][0], status
+
+
 class TestRunBackgroundJob:
     def test_success_flow(self):
         """All three phases succeed — book becomes active."""
@@ -219,7 +225,7 @@ class TestRunBackgroundJob:
     def test_storyteller_deferral_does_not_increment_retry(self):
         """StorytellerDeferral sets failed_retry_later without incrementing retry_count."""
         book = _make_book()
-        db = Mock()
+        db = MagicMock()
         existing_job = _make_job(retry_count=2, progress=0.3)
         db.get_latest_job.return_value = existing_job
         service = _make_service(database_service=db)
@@ -228,15 +234,14 @@ class TestRunBackgroundJob:
 
         service._run_background_job(book)
 
-        assert book.status == "failed_retry_later"
-        db.save_book.assert_called_with(book)
-        saved_job = db.save_job.call_args[0][0]
+        saved_job, status = _recorded_failure(db)
+        assert status == "failed_retry_later"
         assert saved_job.retry_count == 2  # not incremented
 
     def test_exception_increments_retry_count(self):
         """Generic exception increments retry_count."""
         book = _make_book()
-        db = Mock()
+        db = MagicMock()
         existing_job = _make_job(retry_count=1, progress=0.1)
         db.get_latest_job.return_value = existing_job
         service = _make_service(database_service=db)
@@ -246,15 +251,15 @@ class TestRunBackgroundJob:
         with patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}):
             service._run_background_job(book)
 
-        assert book.status == "failed_retry_later"
-        saved_job = db.save_job.call_args[0][0]
+        saved_job, status = _recorded_failure(db)
+        assert status == "failed_retry_later"
         assert saved_job.retry_count == 2
         assert saved_job.last_error == "PageKeeper could not prepare or align this book. Check the sources and retry."
 
     def test_max_retries_marks_permanent_failure(self):
         """Hitting max retries sets status to failed_permanent."""
         book = _make_book()
-        db = Mock()
+        db = MagicMock()
         existing_job = _make_job(retry_count=4, progress=0.5)
         db.get_latest_job.return_value = existing_job
         service = _make_service(database_service=db)
@@ -264,11 +269,11 @@ class TestRunBackgroundJob:
         with patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}):
             service._run_background_job(book)
 
-        assert book.status == "failed_permanent"
+        assert _recorded_failure(db)[1] == "failed_permanent"
 
     def test_max_retries_preserves_audio_checkpoint_for_manual_retry(self):
         book = _make_book(abs_id="abc-456")
-        db = Mock()
+        db = MagicMock()
         db.get_latest_job.return_value = _make_job(retry_count=4)
         service = _make_service(database_service=db)
         service._phase_acquire_epub = Mock(side_effect=RuntimeError("fail"))
@@ -282,7 +287,7 @@ class TestRunBackgroundJob:
     def test_max_retries_audio_cache_cleanup_failure_logged(self):
         """Cache cleanup failure is caught and logged, not re-raised."""
         book = _make_book(abs_id="abc-456")
-        db = Mock()
+        db = MagicMock()
         existing_job = _make_job(retry_count=4)
         db.get_latest_job.return_value = existing_job
         service = _make_service(database_service=db, data_dir="/tmp/data")
@@ -297,12 +302,12 @@ class TestRunBackgroundJob:
             # Should not raise
             service._run_background_job(book)
 
-        assert book.status == "failed_permanent"
+        assert _recorded_failure(db)[1] == "failed_permanent"
 
     def test_exception_with_no_existing_job(self):
         """When get_latest_job returns None, retry_count starts from 0."""
         book = _make_book()
-        db = Mock()
+        db = MagicMock()
         db.get_latest_job.return_value = None
         service = _make_service(database_service=db)
 
@@ -311,9 +316,9 @@ class TestRunBackgroundJob:
         with patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}):
             service._run_background_job(book)
 
-        saved_job = db.save_job.call_args[0][0]
+        saved_job, status = _recorded_failure(db)
         assert saved_job.retry_count == 1
-        assert book.status == "failed_retry_later"
+        assert status == "failed_retry_later"
 
 
 # ---------------------------------------------------------------------------
@@ -768,3 +773,19 @@ class TestJobControl:
 
         assert db.get_book_by_id(book.id).status == "pending"
         assert service._job_thread is None
+
+    def test_failed_job_keeps_edits_made_during_run(self, db):
+        book = _save_book(db, status="processing")
+        service = _make_service(database_service=db)
+
+        def edit_then_fail(*_args, **_kwargs):
+            edited = db.get_book_by_id(book.id)
+            edited.title = "Edited"
+            db.save_book(edited)
+            raise RuntimeError("fail")
+
+        service._phase_acquire_epub = Mock(side_effect=edit_then_fail)
+        service._run_background_job(book)
+
+        current = db.get_book_by_id(book.id)
+        assert (current.title, current.status) == ("Edited", "failed_retry_later")
