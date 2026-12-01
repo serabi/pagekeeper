@@ -1,23 +1,34 @@
 #!/bin/bash
-# scripts/backup_db.sh
+set -euo pipefail
 
-# Default to /data if DATA_DIR is not set
-DATA_DIR="${DATA_DIR:-/data}"
-BACKUP_DIR="${DATA_DIR}/backups"
-DB_FILE="database.db"
+python3 - "${DATA_DIR:-/data}" <<'PY'
+import os
+import sqlite3
+import sys
+import tempfile
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
 
-# Create backup directory if it doesn't exist
-mkdir -p "$BACKUP_DIR"
+data_dir = Path(sys.argv[1]).resolve()
+source = data_dir / "database.db"
+backup_dir = data_dir / "backups"
+backup_dir.mkdir(parents=True, exist_ok=True)
 
-# Timestamp for the backup
-TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-BACKUP_FILE="${BACKUP_DIR}/pagekeeper_${TIMESTAMP}.db"
-
-# Check if database exists
-if [ -f "${DATA_DIR}/${DB_FILE}" ]; then
-    cp "${DATA_DIR}/${DB_FILE}" "$BACKUP_FILE"
-    echo "✅ Backup created: $BACKUP_FILE"
-else
-    echo "⚠️ Database file not found at ${DATA_DIR}/${DB_FILE}"
-    exit 1
-fi
+with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as live:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    fd, filename = tempfile.mkstemp(prefix=f"pagekeeper_{timestamp}_", suffix=".tmp", dir=backup_dir)
+    os.close(fd)
+    snapshot = Path(filename)
+    try:
+        with closing(sqlite3.connect(snapshot)) as target:
+            live.backup(target)
+        with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as target:
+            if target.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise RuntimeError("SQLite backup failed integrity check")
+        backup = snapshot.with_suffix(".db")
+        snapshot.rename(backup)
+    finally:
+        snapshot.unlink(missing_ok=True)
+print(f"Backup created: {backup}")
+PY
