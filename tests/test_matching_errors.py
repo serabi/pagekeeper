@@ -323,3 +323,27 @@ def test_suggestions_page_filters_no_matches(flask_app, mock_container):
         response = test_client.get("/suggestions?view=library")
 
     assert response.status_code == 200
+
+
+def test_batch_match_preserves_the_intake_conflict(flask_app, mock_container):
+    _setup_matching_db_defaults(mock_container.mock_database_service)
+    conflict = "The ebook already belongs to another audiobook"
+    intake = Mock()
+    intake.map_audiobook_ebook.return_value = Mock(error=conflict, status_code=409)
+
+    with flask_app.test_client() as client:
+        with client.session_transaction() as state:
+            state["queue"] = [{
+                "abs_id": "synthetic-audio",
+                "duration": 100,
+                "title": "Synthetic title",
+                "ebook_filename": "synthetic.epub",
+            }]
+        with patch("src.blueprints.matching_bp._get_book_intake_service", return_value=intake) as build_intake:
+            response = client.post("/batch-match", data={"action": "process_queue"})
+
+        assert response.status_code == 302
+        build_intake.assert_called_once()
+        with client.session_transaction() as state:
+            assert state["queue"][0]["abs_id"] == "synthetic-audio"
+            assert ("warning", f"synthetic.epub: {conflict}") in state["_flashes"]

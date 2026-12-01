@@ -281,3 +281,22 @@ def test_fuzzy_prefilter_preserves_scores_and_evidence(title, author):
                 if service._can_reach_candidate_cutoff(*source, *normalize(candidate), priority):
                     filtered.append((candidate, priority, score, evidence))
     assert filtered == baseline
+
+
+def test_hardcover_want_to_read_distinguishes_unavailable_and_empty_shelf(db, monkeypatch):
+    from src.api.hardcover_client import HardcoverClient
+
+    app = Flask(__name__)
+    app.register_blueprint(tbr_bp.tbr_bp)
+    hardcover = HardcoverClient()
+    monkeypatch.setattr(hardcover, "is_configured", lambda: True)
+    monkeypatch.setattr(hardcover, "query", Mock(side_effect=[None, {"me": [{"user_books": []}]}]))
+    monkeypatch.setattr(tbr_bp, "get_database_service", lambda: db)
+    monkeypatch.setattr(tbr_bp, "get_container", lambda: SimpleNamespace(hardcover_client=lambda: hardcover))
+    web = app.test_client()
+    url = "/api/reading/tbr/import-hardcover"
+
+    assert web.post(url).status_code == 502
+    empty = web.post(url)
+    assert empty.status_code == 200
+    assert empty.json == {"success": True, "imported": 0, "skipped": 0, "filtered": 0}
