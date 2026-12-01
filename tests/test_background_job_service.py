@@ -248,7 +248,7 @@ class TestRunBackgroundJob:
         assert book.status == "failed_retry_later"
         saved_job = db.save_job.call_args[0][0]
         assert saved_job.retry_count == 2
-        assert saved_job.last_error == "disk full"
+        assert saved_job.last_error == "PageKeeper could not prepare or align this book. Check the sources and retry."
 
     def test_max_retries_marks_permanent_failure(self):
         """Hitting max retries sets status to failed_permanent."""
@@ -265,24 +265,18 @@ class TestRunBackgroundJob:
 
         assert book.status == "failed_permanent"
 
-    def test_max_retries_cleans_audio_cache(self):
-        """On permanent failure, audio cache directory is cleaned up."""
+    def test_max_retries_preserves_audio_checkpoint_for_manual_retry(self):
         book = _make_book(abs_id="abc-456")
         db = Mock()
-        existing_job = _make_job(retry_count=4)
-        db.get_latest_job.return_value = existing_job
-        service = _make_service(database_service=db, data_dir="/tmp/data")
-
+        db.get_latest_job.return_value = _make_job(retry_count=4)
+        service = _make_service(database_service=db)
         service._phase_acquire_epub = Mock(side_effect=RuntimeError("fail"))
 
-        with (
-            patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}),
-            patch("shutil.rmtree") as mock_rmtree,
-            patch.object(Path, "exists", return_value=True),
-        ):
+        with patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}):
             service._run_background_job(book)
 
-            mock_rmtree.assert_called_once()
+        service.transcriber.discard_audio_checkpoint.assert_not_called()
+
 
     def test_max_retries_audio_cache_cleanup_failure_logged(self):
         """Cache cleanup failure is caught and logged, not re-raised."""
@@ -370,7 +364,7 @@ class TestCleanupStaleJobs:
         assert book.status == "failed_retry_later"
         saved_job = db.save_job.call_args[0][0]
         assert saved_job.retry_count == 2
-        assert saved_job.last_error == "Interrupted by restart"
+        assert saved_job.last_error.startswith("Interrupted by restart.")
 
     def test_processing_book_no_existing_job_gets_zero_retries(self):
         """Processing book without existing job record gets retry_count=0."""
@@ -613,9 +607,7 @@ class TestPhaseAlignment:
 
         assert book.status == "active"
         assert book.ebook_filename == "test.epub"
-        assert job.retry_count == 0
-        assert job.last_error is None
-        assert job.progress == 1.0
+        db.update_latest_job.assert_called_once_with(book.id, retry_count=0, last_error=None, progress=1.0, phase="Ready")
 
     def test_no_job_record_on_completion_does_not_crash(self):
         """If job record is missing at completion, it logs but does not crash."""
@@ -672,10 +664,12 @@ class TestPhaseTranscription:
         grimmory_client.get_audio_files.assert_called_once_with("default:10:42")
         abs_client.get_audio_files.assert_not_called()
         transcriber.process_audio.assert_called_once_with(
-            "default:10:42",
+            f"book-{book.id}",
             audio_files,
             full_book_text="book text",
             progress_callback=transcriber.process_audio.call_args.kwargs["progress_callback"],
+            phase_callback=transcriber.process_audio.call_args.kwargs["phase_callback"],
+            check_current=None,
         )
 
     def test_smil_failure_falls_back_to_whisper(self):

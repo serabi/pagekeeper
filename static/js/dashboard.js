@@ -132,13 +132,15 @@ function initDashboard() {
                     anyStillProcessing = true;
 
                     if (info.status === 'processing') {
-                        let pctVal = Number(info.job_progress);
-                        if (!isFinite(pctVal)) pctVal = 0;
-                        pctVal = Math.max(0, Math.min(100, pctVal));
-                        const fill = card.querySelector('.progress-bar-fill');
-                        const pct = card.querySelector('.progress-percent');
-                        if (fill) fill.style.width = `${pctVal}%`;
-                        if (pct) pct.textContent = `Transcribing... ${Math.round(pctVal)}%`;
+                        const progress = card.querySelector('progress');
+                        if (progress) {
+                            if (info.job_progress === null) progress.removeAttribute('value');
+                            else progress.value = Math.max(0, Math.min(100, Number(info.job_progress)));
+                        }
+                        const phase = card.querySelector('[data-job-phase]');
+                        if (phase && info.job_phase && phase.textContent !== info.job_phase) {
+                            phase.textContent = info.job_phase;
+                        }
                     }
                 }
 
@@ -403,33 +405,34 @@ function dnfBook(bookId, title) {
 }
 
 function retryTranscription(bookId, btn) {
-    btn.disabled = true;
-    const originalText = btn.textContent;
-    btn.textContent = "...";
+    return updateTranscriptionJob('/api/retry-transcription/', bookId, btn);
+}
 
-    fetch('/api/retry-transcription/' + encodeURIComponent(bookId), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
-    }).then(response => response.json())
-        .then(data => {
-            if (data.success) {
-                btn.textContent = "OK";
-                setTimeout(() => window.location.reload(), 1000);
-            } else {
-                btn.textContent = "Err";
-                setTimeout(() => {
-                    btn.textContent = originalText;
-                    btn.disabled = false;
-                }, 2000);
-            }
-        }).catch(error => {
-            console.error('Error:', error);
-            btn.textContent = "Err";
-            setTimeout(() => {
-                btn.textContent = originalText;
-                btn.disabled = false;
-            }, 2000);
+function cancelTranscription(bookId, btn) {
+    PKModal.confirm({
+        title: 'Cancel transcription?',
+        message: 'The book stays in PageKeeper. Starting transcription again will process the audio from the beginning.',
+        confirmLabel: 'Cancel transcription',
+        onConfirm: () => updateTranscriptionJob('/api/cancel-transcription/', bookId, btn)
+    });
+}
+
+async function updateTranscriptionJob(endpoint, bookId, btn) {
+    const status = btn.closest('.book-card')?.querySelector('[data-job-action-status]');
+    btn.disabled = true;
+    try {
+        const response = await fetch(endpoint + encodeURIComponent(bookId), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
         });
+        const data = await response.json();
+        if (data.success) window.location.reload();
+        else if (status) status.textContent = data.error || 'Could not update transcription. Try again.';
+    } catch {
+        if (status) status.textContent = 'Could not update transcription. Try again.';
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 function markComplete(bookId, title) {

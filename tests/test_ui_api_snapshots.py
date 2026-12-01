@@ -96,6 +96,7 @@ def test_api_processing_status_populated_shape(client, mock_container):
     class _Job:
         progress = 0.5
         retry_count = 2
+        phase = "Aligning text"
 
     mock_container.mock_database_service.get_all_books.return_value = [book]
     mock_container.mock_database_service.get_latest_jobs_bulk.return_value = {7: _Job()}

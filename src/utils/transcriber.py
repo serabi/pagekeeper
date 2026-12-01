@@ -10,7 +10,7 @@ UPDATED VERSION with:
 - Dependency Injection for SmilExtractor
 """
 
-import gc
+import hashlib
 import json
 import logging
 import math
@@ -20,6 +20,7 @@ import shutil
 import subprocess
 from collections import OrderedDict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -32,17 +33,15 @@ from src.utils.transcription_providers import get_transcription_provider
 logger = logging.getLogger(__name__)
 
 
+class TranscriptionInterrupted(RuntimeError):
+    pass
+
+
 class AudioTranscriber:
     def __init__(self, data_dir, smil_extractor, polisher: Polisher):
         self.data_dir = data_dir
         self.cache_root = data_dir / "audio_cache"
         self.cache_root.mkdir(parents=True, exist_ok=True)
-
-        self.model_size = os.environ.get("WHISPER_MODEL", "base")
-
-        # GPU/Device configuration
-        self.whisper_device = os.environ.get("WHISPER_DEVICE", "auto").lower()
-        self.whisper_compute_type = os.environ.get("WHISPER_COMPUTE_TYPE", "auto").lower()
 
         self._transcript_cache = OrderedDict()
         self._cache_capacity = 3
@@ -54,43 +53,6 @@ class AudioTranscriber:
 
         self.smil_extractor = smil_extractor
         self.polisher = polisher
-
-    def _get_whisper_config(self) -> tuple[str, str]:
-        """
-        Determine the Whisper device and compute type based on configuration.
-
-        Returns:
-            (device, compute_type) tuple
-
-        Configuration options:
-            WHISPER_DEVICE: 'auto', 'cpu', 'cuda'
-            WHISPER_COMPUTE_TYPE: 'auto', 'int8', 'float16', 'float32'
-
-        When 'auto', attempts CUDA detection with graceful fallback to CPU.
-        """
-        device = self.whisper_device
-        compute_type = self.whisper_compute_type
-
-        if device == "auto":
-            try:
-                import torch
-
-                if torch.cuda.is_available():
-                    device = "cuda"
-                    logger.info(f"CUDA available: {torch.cuda.get_device_name(0)}")
-                else:
-                    device = "cpu"
-                    logger.info("CUDA not available, using CPU")
-            except ImportError:
-                device = "cpu"
-                logger.info("PyTorch not installed, using CPU")
-
-        if compute_type == "auto":
-            # float16 for GPU, int8 for CPU (optimal defaults)
-            compute_type = "float16" if device == "cuda" else "int8"
-
-        logger.info(f"Whisper config: device={device}, compute_type={compute_type}, model={self.model_size}")
-        return device, compute_type
 
     def validate_smil(self, smil_segments: list, ebook_text: str) -> tuple[bool, float]:
         """
@@ -255,316 +217,165 @@ class AudioTranscriber:
             logger.error(f"Could not determine duration for '{file_path}': {e}")
             return 0.0
 
-    def normalize_audio_to_wav(self, input_path: Path) -> Path | None:
-        """
-        Convert any audio file to a standardized WAV format that faster-whisper can reliably decode.
+    CHUNK_SECONDS = 5 * 60
+    MIN_FREE_BYTES = 32 * 1024 * 1024
 
-        This fixes codec compatibility issues with ctranslate2/faster-whisper by ensuring
-        we always feed it a known-good format: 16kHz mono 16-bit PCM WAV.
+    def _job_cache(self, cache_key):
+        return self.cache_root / ("v2-" + hashlib.sha256(str(cache_key).encode()).hexdigest())
 
-        Args:
-            input_path: Path to the input audio file (any format FFmpeg supports)
+    def discard_audio_checkpoint(self, cache_key):
+        shutil.rmtree(self._job_cache(cache_key), ignore_errors=True)
 
-        Returns:
-            Path to the normalized WAV file, or None on failure
-        """
-        output_path = input_path.with_suffix(".wav")
+    @staticmethod
+    def _write_manifest(path, manifest):
+        staging = path.with_suffix(".tmp")
+        with staging.open("w") as handle:
+            json.dump(manifest, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        staging.replace(path)
 
-        # If input is already a WAV, still convert to ensure proper format
-        if input_path.suffix.lower() == ".wav":
-            output_path = input_path.with_name(f"{input_path.stem}_normalized.wav")
+    def _ensure_space(self, path, required=0):
+        if shutil.disk_usage(path).free < self.MIN_FREE_BYTES + required:
+            raise TranscriptionInterrupted("Free up disk space on the PageKeeper server, then retry.")
 
-        logger.info(f"   Normalizing: {input_path.name} -> WAV")
-
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(input_path),
-            "-ar",
-            "16000",  # 16kHz sample rate (optimal for Whisper)
-            "-ac",
-            "1",  # Mono
-            "-c:a",
-            "pcm_s16le",  # 16-bit PCM (most compatible)
-            "-f",
-            "wav",  # Force WAV container
-            "-loglevel",
-            "error",
-            str(output_path),
-        ]
-
+    def _download_part(self, audio, destination, check_current):
+        staging = destination.with_suffix(".tmp")
+        self._ensure_space(destination.parent)
         try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True)
+            with requests.get(audio["stream_url"], headers=audio.get("headers"), stream=True, timeout=300) as response:
+                response.raise_for_status()
+                size = response.headers.get("Content-Length", "")
+                self._ensure_space(destination.parent, int(size) if str(size).isdigit() else 0)
+                with staging.open("wb") as handle:
+                    for chunk in response.iter_content(chunk_size=1 << 20):
+                        check_current()
+                        self._ensure_space(destination.parent, len(chunk))
+                        handle.write(chunk)
+            if not staging.stat().st_size:
+                raise TranscriptionInterrupted("The audio source returned an empty file. Check the source and retry.")
+            staging.replace(destination)
+        finally:
+            staging.unlink(missing_ok=True)
 
-            # Remove original if different from output to save space
-            if input_path != output_path and input_path.exists():
-                input_path.unlink()
-
-            logger.debug(f"   Normalized: {output_path.name}")
-            return output_path
-
-        except subprocess.CalledProcessError as e:
-            logger.error(f"FFmpeg conversion failed for '{input_path}': {e.stderr}")
-            return None
-
-    def split_audio_file(self, file_path, target_max_duration_sec=2700):
-        """Split long audio files into smaller chunks, outputting as WAV."""
-        duration = self.get_audio_duration(file_path)
-        if duration <= target_max_duration_sec:
-            return [file_path]
-
-        logger.warning(f"File '{file_path.name}' is {duration / 60:.1f}m — Splitting")
-        num_parts = math.ceil(duration / target_max_duration_sec)
-        segment_duration = duration / num_parts
-        new_files = []
-        base_name = file_path.stem.replace("_normalized", "")  # Clean up name
-
-        for i in range(num_parts):
-            start_time = i * segment_duration
-            # Output as WAV for consistency
-            new_filename = f"{base_name}_split_{i + 1:03d}.wav"
-            new_path = file_path.parent / new_filename
-            cmd = [
-                "ffmpeg",
-                "-y",
-                "-i",
-                str(file_path),
-                "-ss",
-                str(start_time),
-                "-t",
-                str(segment_duration),
-                "-ar",
-                "16000",  # 16kHz
-                "-ac",
-                "1",  # Mono
-                "-c:a",
-                "pcm_s16le",  # PCM WAV
-                "-f",
-                "wav",
-                "-loglevel",
-                "error",
-                str(new_path),
-            ]
-            try:
-                subprocess.run(cmd, check=True)
-                new_files.append(new_path)
-                logger.info(f"      Created chunk {i + 1}/{num_parts}: {new_filename}")
-            except subprocess.CalledProcessError as e:
-                logger.error(f"Failed to create chunk {i + 1}: {e}")
-
-        # Remove original file after splitting
-        if new_files:
-            try:
-                file_path.unlink()
-            except OSError as e:
-                logger.debug(f"Failed to remove original file after splitting: {e}")
-
-        return new_files if new_files else [file_path]
+    def _prepare_chunk(self, source, output, start, duration):
+        self._ensure_space(source.parent, math.ceil(duration * 32000))
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-y", "-ss", str(start), "-i", str(source), "-t", str(duration),
+             "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-loglevel", "error", str(output)],
+            check=True, capture_output=True, timeout=300,
+        )
+        if self.get_audio_duration(output) <= 0:
+            raise TranscriptionInterrupted("An audio chunk could not be decoded. Check the source and retry.")
 
     @time_execution
-    def process_audio(self, abs_id, audio_urls, full_book_text=None, progress_callback=None) -> list | None:
-        """
-        Main transcription pipeline.
-        Returns: List of segment dicts [{'start': 0.0, 'end': 1.0, 'text': 'foo'}, ...]
-        """
-        # Note: We no longer check for 'output_file.exists()' here as the primary cache check.
-        # The Orchestrator (SyncManager) should check the DB (AlignmentService) before calling this.
-        # However, we CAN check our local cache to resume/skip work if we crashed mid-transcription.
+    def process_audio(self, abs_id, audio_urls, full_book_text=None, progress_callback=None,
+                      phase_callback=None, check_current=None) -> list:
+        """Checkpoint each successful chunk and hold the transcript until alignment commits."""
+        if not audio_urls:
+            raise TranscriptionInterrupted("No audio parts are available. Check the audio source and retry.")
 
-        # Check LRU Cache (in-memory) (Optional, mostly for dev speed)
-        # if abs_id in self._transcript_cache: ...
+        def report(phase, fraction=None):
+            if phase_callback:
+                phase_callback(phase, fraction)
 
-        book_cache_dir = self.cache_root / str(abs_id)
-        # Clean up if not resuming? For now, we assume if we are called, we need to run.
-        book_cache_dir.mkdir(parents=True, exist_ok=True)
-
-        progress_file = book_cache_dir / "_progress.json"
-
-        # If we have a fully completed progress file, we can just return the result!
-        if progress_file.exists():
-            try:
-                with open(progress_file) as f:
-                    progress = json.load(f)
-                # If it looks like a complete run?
-                if progress.get("chunks_completed", 0) > 0 and progress.get("done", False):
-                    logger.info(f"Resuming from completed local cache for {abs_id}")
-                    return progress.get("transcript", [])
-            except (json.JSONDecodeError, OSError) as e:
-                logger.debug(f"Failed to read progress cache file: {e}")
-
-        MAX_DURATION_SECONDS = 45 * 60
-
-        downloaded_files = []
-        full_transcript = []
-        chunks_completed = 0
-        cumulative_duration = 0.0
-        resuming = False
-
+        check_current = check_current or (lambda: None)
+        directory = self._job_cache(abs_id)
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "manifest.json"
+        # Signed URLs can change between attempts. Keep only hashes of their stable paths.
+        identities = []
+        for audio in audio_urls:
+            url = urlsplit(audio["stream_url"])
+            identities.append(hashlib.sha256(f"{url.netloc}{url.path}".encode()).hexdigest())
+        manifest = {"parts": [{"identity": identity} for identity in identities], "chunk_seconds": self.CHUNK_SECONDS}
         try:
-            # Check for partial resumption
-            if progress_file.exists():
-                try:
-                    with open(progress_file) as f:
-                        progress = json.load(f)
-                    chunks_completed = progress.get("chunks_completed", 0)
-                    cumulative_duration = progress.get("cumulative_duration", 0.0)
-                    full_transcript = progress.get("transcript", [])
-
-                    # Find existing split files
-                    cached_files = sorted(book_cache_dir.glob("part_*_split_*.wav"))
-
-                    if cached_files and chunks_completed > 0:
-                        downloaded_files = list(cached_files)
-                        resuming = True
-                        logger.info(f"Resuming transcription: {chunks_completed} chunks previously done")
-                except Exception as e:
-                    logger.warning(f"Could not resume (will start fresh): {e}")
-                    if book_cache_dir.exists():
-                        shutil.rmtree(book_cache_dir)
-                    book_cache_dir.mkdir(parents=True, exist_ok=True)
-                    resuming = False
-
-            # Phase 1: Download and Normalize (if not resuming)
-            if not resuming:
-                # FIX: Check if files exist for ALL parts before skipping
-                existing_files = sorted(book_cache_dir.glob("part_*_split_*.wav"))
-
-                # Check coverage: Do we have at least one file for every index in audio_urls?
-                missing_parts = False
-                for idx in range(len(audio_urls)):
-                    # Look for any file starting with part_{idx:03d}
-                    part_exists = any(f.name.startswith(f"part_{idx:03d}_") for f in existing_files)
-                    if not part_exists:
-                        missing_parts = True
-                        break
-
-                if existing_files and not missing_parts:
-                    logger.info(
-                        f"Found valid cache ({len(existing_files)} files covering all {len(audio_urls)} parts). Skipping download."
-                    )
-                    downloaded_files = list(existing_files)
-                else:
-                    if existing_files:
-                        logger.warning(
-                            f"Found {len(existing_files)} cached files but some parts are missing. Wiping cache to start fresh"
-                        )
-                        shutil.rmtree(book_cache_dir)
-
-                    # Original logic: Wipe and Start Fresh
-                    book_cache_dir.mkdir(parents=True, exist_ok=True)
-                    downloaded_files = []
-
-                    logger.info(f"Phase 1: Downloading {len(audio_urls)} audio files...")
-                    for idx, audio_data in enumerate(audio_urls):
-                        stream_url = audio_data["stream_url"]
-                        request_headers = audio_data.get("headers")
-                        extension = audio_data.get("ext", ".mp3")
-                        if not extension.startswith("."):
-                            extension = f".{extension}"
-                        local_path = book_cache_dir / f"part_{idx:03d}{extension}"
-
-                        logger.info(f"   Downloading Part {idx + 1}/{len(audio_urls)}...")
-                        with requests.get(stream_url, headers=request_headers, stream=True, timeout=300) as r:
-                            r.raise_for_status()
-                            with open(local_path, "wb") as f:
-                                for chunk in r.iter_content(chunk_size=8192):
-                                    f.write(chunk)
-
-                        if not local_path.exists() or local_path.stat().st_size == 0:
-                            raise ValueError(f"File {local_path} is empty or missing.")
-
-                        # Normalize to WAV
-                        normalized_path = self.normalize_audio_to_wav(local_path)
-                        if not normalized_path:
-                            raise ValueError(f"Normalization failed for part {idx + 1}")
-
-                        # Split if needed
-                        downloaded_files.extend(self.split_audio_file(normalized_path, MAX_DURATION_SECONDS))
-
-                    if not downloaded_files:
-                        raise ValueError("No audio files were successfully downloaded and normalized")
-
-                if not downloaded_files:
-                    raise ValueError("No audio files were successfully downloaded and normalized")
-
-            # Phase 2: Transcribe
-            logger.info(f"All parts cached. Starting transcription ({len(downloaded_files)} chunks)...")
-            provider = get_transcription_provider()
-            logger.info(f"Phase 2: Transcribing using {provider.get_name()}...")
-
-            total_chunks = len(downloaded_files)
-            # Calculate total audio duration for progress reporting
-            total_audio_duration = sum(self.get_audio_duration(f) for f in downloaded_files)
-
-            for idx, local_path in enumerate(downloaded_files):
-                # Skip already-completed chunks when resuming
-                if idx < chunks_completed:
-                    continue
-
-                duration = self.get_audio_duration(local_path)
-
-                # Skip corrupt or near-empty chunks (< 1 second has no meaningful content)
-                if duration < 1.0:
-                    logger.warning(
-                        f"   Skipping chunk {idx + 1}/{total_chunks} ({local_path.name}): duration {duration:.2f}s < 1s"
-                    )
-                    cumulative_duration += duration
-                    chunks_completed = idx + 1
-                    continue
-
-                pct = (cumulative_duration / total_audio_duration * 100) if total_audio_duration > 0 else 0
-                logger.info(f"   [{pct:.0f}%] Transcribing chunk {idx + 1}/{total_chunks} ({duration / 60:.1f} min)...")
-
-                try:
-                    # Use the transcription provider
-                    segments = provider.transcribe(local_path)
-
-                    for segment in segments:
-                        full_transcript.append(
-                            {
-                                "start": segment["start"] + cumulative_duration,
-                                "end": segment["end"] + cumulative_duration,
-                                "text": segment["text"],
-                            }
-                        )
-
-                except Exception as e:
-                    logger.warning(
-                        f"   Transcription failed for chunk {idx + 1}/{total_chunks} ({local_path.name}), skipping: {e}"
-                    )
-
-                cumulative_duration += duration
-                chunks_completed = idx + 1
-
-                # Save progress after each chunk for resumption
-                with open(progress_file, "w") as f:
-                    json.dump(
-                        {
-                            "chunks_completed": chunks_completed,
-                            "cumulative_duration": cumulative_duration,
-                            "transcript": full_transcript,
-                            "done": (chunks_completed == total_chunks),
-                        },
-                        f,
-                    )
-
+            saved = json.loads(path.read_text())
+            if (saved["chunk_seconds"] == self.CHUNK_SECONDS
+                    and [part["identity"] for part in saved["parts"]] == identities):
+                manifest = saved
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if not any("chunks" in part for part in manifest["parts"]):
+            # A legacy or changed manifest cannot prove that any old file belongs to this input.
+            (directory / "source.audio").unlink(missing_ok=True)
+        provider = None
+        cumulative = 0.0
+        transcript = []
+        source = directory / "source.audio"
+        output = directory / "chunk.wav"
+        for index, (part, audio) in enumerate(zip(manifest["parts"], audio_urls, strict=True)):
+            check_current()
+            chunks = part.get("chunks")
+            if chunks is None or any("segments" not in chunk for chunk in chunks):
+                if manifest.get("source_part") != index or not source.exists():
+                    report(f"Preparing audio part {index + 1} of {len(audio_urls)}")
+                    try:
+                        self._download_part(audio, source, check_current)
+                    except requests.RequestException:
+                        raise TranscriptionInterrupted(
+                            f"Could not download audio part {index + 1} of {len(audio_urls)}. Check the source and retry."
+                        ) from None
+                    manifest["source_part"] = index
+                if chunks is None:
+                    duration = self.get_audio_duration(source)
+                    if not math.isfinite(duration) or duration <= 0:
+                        source.unlink(missing_ok=True)
+                        raise TranscriptionInterrupted(f"Audio part {index + 1} could not be decoded. Check the source and retry.")
+                    chunks = [{"duration": min(self.CHUNK_SECONDS, duration - offset)}
+                              for offset in range(0, math.ceil(duration), self.CHUNK_SECONDS)]
+                    part["chunks"] = chunks
+                self._write_manifest(path, manifest)
+            offset = 0.0
+            for chunk_index, chunk in enumerate(chunks):
+                check_current()
+                duration = chunk["duration"]
+                if "segments" not in chunk:
+                    label = f"part {index + 1} of {len(audio_urls)}"
+                    if len(chunks) > 1:
+                        label += f", chunk {chunk_index + 1} of {len(chunks)}"
+                    report(f"Preparing {label}")
+                    try:
+                        self._prepare_chunk(source, output, offset, duration)
+                        if provider is None:
+                            report("Loading transcription backend (the local model may download on first use)")
+                            try:
+                                provider = get_transcription_provider()
+                            except ValueError as exc:
+                                raise TranscriptionInterrupted(str(exc)) from None
+                            if callable(getattr(provider, "prepare", None)):
+                                provider.prepare()
+                        report(f"Transcribing {label}")
+                        segments = provider.transcribe(output)
+                        if not isinstance(segments, list):
+                            raise ValueError("Invalid transcription response")
+                        # An empty successful list is silence and is saved like any completed chunk.
+                        chunk["segments"] = [
+                            {"start": float(segment["start"]), "end": float(segment["end"]), "text": segment["text"]}
+                            for segment in segments
+                        ]
+                    except TranscriptionInterrupted:
+                        raise
+                    except Exception as exc:
+                        logger.warning("Transcription interrupted at %s (%s)", label, type(exc).__name__)
+                        raise TranscriptionInterrupted(f"Transcription interrupted. Retry from {label}.") from None
+                    finally:
+                        output.unlink(missing_ok=True)
+                    check_current()
+                    self._write_manifest(path, manifest)
+                transcript.extend(
+                    {"start": segment["start"] + cumulative + offset,
+                     "end": segment["end"] + cumulative + offset, "text": segment["text"]}
+                    for segment in chunk["segments"]
+                )
+                offset += duration
+                fraction = (index + (chunk_index + 1) / len(chunks)) / len(audio_urls)
                 if progress_callback:
-                    # Report progress for this phase (handled by SyncManager logic)
-                    progress_callback(chunks_completed / total_chunks)
-
-                gc.collect()
-
-            # Clean up cache only on success
-            if book_cache_dir.exists():
-                shutil.rmtree(book_cache_dir)
-
-            return full_transcript
-
-        except Exception as e:
-            logger.error(f"Transcription failed: {e}")
-            # Don't delete cache dir - allows resume on retry
-            raise e
+                    progress_callback(fraction)
+            cumulative += offset
+            if manifest.get("source_part") == index:
+                source.unlink(missing_ok=True)
+        return transcript
 
     def _is_low_quality_text(self, text: str, min_word_count: int = 3) -> bool:
         """

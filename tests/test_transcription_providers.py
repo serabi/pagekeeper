@@ -32,9 +32,8 @@ class TestLocalWhisperProvider(unittest.TestCase):
         """Test auto detection when CUDA is NOT available."""
         provider = LocalWhisperProvider()
 
-        # Mock torch to raise ImportError or return false for cuda
-        with patch.dict(sys.modules, {"torch": MagicMock()}):
-            sys.modules["torch"].cuda.is_available.return_value = False
+        with patch.dict(sys.modules, {"ctranslate2": MagicMock()}):
+            sys.modules["ctranslate2"].get_cuda_device_count.return_value = 0
 
             device, compute_type = provider._get_device_config()
 
@@ -46,17 +45,14 @@ class TestLocalWhisperProvider(unittest.TestCase):
         """Test auto detection when CUDA IS available."""
         provider = LocalWhisperProvider()
 
-        # Mock torch to have cuda available
-        mock_torch = MagicMock()
-        mock_torch.cuda.is_available.return_value = True
-        mock_torch.cuda.get_device_name.return_value = "Test GPU"
+        runtime = MagicMock()
+        runtime.get_cuda_device_count.return_value = 1
 
-        with patch.dict(sys.modules, {"torch": mock_torch}):
+        with patch.dict(sys.modules, {"ctranslate2": runtime}):
             device, compute_type = provider._get_device_config()
 
             self.assertEqual(device, "cuda")
             self.assertEqual(compute_type, "float16")  # Default for GPU in auto mode
-            mock_logger.info.assert_any_call("CUDA available: Test GPU")
 
     @patch("utils.transcription_providers.logger")
     def test_explicit_config(self, mock_logger):

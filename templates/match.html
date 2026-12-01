@@ -370,6 +370,9 @@
                 </button>
                 {% endif %}
             </div>
+            {% if abs_ok and not storyteller_force_mode %}
+            <p class="help-text">Matching an audiobook with Whisper may download a model on its first run. You can test your transcription backend in Settings.</p>
+            {% endif %}
             <div class="match-footer-spacer"></div>
         </form>
     </main>

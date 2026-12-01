@@ -147,7 +147,7 @@ def index():
             logger.warning(f"Could not fetch Storyteller submissions: {e}")
 
     # Bulk-fetch latest jobs for books in pending/processing/retry states (avoid N+1)
-    job_status_book_ids = [b.id for b in books if b.status in ("pending", "processing", "failed_retry_later")]
+    job_status_book_ids = [b.id for b in books if b.status in ("pending", "processing", "failed_retry_later", "failed_permanent", "transcription_cancelled")]
     jobs_by_book = database_service.get_latest_jobs_bulk(job_status_book_ids)
 
     mappings = []
@@ -225,13 +225,15 @@ def index():
         if st_submission:
             mapping["storyteller_submission_status"] = st_submission.status
 
-        if book.status in ("pending", "processing", "failed_retry_later"):
+        if book.status in ("pending", "processing", "failed_retry_later", "failed_permanent", "transcription_cancelled"):
             job = jobs_by_book.get(book.id)
             if job:
-                mapping["job_progress"] = round((job.progress or 0.0) * 100, 1)
+                mapping["job_progress"] = round(job.progress * 100, 1) if job.progress is not None else None
+                mapping["job_phase"] = job.phase
+                mapping["job_error"] = job.last_error if job.phase in ("Interrupted", "Restarted") else None
                 mapping["retry_count"] = job.retry_count or 0
             else:
-                mapping["job_progress"] = 0.0
+                mapping["job_progress"] = None
                 mapping["retry_count"] = 0
 
         latest_update_time = 0
