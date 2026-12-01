@@ -285,6 +285,14 @@ class TestSettingsComprehensive(unittest.TestCase):
             forwarded = {"X-Forwarded-For": "203.0.113.4"}
             self.assertEqual(self.client.get("/api/logs", headers=forwarded).status_code, 403)
             self.assertEqual(self.client.post("/api/test-connection/abs", headers=forwarded).status_code, 403)
+            self.assertEqual(self.client.get("/api/logs", headers={"X-Forwarded-Proto": "https"}).status_code, 403)
+            with patch.dict(os.environ, {"PAGEKEEPER_TRUST_DASHBOARD_PROXY": "true"}):
+                headers = {**forwarded, "X-Forwarded-Proto": "https", "Origin": "https://localhost"}
+                self.assertEqual(self.client.get("/api/logs", headers=headers).status_code, 200)
+                self.assertEqual(self.client.get(
+                    "/api/logs", headers={**headers, "Sec-Fetch-Site": "cross-site"},
+                ).status_code, 403)
+
 
     @patch("src.blueprints.settings_bp.http_requests.post")
     def test_storyteller_connection_test_falls_back_to_saved_secret(self, mock_post):

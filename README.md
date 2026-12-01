@@ -86,6 +86,10 @@ docker compose up -d
 
 4. Open the dashboard at `http://localhost:4477` and configure your integrations in **Settings**.
 
+### Dashboard access through a reverse proxy
+
+Settings changes, connection tests, and logs are available from a direct local or private network connection. If your reverse proxy authenticates dashboard administrators, set `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true` in the PageKeeper environment to enable these controls through it. Keep the PageKeeper listener private, preserve the dashboard host, and have the proxy set `X-Forwarded-Proto` for HTTPS requests.
+
 ### Securing API secrets at rest
 
 PageKeeper encrypts API keys, tokens, and passwords (e.g. `HARDCOVER_TOKEN`,
