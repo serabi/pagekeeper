@@ -221,7 +221,7 @@ def sync_book_highlights():
 def save_highlight_to_journal():
     """Save BookFusion highlights as reading journal entries for a book."""
     data = request.get_json(silent=True)
-    if not isinstance(data, dict):
+    if not data or not isinstance(data, dict):
         return jsonify({"error": "No data provided"}), 400
 
     abs_id = _safe_book_ref(data.get("abs_id"))
