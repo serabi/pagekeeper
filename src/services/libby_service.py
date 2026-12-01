@@ -128,12 +128,20 @@ class LibbyService:
 
     def sync_hold_suggestions(self):
         holds = self.libby.get_holds()
+        live = set()
         with self.db.get_session() as session:
             for hold in holds:
                 if hold.get("cardId") is None or hold.get("id") is None or not hold.get("title"):
                     continue
                 source_id = f"hold:{hold['cardId']}:{hold['id']}"
+                live.add(source_id)
                 self._queue_suggestion(session, "libby_hold", source_id, hold["title"], hold.get("firstCreatorName"))
+                session.query(PendingSuggestion).filter_by(
+                    source="libby_hold", source_id=source_id, status="ended"
+                ).update({"status": "pending"})
+            session.query(PendingSuggestion).filter_by(source="libby_hold", status="pending").filter(
+                PendingSuggestion.source_id.not_in(live)
+            ).update({"status": "ended"}, synchronize_session=False)
 
     def review_items(self, *, include_unlinked=False):
         with self.db.get_session() as session:

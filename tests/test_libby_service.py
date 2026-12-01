@@ -84,6 +84,21 @@ def test_different_author_and_hold_decisions_stay_resolved(libby_service, tmp_pa
         db.db_manager.close()
 
 
+def test_vanished_hold_leaves_inbox_and_returns_if_it_reappears(libby_service):
+    hold = {"cardId": "a", "id": "hold-1", "title": "Gone Hold"}
+    libby_service.libby.get_holds.return_value = [hold]
+    libby_service.refresh([])
+    assert [item[2] for item in libby_service.review_items()[0]] == ["Gone Hold"]
+
+    libby_service.libby.get_holds.return_value = []
+    libby_service.refresh([])
+    assert libby_service.review_items()[0] == []
+
+    libby_service.libby.get_holds.return_value = [hold]
+    libby_service.refresh([])
+    assert [item[2] for item in libby_service.review_items()[0]] == ["Gone Hold"]
+
+
 def test_journal_accumulates_across_restarts_and_ends_once(libby_service):
     db = libby_service.db
     book = db.save_book(Book(title="The Namesake", author="The Author", status="active"))
