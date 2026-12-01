@@ -310,14 +310,15 @@ class HardcoverSyncClient(SyncClient):
         other_unit = "progress_seconds" if size_key == "pages" else "progress_pages"
         if read.get(other_unit):
             return None
-        if not read.get(unit):
-            return read, edition_id, size
         live_edition = read.get("edition_id")
+        live_size = (read.get("edition") or {}).get(size_key)
+        same_edition = bool(edition_id) and live_edition == int(edition_id)
+        if same_edition and live_size and live_size > 0:
+            size = live_size
+        if not read.get(unit) or same_edition:
+            return read, edition_id, size
         if not live_edition:
             return None
-        live_size = (read.get("edition") or {}).get(size_key)
-        if edition_id and live_edition == int(edition_id):
-            return read, edition_id, live_size if live_size and live_size > 0 else size
         return (read, live_edition, live_size) if live_size and live_size > 0 else None
 
     def _update_audiobook_progress(
