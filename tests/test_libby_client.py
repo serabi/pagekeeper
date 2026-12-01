@@ -149,10 +149,11 @@ class TestPairing:
         assert mock_db.set_settings.call_args.args[0]["LIBBY_IDENTITY_TOKEN"] == VALID_TOKEN
 
     def test_revoked_or_empty_identity_token_reported(self, client):
-        for body in [{"result": "missing_chip"}, {"result": "synchronized", "cards": []}]:
+        for response in [make_response(200, {"result": "missing_chip"}),
+                         make_response(200, {"result": "synchronized", "cards": []}), make_response(401)]:
             with (
                 patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": ""}),
-                patch.object(client.session, "get", return_value=make_response(200, body)),
+                patch.object(client.session, "get", return_value=response),
             ):
                 result = client.pair_with_identity_token(VALID_TOKEN)
             assert result["success"] is False

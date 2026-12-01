@@ -296,7 +296,8 @@ class LibbyClient:
                 headers={"Authorization": f"Bearer {clean_token}"},
                 timeout=REQUEST_TIMEOUT,
             )
-            state = response.json() if response.status_code == 200 else None
+            rejected = response.status_code in (401, 403)
+            state = response.json() if response.status_code == 200 else {} if rejected else None
         except (requests.RequestException, ValueError):
             state = None
 
