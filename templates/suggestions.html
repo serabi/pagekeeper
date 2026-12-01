@@ -99,13 +99,15 @@
             <h2 id="libby-inbox-heading">Libby loans and holds</h2>
             <ul>
                 {% for id, source, title, author, linked_id in libby_items %}
+                {% set item_title = title or ("Untitled hold" if source == 'libby_hold' else "Untitled loan") %}
+                {% set item_name = item_title ~ (" by " ~ author if author else "") %}
                 <li>
-                    <strong>{{ title or "Untitled loan" }}</strong>{% if author %} · {{ author }}{% endif %}
+                    <strong>{{ item_title }}</strong>{% if author %} · {{ author }}{% endif %}
                     <form action="{{ url_for('matching.review_libby_suggestion', suggestion_id=id) }}" method="post">
                         {% if request.args.get('unlinked') == '1' %}<input type="hidden" name="unlinked" value="1">{% endif %}
                         {% if source == 'libby_hold' %}
-                        <button class="btn" name="action" value="add">Add to Want to Read</button>
-                        <button class="btn" name="action" value="dismiss_hold">Dismiss</button>
+                        <button class="btn" name="action" value="add" aria-label="Add to Want to Read ({{ item_name }})">Add to Want to Read</button>
+                        <button type="button" class="btn" value="dismiss_hold" data-libby-confirm aria-label="Dismiss {{ item_name }}">Dismiss</button>
                         {% else %}
                         {% if libby_books %}
                         <label for="libby-book-{{ id }}">PageKeeper book for {{ title or "this loan" }}</label>
@@ -115,9 +117,11 @@
                             <option value="{{ book_id }}" {% if book_id == linked_id %}selected{% endif %}>{{ name }}</option>
                             {% endfor %}
                         </select>
-                        <button class="btn" name="action" value="match">{{ "Change match" if linked_id else "Match book" }}</button>
+                        {% set match_label = "Change match" if linked_id else "Match book" %}
+                        <button class="btn" name="action" value="match" aria-label="{{ match_label }} for {{ item_name }}">{{ match_label }}</button>
                         {% endif %}
-                        <button class="btn" name="action" value="unlink">{{ "Remove match" if linked_id else "Leave unlinked" }}</button>
+                        {% set unlink_label = "Remove match" if linked_id else "Leave unlinked" %}
+                        <button type="button" class="btn" value="unlink" data-libby-confirm aria-label="{{ unlink_label }} for {{ item_name }}">{{ unlink_label }}</button>
                         {% endif %}
                     </form>
                 </li>
