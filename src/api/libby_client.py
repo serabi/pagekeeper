@@ -393,6 +393,7 @@ class LibbyClient:
             logger.error("Libby: /chip/sync returned invalid JSON: %s", e)
             return None
         if not self._valid_shelf(state):
+            logger.error("Libby: /chip/sync returned an unexpected shelf shape")
             return None
         self._last_sync_state = state
         return state
@@ -415,6 +416,8 @@ class LibbyClient:
             and state.get("result") not in ("missing_chip", "revoked")
             and isinstance(state.get("loans"), list)
             and isinstance(state.get("cards"), list)
+            and all(isinstance(card, dict) and (card.get("cardId") or card.get("id")) is not None
+                    for card in state["cards"])
             and all(isinstance(loan, dict) and loan.get("cardId") is not None
                     and (loan.get("id") or loan.get("titleId")) for loan in state["loans"])
         )
