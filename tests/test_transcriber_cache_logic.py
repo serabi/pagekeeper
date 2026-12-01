@@ -214,3 +214,16 @@ def test_short_decoded_chunk_is_rejected(audio_pipeline, tmp_path):
     source.write_bytes(silent_wav(2))
     with pytest.raises(TranscriptionInterrupted, match="could not be decoded"):
         make_transcriber()._prepare_chunk(source, tmp_path / "chunk.wav", 0, 3, Mock())
+
+
+def test_legacy_cache_folders_are_removed(tmp_path):
+    legacy = tmp_path / "audio_cache" / "abs-item-1"
+    legacy.mkdir(parents=True)
+    (legacy / "part_000_split_000.wav").write_bytes(b"old")
+    current = tmp_path / "audio_cache" / "v2-current"
+    current.mkdir()
+
+    AudioTranscriber(tmp_path, Mock(), Mock())
+
+    assert not legacy.exists()
+    assert current.exists()

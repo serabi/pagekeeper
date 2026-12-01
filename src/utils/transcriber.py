@@ -44,6 +44,10 @@ class AudioTranscriber:
         self.data_dir = data_dir
         self.cache_root = data_dir / "audio_cache"
         self.cache_root.mkdir(parents=True, exist_ok=True)
+        # Folders from the pre-v2 layout are never read again.
+        for legacy in self.cache_root.iterdir():
+            if legacy.is_dir() and not legacy.name.startswith("v2-"):
+                shutil.rmtree(legacy, ignore_errors=True)
 
         self._transcript_cache = OrderedDict()
         self._cache_capacity = 3
