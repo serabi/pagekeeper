@@ -75,11 +75,11 @@ function initReadingPage(currentYear, activeTab) {
   }
 
   function showControlsModal() {
-    if (controlsModal) controlsModal.style.display = 'flex';
+    if (controlsModal && !controlsModal.open) controlsModal.showModal();
   }
 
   function hideControlsModal() {
-    if (controlsModal) controlsModal.style.display = 'none';
+    controlsModal?.close();
   }
 
   filterChips.forEach(chip => {
@@ -512,12 +512,8 @@ function initReadingDetail() {
     const bookId = rc.dataset.bookId;
     const hardcoverSyncAvailable = rc.dataset.hardcoverSyncAvailable === 'true';
     const stars = rc.querySelectorAll('.r-star-btn');
-    const label = document.getElementById('rating-label');
+    const choice = document.getElementById('rating-choice');
     const syncStatus = document.getElementById('rating-sync-status');
-
-    function formatRating(value) {
-      return Number(value).toFixed(value % 1 === 0 ? 0 : 1) + '/5';
-    }
 
     function applyRatingState(value) {
       const numeric = Number(value) || 0;
@@ -533,7 +529,7 @@ function initReadingDetail() {
         }
       });
       rc.dataset.rating = String(numeric);
-      if (label) label.textContent = numeric > 0 ? formatRating(numeric) : 'Rate';
+      choice.value = numeric > 0 ? Array.from(choice.options).find(option => Number(option.value) === numeric)?.value || '' : '';
     }
 
     function setSyncStatus(state, message) {
@@ -544,6 +540,7 @@ function initReadingDetail() {
     }
 
     function submitRating(value) {
+      choice.disabled = true;
       fetch(`/api/reading/book/${bookId}/rating`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -554,57 +551,24 @@ function initReadingDetail() {
           return r.json();
         })
         .then(data => {
-          if (data.success) {
-            applyRatingState(data.rating);
-            if (!hardcoverSyncAvailable) {
-              if (syncStatus) syncStatus.hidden = true;
-            } else if (data.hardcover_synced) {
-              setSyncStatus('success', 'Synced to Hardcover');
-            } else if (data.hardcover_error) {
-              setSyncStatus('warning', 'Saved locally, Hardcover sync failed');
-            } else {
-              if (syncStatus) syncStatus.hidden = true;
-            }
+          if (!data.success) throw new Error('Failed to save rating');
+          applyRatingState(data.rating);
+          if (hardcoverSyncAvailable && data.hardcover_synced) {
+            setSyncStatus('success', 'Synced to Hardcover');
+          } else if (hardcoverSyncAvailable && data.hardcover_error) {
+            setSyncStatus('warning', 'Saved locally, Hardcover sync failed');
+          } else if (syncStatus) {
+            syncStatus.hidden = true;
           }
         })
         .catch(() => {
+          applyRatingState(rc.dataset.rating);
           setSyncStatus('error', 'Save failed — rating not saved');
-        });
+        })
+        .finally(() => { choice.disabled = false; });
     }
 
-    function getStarValue(star, clientX) {
-      const idx = parseInt(star.dataset.index, 10);
-      const rect = star.getBoundingClientRect();
-      const isLeftThird = (clientX - rect.left) < rect.width / 3;
-      return isLeftThird ? idx - 0.5 : idx;
-    }
-
-    stars.forEach(star => {
-      // Click / tap: left half → half star, right half → full star
-      star.addEventListener('click', (e) => {
-        submitRating(getStarValue(star, e.clientX));
-      });
-
-      // Touch: use touch coordinates for half-star detection
-      star.addEventListener('touchend', (e) => {
-        e.preventDefault();
-        const touch = e.changedTouches[0];
-        submitRating(getStarValue(star, touch.clientX));
-      });
-
-      // Hover preview (desktop)
-      star.addEventListener('mousemove', (e) => {
-        const previewValue = getStarValue(star, e.clientX);
-        applyRatingState(previewValue);
-        if (label) label.textContent = formatRating(previewValue);
-      });
-    });
-
-    // Restore actual rating when mouse leaves the rating area
-    rc.addEventListener('mouseleave', () => {
-      applyRatingState(parseFloat(rc.dataset.rating || '0'));
-    });
-
+    choice.addEventListener('change', () => submitRating(choice.value ? Number(choice.value) : null));
     applyRatingState(parseFloat(rc.dataset.rating || '0'));
   }
 
@@ -766,7 +730,13 @@ function initReadingDetail() {
     const submitBtn = document.getElementById('journal-submit');
     const cancelBtn = document.getElementById('journal-cancel');
 
+    const saveStatus = document.getElementById('journal-save-status');
+    let journalSaving = false;
+    let draftRevision = 0;
+    textarea.addEventListener('input', () => { draftRevision += 1; });
+
     function resetJournalForm() {
+      draftRevision += 1;
       form.dataset.editJournalId = '';
       if (submitBtn) submitBtn.textContent = 'Add Note';
       if (cancelBtn) cancelBtn.classList.add('hidden');
@@ -776,7 +746,11 @@ function initReadingDetail() {
     form.addEventListener('submit', e => {
       e.preventDefault();
       const entry = textarea.value.trim();
-      if (!entry) return;
+      if (!entry || journalSaving) return;
+      journalSaving = true;
+      submitBtn.disabled = true;
+      saveStatus.textContent = '';
+      const savedRevision = draftRevision;
       const editJournalId = form.dataset.editJournalId;
       const method = editJournalId ? 'PATCH' : 'POST';
       const url = editJournalId
@@ -793,7 +767,7 @@ function initReadingDetail() {
           return r.json();
         })
         .then(data => {
-          if (!data.success) return;
+          if (!data.success) throw new Error(data.error || 'Failed to save');
           if (timeline) {
             if (editJournalId) {
               const item = timeline.querySelector(`.r-tl-item[data-journal-id="${editJournalId}"]`);
@@ -806,10 +780,14 @@ function initReadingDetail() {
               timeline.prepend(buildJournalNode(data.journal));
             }
           }
-          resetJournalForm();
+          if (draftRevision === savedRevision) resetJournalForm();
         })
-        .catch(err => {
-          console.warn('Journal save failed:', err);
+        .catch(() => {
+          saveStatus.textContent = 'Could not save the note. Try again.';
+        })
+        .finally(() => {
+          journalSaving = false;
+          submitBtn.disabled = false;
         });
     });
 
@@ -859,6 +837,7 @@ function initReadingDetail() {
         }
         if (eventType !== 'note') return;
         const text = item?.dataset.entry || '';
+        draftRevision += 1;
         form.dataset.editJournalId = journalId;
         textarea.value = text;
         if (submitBtn) submitBtn.textContent = 'Save Note';
@@ -1111,18 +1090,19 @@ function initTbrTab(hcConfigured) {
 
     const cover = document.createElement('div');
     cover.className = 'r-tbr-card-cover';
+    const empty = document.createElement('div');
+    empty.className = 'r-tbr-card-cover-empty';
+    empty.textContent = '\u{1F4D6}';
+    empty.setAttribute('aria-hidden', 'true');
+    cover.appendChild(empty);
     if (item.cover_url) {
       const img = document.createElement('img');
-      img.src = item.cover_url;
       img.alt = '';
       img.loading = 'lazy';
-      img.onerror = function() { this.style.display = 'none'; };
+      empty.hidden = true;
+      img.addEventListener('error', () => { img.remove(); empty.hidden = false; }, { once: true });
+      img.src = item.cover_url;
       cover.appendChild(img);
-    } else {
-      const empty = document.createElement('div');
-      empty.className = 'r-tbr-card-cover-empty';
-      empty.textContent = '\u{1F4D6}';
-      cover.appendChild(empty);
     }
 
     // Up Next bookmark toggle
@@ -1130,6 +1110,7 @@ function initTbrTab(hcConfigured) {
     bookmarkBtn.className = 'r-tbr-upnext-toggle' + (item.priority ? ' r-tbr-upnext-toggle--active' : '');
     bookmarkBtn.type = 'button';
     bookmarkBtn.title = item.priority ? 'Remove from Up Next' : 'Mark as Up Next';
+    bookmarkBtn.setAttribute('aria-pressed', String(Boolean(item.priority)));
     const bSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     bSvg.setAttribute('viewBox', '0 0 16 16');
     bSvg.setAttribute('width', '16');
@@ -1165,8 +1146,9 @@ function initTbrTab(hcConfigured) {
     const body = document.createElement('div');
     body.className = 'r-tbr-card-body';
 
-    const title = document.createElement('div');
-    title.className = 'r-tbr-card-title';
+    const title = document.createElement('a');
+    title.className = 'r-tbr-card-title r-tbr-card-link';
+    title.href = '/reading/tbr/' + encodeURIComponent(item.id);
     title.textContent = item.title;
     title.title = item.title;
     body.appendChild(title);
@@ -1241,11 +1223,6 @@ function initTbrTab(hcConfigured) {
     body.appendChild(meta);
     card.appendChild(body);
 
-    card.style.cursor = 'pointer';
-    card.addEventListener('click', () => {
-      window.location.href = '/reading/tbr/' + item.id;
-    });
-
     return card;
   }
 
@@ -1257,15 +1234,19 @@ function initTbrTab(hcConfigured) {
   const searchResults = document.getElementById('tbr-search-results');
   const providerBtns = document.querySelectorAll('.r-tbr-provider-btn');
 
-  function showAddModal() { if (addModal) { addModal.style.display = 'flex'; searchInput?.focus(); } }
+  function showAddModal() { if (addModal && !addModal.open) addModal.showModal(); }
   function hideAddModal() {
-    if (addModal) addModal.style.display = 'none';
+    addModal?.close();
     if (searchResults) while (searchResults.firstChild) searchResults.removeChild(searchResults.firstChild);
   }
 
   if (addBtn) addBtn.addEventListener('click', showAddModal);
   if (addClose) addClose.addEventListener('click', hideAddModal);
-  if (addModal) addModal.addEventListener('click', e => { if (e.target === addModal) hideAddModal(); });
+  addModal?.addEventListener('click', e => { if (e.target === addModal) hideAddModal(); });
+  addModal?.addEventListener('close', () => {
+    clearTimeout(_searchTimer);
+    searchResults?.replaceChildren();
+  });
 
   providerBtns.forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1291,16 +1272,17 @@ function initTbrTab(hcConfigured) {
   }
 
   function doSearch(query) {
+    const provider = _activeProvider;
     if (searchResults) setStatusMessage(searchResults, 'Searching...');
 
     fetch('/api/reading/tbr/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, provider: _activeProvider }),
+      body: JSON.stringify({ query, provider }),
     })
       .then(r => r.json())
       .then(data => {
-        if (!searchResults) return;
+        if (!searchResults || !addModal?.open || searchInput?.value.trim() !== query || _activeProvider !== provider) return;
         while (searchResults.firstChild) searchResults.removeChild(searchResults.firstChild);
         if (!data.results || !data.results.length) {
           setStatusMessage(searchResults, 'No results found.', 'var(--color-text-faint)');
@@ -1316,10 +1298,11 @@ function initTbrTab(hcConfigured) {
   }
 
   function buildSearchResult(result) {
-    const el = document.createElement('div');
+    const el = document.createElement('button');
+    el.type = 'button';
     el.className = 'r-tbr-result';
 
-    const cover = document.createElement('div');
+    const cover = document.createElement('span');
     cover.className = 'r-tbr-result-cover';
     if (result.cover_url) {
       const img = document.createElement('img');
@@ -1330,16 +1313,16 @@ function initTbrTab(hcConfigured) {
     }
     el.appendChild(cover);
 
-    const info = document.createElement('div');
+    const info = document.createElement('span');
     info.className = 'r-tbr-result-info';
 
-    const title = document.createElement('div');
+    const title = document.createElement('span');
     title.className = 'r-tbr-result-title';
     title.textContent = result.title;
     info.appendChild(title);
 
     if (result.author) {
-      const author = document.createElement('div');
+      const author = document.createElement('span');
       author.className = 'r-tbr-result-author';
       author.textContent = result.author;
       info.appendChild(author);
@@ -1355,6 +1338,7 @@ function initTbrTab(hcConfigured) {
   }
 
   function addFromSearchResult(result, el) {
+    el.disabled = true;
     fetch('/api/reading/tbr/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1363,16 +1347,18 @@ function initTbrTab(hcConfigured) {
       .then(r => r.json())
       .then(data => {
         if (data.success) {
-          const added = document.createElement('div');
+          const added = document.createElement('span');
           added.className = 'r-tbr-result-added';
           added.textContent = data.created ? 'Added!' : 'Already on list';
           el.querySelector('.r-tbr-result-info')?.appendChild(added);
-          el.style.pointerEvents = 'none';
+
           el.style.opacity = '0.6';
           loadTbrItems();
+        } else {
+          throw new Error(data.error || 'Failed to add book');
         }
       })
-      .catch(() => showToast('Failed to add book'));
+      .catch(() => { el.disabled = false; showToast('Failed to add book'); });
   }
 
   // ── Manual entry ──
@@ -1467,7 +1453,7 @@ function initTbrTab(hcConfigured) {
 
   function showListPicker() {
     if (!listModal || !listPicker) return;
-    listModal.style.display = 'flex';
+    if (!listModal.open) listModal.showModal();
     setStatusMessage(listPicker, 'Loading lists...');
 
     fetch('/api/reading/tbr/hardcover-lists')
@@ -1479,7 +1465,8 @@ function initTbrTab(hcConfigured) {
           return;
         }
         lists.forEach(lst => {
-          const option = document.createElement('div');
+          const option = document.createElement('button');
+          option.type = 'button';
           option.className = 'r-tbr-list-option';
 
           const name = document.createElement('span');
@@ -1501,7 +1488,7 @@ function initTbrTab(hcConfigured) {
       });
   }
 
-  function hideListModal() { if (listModal) listModal.style.display = 'none'; }
+  function hideListModal() { listModal?.close(); }
 
   if (listClose) listClose.addEventListener('click', hideListModal);
   if (listModal) listModal.addEventListener('click', e => { if (e.target === listModal) hideListModal(); });

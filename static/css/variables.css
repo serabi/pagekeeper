@@ -9,8 +9,8 @@
   --color-primary-strong: #0f5f5a;
 
   /* Gradient */
-  --gradient-primary: linear-gradient(135deg, #14B8A6 0%, #0D9488 100%);
-  --gradient-primary-hover: linear-gradient(135deg, #2DD4BF 0%, #0F766E 100%);
+  --gradient-primary: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
+  --gradient-primary-hover: linear-gradient(135deg, #0F766E 0%, #134E4A 100%);
 
   /* Semantic colors */
   --color-success: #0D9488;
