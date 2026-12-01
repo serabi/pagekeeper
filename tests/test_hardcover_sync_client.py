@@ -144,7 +144,6 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=0.25,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
         )
 
         self.assertTrue(result.success)
@@ -180,7 +179,6 @@ class TestHardcoverSyncClient(unittest.TestCase):
             audio_seconds=7200,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
         )
         self.assertTrue(result.success)
         self.assertEqual(result.updated_state["progress_seconds"], 1800)
@@ -217,7 +215,6 @@ class TestHardcoverSyncClient(unittest.TestCase):
             audio_seconds=7200,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
         )
         self.assertTrue(result.success)
         self.assertEqual(result.updated_state["progress_seconds"], 3600)
@@ -253,7 +250,6 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=0.25,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
         )
         self.assertTrue(result.success)
         self.assertEqual(result.updated_state["pages"], 50)
@@ -338,7 +334,6 @@ class TestHardcoverSyncClient(unittest.TestCase):
             audio_seconds=7200,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
         )
         self.assertTrue(result.success)
         saved = self.database_service.get_hardcover_details(self.test_book.id)
@@ -377,7 +372,6 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=0.995,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
         )
 
     @patch("src.sync_clients.hardcover_sync_client.record_write")
@@ -604,7 +598,6 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=1.0,
             started_at="2024-06-01",
             finished_at="2024-07-15",
-            cached_read_id=None,
         )
 
     @patch("src.services.hardcover_service.record_write")

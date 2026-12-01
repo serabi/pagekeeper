@@ -786,7 +786,6 @@ class HardcoverClient(JsonHttpClientBase):
         audio_seconds: int = None,
         started_at: str = None,
         finished_at: str = None,
-        cached_read_id: int = None,
     ) -> dict | None:
         """
         Update reading progress. Returns {"success": bool, "read_id": int} or None.
@@ -796,29 +795,23 @@ class HardcoverClient(JsonHttpClientBase):
 
         Optional started_at/finished_at (YYYY-MM-DD strings) override the default
         of using today's date when filling missing dates on the Hardcover read.
-
-        If cached_read_id is provided, skips the fetch query for existing reads.
         """
         today = self._get_today_date()
         should_start = current_percentage > 0.02
 
-        # Use cached read ID if available, otherwise fetch
         existing_read = None
-        if cached_read_id:
-            existing_read = {"id": cached_read_id, "started_at": "cached", "finished_at": "cached"}
-        else:
-            read_query = """
-            query ($userBookId: Int!) {
-                user_book_reads(where: { user_book_id: { _eq: $userBookId }}, order_by: {id: desc}, limit: 1) {
-                    id
-                    started_at
-                    finished_at
-                }
+        read_query = """
+        query ($userBookId: Int!) {
+            user_book_reads(where: { user_book_id: { _eq: $userBookId }}, order_by: {id: desc}, limit: 1) {
+                id
+                started_at
+                finished_at
             }
-            """
-            read_result = self.query(read_query, {"userBookId": user_book_id})
-            if read_result and read_result.get("user_book_reads") and len(read_result["user_book_reads"]) > 0:
-                existing_read = read_result["user_book_reads"][0]
+        }
+        """
+        read_result = self.query(read_query, {"userBookId": user_book_id})
+        if read_result and read_result.get("user_book_reads") and len(read_result["user_book_reads"]) > 0:
+            existing_read = read_result["user_book_reads"][0]
 
         if existing_read:
             # --- UPDATE EXISTING READ ---
