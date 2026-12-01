@@ -224,6 +224,26 @@ def test_replaced_source_is_not_reused_after_failed_manifest_write(audio_pipelin
     assert [entry["text"] for entry in transcript] == ["new audio", "new audio"]
 
 
+def test_download_and_decode_failures_log_their_cause(audio_pipeline, monkeypatch, caplog):
+    import requests
+
+    make_transcriber, audio, _, _ = audio_pipeline
+
+    def refuse(url, **kwargs):
+        raise requests.ConnectionError(f"refused {url}")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("src.utils.transcriber.requests.get", refuse)
+        with pytest.raises(TranscriptionInterrupted, match="Could not download"):
+            make_transcriber().process_audio("book-log", audio[:1])
+    monkeypatch.setattr(AudioTranscriber, "_run_ffmpeg", Mock(side_effect=subprocess.CalledProcessError(1, "ffmpeg")))
+    with pytest.raises(TranscriptionInterrupted, match="could not be decoded"):
+        make_transcriber().process_audio("book-log", audio[:1])
+
+    assert "ConnectionError: refused https://example.invalid/one?token=***" in caplog.text
+    assert "CalledProcessError" in caplog.text
+
+
 def test_manifest_missing_a_chunk_is_replanned(audio_pipeline):
     make_transcriber, audio, provider, _ = audio_pipeline
     audio = audio[1:2]
