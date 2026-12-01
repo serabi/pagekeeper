@@ -973,7 +973,7 @@ class SuggestionService:
         # Build title-dedup index from existing suggestions to avoid duplicating ABS suggestions
         existing_titles = set()
         for s in self.database_service.get_all_actionable_suggestions():
-            if s.title:
+            if s.title and s.source not in {"libby_loan", "libby_hold"}:
                 existing_titles.add(self._normalize_title(s.title))
 
         ebook_candidates = self._build_ebook_source_candidates(errors)
