@@ -151,10 +151,17 @@ class DeepgramProvider(TranscriptionProvider):
             },
         )
 
+        results = getattr(response, "results", None)
+        # Silence still arrives as an utterance list or a channel alternative; anything less is a bad reply.
+        if getattr(results, "utterances", None) is None and not any(
+            getattr(channel, "alternatives", None) for channel in getattr(results, "channels", None) or []
+        ):
+            raise ValueError("Deepgram returned no results")
+
         segments_out = []
 
         # Parse Deepgram response
-        if hasattr(response, "results") and response.results:
+        if results:
             # Try utterances first (preferred for sentence-level segments)
             if hasattr(response.results, "utterances") and response.results.utterances:
                 for utterance in response.results.utterances:
@@ -184,8 +191,6 @@ class DeepgramProvider(TranscriptionProvider):
                                 segments_out.append(current_segment)
                         elif hasattr(alternative, "transcript") and alternative.transcript:
                             segments_out.append({"start": 0, "end": 0, "text": alternative.transcript.strip()})
-        else:
-            raise ValueError("Deepgram returned no results")
 
         logger.info(f"Deepgram transcription complete: {len(segments_out)} segments")
         return segments_out

@@ -152,6 +152,16 @@ class TestDeepgramProvider(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         DeepgramProvider().transcribe(Path("test.wav"))
 
+    def test_reply_without_utterances_or_alternatives_is_an_error(self):
+        mock_deepgram = MagicMock()
+        results = MagicMock(utterances=None, channels=[])
+        mock_deepgram.DeepgramClient.return_value.listen.v1.media.transcribe_file.return_value = MagicMock(results=results)
+        with patch.dict(sys.modules, {"deepgram": mock_deepgram}):
+            with patch.dict(os.environ, {"DEEPGRAM_API_KEY": DUMMY_API_KEY}):
+                with patch("builtins.open", new_callable=unittest.mock.mock_open, read_data=b"audio_data"):
+                    with self.assertRaises(ValueError):
+                        DeepgramProvider().transcribe(Path("test.wav"))
+
 
 if __name__ == "__main__":
     unittest.main()
