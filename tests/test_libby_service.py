@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from src.db.database_service import DatabaseService
-from src.db.models import Book, HardcoverDetails
+from src.db.models import Book, HardcoverDetails, PendingSuggestion
 from src.services.libby_service import LibbyService
 
 
@@ -134,3 +134,12 @@ def test_unreadable_hold_list_keeps_the_inbox(libby_service):
     libby_service.refresh([])
 
     assert [item[2] for item in libby_service.review_items()[0]] == ["Kept Hold"]
+
+
+def test_hidden_unlinked_loan_shows_in_unlinked_view(libby_service):
+    libby_service.refresh([loan("a", "hidden-loan", title="Hidden Loan")])
+    with libby_service.db.get_session() as session:
+        session.query(PendingSuggestion).filter_by(source="libby_loan").update({"status": "hidden"})
+
+    assert libby_service.review_items()[0] == []
+    assert [item[2] for item in libby_service.review_items(include_unlinked=True)[0]] == ["Hidden Loan"]

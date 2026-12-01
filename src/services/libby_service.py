@@ -148,7 +148,7 @@ class LibbyService:
             visible = PendingSuggestion.status.in_(("pending", "matched"))
             if include_unlinked:
                 active_loans = session.query(LibbyLoan.psn_key).filter_by(active=True)
-                visible |= ((PendingSuggestion.source == "libby_loan") & (PendingSuggestion.status == "dismissed")
+                visible |= ((PendingSuggestion.source == "libby_loan") & PendingSuggestion.status.in_(("dismissed", "hidden"))
                             & PendingSuggestion.source_id.in_(active_loans))
             items = session.query(PendingSuggestion).filter(
                 PendingSuggestion.source.in_(("libby_loan", "libby_hold")),
