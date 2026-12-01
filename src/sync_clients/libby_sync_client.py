@@ -61,6 +61,8 @@ class LibbySyncClient(SyncClient):
         return self.libby_client.is_configured()
 
     def check_connection(self):
+        if time.time() < max(self._retry_after_until, self._disabled_until):
+            return False
         return self.libby_client.check_connection()
 
     def can_be_leader(self) -> bool:
@@ -119,6 +121,7 @@ class LibbySyncClient(SyncClient):
             return dict(self._positions)
 
         self.libby_client.position_access_rejected = False
+        self.libby_client.reader_throttled = False
         loans = self.libby_client.get_active_loans(force=True)
         if loans is None:
             self.shelf_status = "Shelf refresh failed. Existing loans are kept. Check the setup code connection."
@@ -134,9 +137,18 @@ class LibbySyncClient(SyncClient):
         can_read = self.libby_client.can_read_positions
         if can_read:
             for loan in loans:
-                pct, seconds = self._read_loan_position(loan)
+                if self.libby_client.position_access_rejected is True or self.libby_client.reader_throttled is True:
+                    break
+                try:
+                    pct, seconds = self._read_loan_position(loan)
+                except (AttributeError, KeyError, TypeError) as e:
+                    logger.warning("Libby: unexpected position data for %s: %s",
+                                   sanitize_log_data(loan["psn_key"]), type(e).__name__)
+                    continue
                 if pct is not None or seconds is not None:
                     fresh[loan["psn_key"]] = {"pct": pct, "reading_time": seconds}
+            if self.libby_client.reader_throttled is True:
+                self._retry_after_until = time.time() + max(self._retry_after_seconds(), MIN_FETCH_GAP)
 
         self._last_fetch = time.time()
         self._consecutive_failures = 0
@@ -170,11 +182,14 @@ class LibbySyncClient(SyncClient):
             self.libby_service.db.set_settings(values)
         return dict(fresh)
 
+    def _retry_after_seconds(self):
+        retry_after = self.libby_client.retry_after_seconds
+        return retry_after if isinstance(retry_after, (int, float)) else 0
+
     def _register_failure(self):
         self._consecutive_failures += 1
-        retry_after = self.libby_client.retry_after_seconds
-        retry_after = retry_after if isinstance(retry_after, (int, float)) else 0
-        self._retry_after_until = time.time() + max(retry_after, MIN_FETCH_GAP * 2 ** (self._consecutive_failures - 1))
+        backoff = MIN_FETCH_GAP * 2 ** (self._consecutive_failures - 1)
+        self._retry_after_until = time.time() + max(self._retry_after_seconds(), backoff)
         if self._consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
             self._disabled_until = time.time() + AUTO_DISABLE_COOLDOWN_SECS
             self._consecutive_failures = 0

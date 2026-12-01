@@ -71,6 +71,7 @@ class LibbyClient:
 
     def __init__(self, database_service=None, env_prefix="LIBBY"):
         self.position_access_rejected = False
+        self.reader_throttled = False
         self.db = database_service
         self.env_prefix = env_prefix
         self.session = requests.Session()
@@ -398,6 +399,13 @@ class LibbyClient:
         self._last_sync_state = state
         return state
 
+    def _note_reader_failure(self, response):
+        if response.status_code in (401, 403):
+            self.position_access_rejected = True
+        elif response.status_code == 429:
+            self.reader_throttled = True
+            self.retry_after_seconds = self._retry_after(response.headers.get("Retry-After", ""))
+
     @staticmethod
     def _retry_after(value):
         if not isinstance(value, str) or not value:
@@ -530,8 +538,7 @@ class LibbyClient:
         if response is None:
             return None
         if response.status_code != 200:
-            if response.status_code in (401, 403):
-                self.position_access_rejected = True
+            self._note_reader_failure(response)
             logger.error(
                 "Libby: passport request for %s returned HTTP %s",
                 sanitize_log_data(psn_key),
@@ -568,8 +575,7 @@ class LibbyClient:
         if response is None:
             return None
         if response.status_code != 200:
-            if response.status_code in (401, 403):
-                self.position_access_rejected = True
+            self._note_reader_failure(response)
             logger.debug(
                 "Libby: legacy position store for %s returned HTTP %s",
                 sanitize_log_data(f"{card_id}-{title_id}"),
@@ -594,6 +600,8 @@ class LibbyClient:
             logger.error("Libby: possession request failed: %s", sanitize_exception(e))
             return None
         if response.status_code != 200:
+            if response.status_code == 429:
+                self._note_reader_failure(response)
             logger.debug("Libby: possession returned HTTP %s", response.status_code)
             return None
         try:

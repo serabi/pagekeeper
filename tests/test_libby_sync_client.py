@@ -116,6 +116,34 @@ class TestBulkFetch:
         assert first == second
         assert mock_libby.get_active_loans.call_count == 1
 
+    def test_reader_throttle_stops_poll_and_blocks_probe(self, client, mock_libby):
+        mock_libby.is_configured.return_value = True
+        mock_libby.poll_mins = 60
+        mock_libby.can_read_positions = True
+        mock_libby.get_passport.return_value = None
+        mock_libby.get_active_loans.return_value = [make_loan("1-1"), make_loan("1-2")]
+
+        def throttled(*_):
+            mock_libby.reader_throttled = True
+            mock_libby.retry_after_seconds = 300
+
+        mock_libby.get_legacy_position.side_effect = throttled
+        client.fetch_bulk_state()
+
+        mock_libby.get_legacy_position.assert_called_once()
+        assert client._retry_after_until >= time.time() + 290
+        assert client.check_connection() is False
+        mock_libby.check_connection.assert_not_called()
+
+    def test_malformed_loan_data_does_not_abort_poll(self, client, mock_libby):
+        mock_libby.is_configured.return_value = True
+        mock_libby.poll_mins = 60
+        mock_libby.get_active_loans.return_value = [make_loan("1-1"), make_loan("1-2")]
+        mock_libby.get_legacy_position.side_effect = [AttributeError("list"), {"position": {"percentageOfBook": 0.5}}]
+
+        assert client.fetch_bulk_state() == {"1-2": {"pct": 0.5, "reading_time": None}}
+        assert client._last_fetch is not None
+
     def test_sync_failure_counts_toward_disable(self, client, mock_libby):
         mock_libby.is_configured.return_value = True
         mock_libby.poll_mins = 60
