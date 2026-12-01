@@ -199,6 +199,8 @@ class WhisperCppServerProvider(TranscriptionProvider):
         url = settings.get("WHISPER_CPP_URL", "").strip()
         if not url:
             raise ValueError("WHISPER_CPP_URL is not configured. Set it in Settings → Advanced Options.")
+        if not url.lower().startswith(("http://", "https://")):
+            url = f"http://{url}"
         self.server_url = url
         self.model = settings.get("WHISPER_MODEL", "small")
 
