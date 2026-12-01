@@ -364,10 +364,10 @@ class AudioTranscriber:
             if chunks is None or any(not isinstance(chunk.get("segments"), list) for chunk in chunks):
                 if manifest.get("source_part") != index or not source.exists():
                     report(f"Preparing audio part {index + 1} of {len(audio_urls)}")
-                    if manifest.pop("source_part", None) is not None:
-                        # Forget the old source on disk before replacing it, so its chunks are rechecked on retry.
-                        with commit_guard():
-                            self._write_manifest(path, manifest)
+                    # Forget any source the saved manifest names before replacing it, even a rejected one.
+                    manifest.pop("source_part", None)
+                    with commit_guard():
+                        self._write_manifest(path, manifest)
                     try:
                         self._download_part(audio, download, check_current)
                     except requests.RequestException as exc:

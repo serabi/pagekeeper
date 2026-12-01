@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, Mock
 
 import pytest
+import requests
 
 from src.utils.transcriber import AudioTranscriber, TranscriptionInterrupted
 
@@ -269,6 +270,44 @@ def test_discard_leaves_no_resumable_checkpoint_when_removal_fails(audio_pipelin
     transcriber.discard_audio_checkpoint("book-42")
 
     assert not (transcriber._job_cache("book-42") / "manifest.json").exists()
+
+
+def test_rejected_manifest_source_is_not_reused_after_failed_write(audio_pipeline, monkeypatch):
+    make_transcriber, audio, provider, downloads = audio_pipeline
+    first = audio[1:2]
+    provider.transcribe.side_effect = [[{"start": 0, "end": 1, "text": "first audio"}], TimeoutError()]
+    with pytest.raises(TranscriptionInterrupted):
+        make_transcriber().process_audio("book-42", first)
+
+    original_get = requests.get
+    moved = silent_wav(6)[:-1] + b"\x01"
+
+    @contextmanager
+    def download(url, **kwargs):
+        if "moved" not in url:
+            with original_get(url, **kwargs) as response:
+                yield response
+            return
+        yield Mock(headers={}, iter_content=Mock(return_value=[moved]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    directory = make_transcriber()._job_cache("book-42")
+    write = AudioTranscriber._write_manifest
+
+    def fail_once_source_replaced(path, manifest):
+        if (directory / "source.wav").exists():
+            raise OSError("disk full")
+        write(path, manifest)
+
+    monkeypatch.setattr(AudioTranscriber, "_write_manifest", staticmethod(fail_once_source_replaced))
+    with pytest.raises(OSError):
+        make_transcriber().process_audio("book-42", [{"stream_url": "https://example.invalid/moved"}])
+
+    monkeypatch.setattr(AudioTranscriber, "_write_manifest", staticmethod(write))
+    provider.transcribe.side_effect = None
+    provider.transcribe.return_value = [{"start": 0, "end": 1, "text": "first again"}]
+    transcript = make_transcriber().process_audio("book-42", first)
+    assert [entry["text"] for entry in transcript] == ["first again", "first again"]
 
 
 def test_manifest_missing_a_chunk_is_replanned(audio_pipeline):
