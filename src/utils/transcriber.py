@@ -367,7 +367,8 @@ class AudioTranscriber:
                             self._write_manifest(path, manifest)
                     try:
                         self._download_part(audio, download, check_current)
-                    except requests.RequestException:
+                    except requests.RequestException as exc:
+                        logger.warning("Audio part %s download failed (%s)", index + 1, sanitize_exception(exc))
                         raise TranscriptionInterrupted(
                             f"Could not download audio part {index + 1} of {len(audio_urls)}. Check the source and retry."
                         ) from None
@@ -379,7 +380,8 @@ class AudioTranscriber:
                         self._run_ffmpeg(["-i", str(download), *self.PCM, "-rf64", "auto", str(staging)],
                                          check_current, timeout=3600)
                         staging.replace(source)
-                    except (OSError, subprocess.SubprocessError):
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        logger.warning("Audio part %s decode failed (%s)", index + 1, sanitize_exception(exc))
                         raise TranscriptionInterrupted(
                             f"Audio part {index + 1} could not be decoded. Check the source and retry."
                         ) from None
