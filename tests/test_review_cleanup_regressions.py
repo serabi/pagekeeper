@@ -20,6 +20,7 @@ from src.services.progress_reset_service import ProgressResetService
 from src.services.reading_date_service import ReadingDateService
 from src.services.status_machine import StatusMachine
 from src.services.suggestion_service import _MIN_CANDIDATE_SCORE, SuggestionService
+from src.sync_clients.libby_sync_client import LibbySyncClient
 from src.sync_clients.sync_client_interface import SyncResult
 from src.sync_manager import SyncManager
 
@@ -148,6 +149,30 @@ def test_audio_without_text_syncs_percentage_but_not_positions(db):
     kosync.update_progress.assert_not_called()
     assert {state.client_name: state.percentage for state in db.get_states_for_book(book.id)} == {
         "abs": 0.48, "hardcover": 0.48,
+    }
+
+
+def test_stale_libby_position_never_lowers_other_services(db):
+    book = db.save_book(Book(abs_id="libby-stale", title="Stale", libby_psn_key="card-title", status="active"))
+    db.save_state(State(book_id=book.id, abs_id=book.abs_id, client_name="hardcover", percentage=0.9))
+    libby_api = Mock()
+    libby_api.is_configured.return_value = True
+    hardcover = Mock(accepts_unaligned_progress=True)
+    hardcover.get_supported_sync_types.return_value = {"audiobook", "ebook"}
+    hardcover.get_service_state.return_value = None
+    manager = SyncManager.__new__(SyncManager)
+    manager.database_service = db
+    manager.alignment_service = None
+    manager.ebook_parser = Mock()
+    manager.sync_delta_between_clients = 0.01
+    manager.sync_clients = {"Libby": LibbySyncClient(libby_api, Mock()), "Hardcover": hardcover}
+
+    for pct in (0.42, 0.45):
+        manager._sync_single_book(book, {"Libby": {"card-title": {"pct": pct}}})
+
+    hardcover.update_progress.assert_not_called()
+    assert {state.client_name: state.percentage for state in db.get_states_for_book(book.id)} == {
+        "hardcover": 0.9, "libby": 0.45,
     }
 
 

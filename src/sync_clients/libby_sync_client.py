@@ -262,7 +262,7 @@ class LibbySyncClient(SyncClient):
             return None
 
         pct = data["pct"]
-        previous = prev_state.percentage if prev_state and prev_state.percentage is not None else 0
+        previous = prev_state.percentage if prev_state and prev_state.percentage is not None else pct
         threshold = float(os.getenv("SYNC_DELTA_KOSYNC_PERCENT", 1)) / 100.0
 
         return ServiceState(
