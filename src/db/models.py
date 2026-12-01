@@ -217,6 +217,7 @@ class LibbyLoan(Base):
     psn_key = Column(String(255), primary_key=True)
     book_id = Column(Integer, ForeignKey("books.id", ondelete="SET NULL"), index=True)
     journalled_seconds = Column(Integer, nullable=True)
+    active = Column(Boolean, nullable=False, server_default=sa.true())
 
 
 class ReadingJournal(Base):

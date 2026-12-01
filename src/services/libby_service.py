@@ -27,23 +27,29 @@ class LibbyService:
 
     def loan_keys(self, book_id):
         with self.db.get_session() as session:
-            return [key for (key,) in session.query(LibbyLoan.psn_key).filter_by(book_id=book_id).order_by(LibbyLoan.psn_key)]
+            return [key for (key,) in session.query(LibbyLoan.psn_key).filter_by(book_id=book_id, active=True).order_by(LibbyLoan.psn_key)]
 
     def match_loans(self, loans):
         with self.db.get_session() as session:
-            known = {key for (key,) in session.query(LibbyLoan.psn_key)}
+            known = dict(session.query(LibbyLoan.psn_key, LibbyLoan.active).all())
             retained = {key: status for key, status in session.query(
                 PendingSuggestion.source_id, PendingSuggestion.status,
             ).filter_by(source="libby_loan")}
         for loan in loans:
             psn = loan["psn_key"]
-            if psn in known and psn in retained:
+            if known.get(psn) and psn in retained:
                 continue
             if psn in known:
                 with self.db.get_session() as session:
                     existing = session.get(LibbyLoan, psn)
-                    self._queue_suggestion(session, "libby_loan", psn, loan.get("title"), loan.get("authors"),
-                                           status="matched" if existing and existing.book_id else "pending")
+                    if existing is None:
+                        continue
+                    existing.active = True
+                    status = "matched" if existing.book_id is not None else "pending"
+                    self._queue_suggestion(session, "libby_loan", psn, loan.get("title"), loan.get("authors"), status=status)
+                    session.query(PendingSuggestion).filter_by(
+                        source="libby_loan", source_id=psn, status="ended"
+                    ).update({"status": status})
                 continue
             media = self.thunder.get_media(loan["title_id"])
             isbns = {self._isbn(value) for value in self.thunder.extract_isbns(media)}
@@ -95,10 +101,13 @@ class LibbyService:
     def handle_lifecycle(self, active_loans):
         live = {loan["psn_key"] for loan in active_loans}
         with self.db.get_session() as session:
-            ended = session.query(LibbyLoan).filter(LibbyLoan.psn_key.not_in(live)).all()
+            ended = session.query(LibbyLoan).filter_by(active=True).filter(LibbyLoan.psn_key.not_in(live)).all()
             for loan in ended:
                 # Claim the transition before recording it, including if another refresh ran.
-                if session.query(LibbyLoan).filter_by(psn_key=loan.psn_key).delete() and loan.book_id:
+                changed = session.query(LibbyLoan).filter_by(psn_key=loan.psn_key, active=True).update(
+                    {"active": False, "journalled_seconds": None},
+                )
+                if changed and loan.book_id:
                     session.add(ReadingJournal(
                         book_id=loan.book_id, event="note",
                         entry="Libby loan ended (returned or expired) — position sync stopped.",
@@ -115,7 +124,7 @@ class LibbyService:
             return
         with self.db.get_session() as session:
             link = session.get(LibbyLoan, loan["psn_key"])
-            if link is None or link.book_id is None:
+            if link is None or not link.active or link.book_id is None:
                 return
             previous = link.journalled_seconds
             if previous is None or current < previous:
@@ -161,7 +170,7 @@ class LibbyService:
             if not item or item.source != "libby_loan" or item.status == "ended":
                 return False
             loan = session.get(LibbyLoan, item.source_id)
-            if loan is None or (book_id is not None and session.get(Book, book_id) is None):
+            if loan is None or not loan.active or (book_id is not None and session.get(Book, book_id) is None):
                 return False
             if book_id != loan.book_id:
                 loan.journalled_seconds = None

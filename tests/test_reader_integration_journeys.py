@@ -326,8 +326,8 @@ def test_reader_migration_preserves_legacy_libby_match_and_job(tmp_path):
     migrated = DatabaseService(str(path))
     try:
         with sqlite3.connect(path) as connection:
-            assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == ("ee377fa20782",)
-            assert connection.execute("SELECT book_id, journalled_seconds FROM libby_loans").fetchone() == (7, None)
+            assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == ("9ef1b0c6ce28",)
+            assert connection.execute("SELECT book_id, journalled_seconds, active FROM libby_loans").fetchone() == (7, None, 1)
             assert connection.execute("SELECT title, libby_psn_key FROM books WHERE id = 7").fetchone() == (
                 "Legacy fixture", "legacy-loan"
             )
