@@ -60,7 +60,7 @@ def review_setup(mock_container, monkeypatch):
     grimmory = Mock()
     grimmory.book_file_source_id.side_effect = lambda book: book["source_id"]
 
-    def find_grimmory_file(filename, source_id=None):
+    def find_grimmory_file(filename, source_id=None, *, container=None):
         if source_id not in ("2:44:441", "default:44:441"):
             return None, None
         return {

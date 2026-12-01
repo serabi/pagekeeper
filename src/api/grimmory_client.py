@@ -662,14 +662,20 @@ class GrimmoryClient:
         if not self._book_identity_cache or time.time() - self._cache_timestamp > 3600:
             self._refresh_book_cache()
 
-    def find_unambiguous_file(self, filename, allow_refresh=True):
+    def has_cached_filename(self, filename):
+        return Path(filename).name.lower() in self._book_case_insensitive_filenames
+
+    def find_unambiguous_file(self, filename, *, book_id=None):
         if not filename:
             return None
-        self._ensure_fresh_cache(allow_refresh)
+        self._ensure_fresh_cache()
         names = self._book_case_insensitive_filenames.get(Path(filename).name.lower(), ())
-        if len(names) == 1:
-            return self._book_cache.get(next(iter(names)))
-        return None
+        matches = [
+            self._book_identity_cache[identity]
+            for name in names for identity in self._filename_identities.get(name, ())
+            if book_id is None or str(self._book_identity_cache[identity].get("id")) == str(book_id)
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     def find_book_by_filename(self, ebook_filename, allow_refresh=True):
         """Find a book by its filename using exact, stem, or normalized matching."""
@@ -785,6 +791,8 @@ class GrimmoryClient:
         try:
             response = self.session.get(url, headers=headers, timeout=60)
 
+            if file_id is not None and response.status_code == 404 and selected.get("isPrimary") is True:
+                return self.download_book(book_id)
             if file_id is None and response.status_code == 404:
                 file_url = f"{self.base_url}/api/v1/books/{book_id}/file"
                 logger.debug(f"404 on /download, trying fallback: {file_url}")
@@ -1033,6 +1041,16 @@ class GrimmoryClientGroup:
             for book in c.get_all_books():
                 results.append({**book, "_instance_id": c.instance_id})
         return results
+
+    def find_unambiguous_file(self, filename):
+        matches = []
+        for client in self._active:
+            book = client.find_unambiguous_file(filename)
+            if book:
+                matches.append({**book, "_instance_id": client.instance_id})
+            elif client.has_cached_filename(filename):
+                return None
+        return matches[0] if len(matches) == 1 else None
 
     def find_book_by_filename(self, ebook_filename, allow_refresh=True):
         for c in self._active:

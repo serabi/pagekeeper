@@ -14,29 +14,34 @@ def find_in_grimmory(filename, source_id=None, *, container):
     if not group.is_configured():
         return None, None
 
-    if source_id:
-        parts = str(source_id).split(":", 2)
-        client_factories = {"default": container.grimmory_client, "2": container.grimmory_client_2}
-        client_factory = client_factories.get(parts[0])
-        if not client_factory or len(parts) < 2:
+    if source_id and ":" in str(source_id):
+        instance_id, identity = str(source_id).split(":", 1)
+        if instance_id == "default":
+            client = container.grimmory_client()
+        elif instance_id == "2":
+            client = container.grimmory_client_2()
+        else:
             return None, None
-        client = client_factory()
         if not client or not client.is_configured():
             return None, None
-        if len(parts) == 3:
+        if filename and identity.lower() == filename.lower():
+            book = client.find_unambiguous_file(filename)
+        elif ":" in identity:
             book = client.find_book_file_by_source_id(source_id)
         else:
-            book = client.find_unambiguous_file(filename)
-            if book and not (
-                str(book.get("id")) == parts[1] or parts[1].lower() == filename.lower()
-            ):
-                book = None
-        return ({**book, "_instance_id": parts[0]}, client) if book else (None, None)
+            book = client.find_unambiguous_file(filename, book_id=identity)
+        return ({**book, "_instance_id": instance_id}, client) if book else (None, None)
 
     if filename:
-        book = group.find_book_by_filename(filename)
+        if not source_id:
+            book = group.find_book_by_filename(filename)
+        elif str(source_id).lower() == filename.lower():
+            book = group.find_unambiguous_file(filename)
+        else:
+            book = None
         if book:
-            return book, container.grimmory_client_2() if book.get("_instance_id") == "2" else container.grimmory_client()
+            client = container.grimmory_client_2() if book.get("_instance_id") == "2" else container.grimmory_client()
+            return book, client
     return None, None
 
 
@@ -87,6 +92,10 @@ def get_kosync_id_for_ebook(
                     return kosync_id
         except Exception as e:
             logger.warning(f"Failed to get KOSync ID from Grimmory: {e}")
+
+    if grimmory_file_id is not None:
+        # A local file with this name can belong to a different edition.
+        return None
 
     # Fall back to filesystem
     ebook_path = find_ebook_file(ebook_filename, ebook_dir)

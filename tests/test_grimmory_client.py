@@ -340,6 +340,57 @@ def test_update_exact_audiobook_uses_file_progress(grimmory_client):
     assert book["audiobookProgress"]["percentage"] == 50.0
 
 
+def test_qualified_primary_download_works_with_legacy_endpoint(grimmory_client):
+    grimmory_client._process_book_detail({
+        "id": 10, "primaryFile": {"id": 41, "fileName": "primary.epub", "bookType": "EPUB"},
+    })
+    grimmory_client._get_fresh_token = MagicMock(return_value="fixture-token")
+    grimmory_client.session.get = MagicMock(side_effect=[
+        MagicMock(status_code=404), MagicMock(status_code=200, content=b"primary epub"),
+    ])
+
+    assert grimmory_client.download_book(10, file_id=41) == b"primary epub"
+    requested_urls = [call.args[0] for call in grimmory_client.session.get.call_args_list]
+    assert requested_urls[0].endswith("/api/v1/books/10/files/41/download")
+    assert requested_urls[1].endswith("/api/v1/books/10/download")
+
+
+def test_ebook_lookup_resolves_exact_editions_and_rejects_ambiguous_legacy_names(grimmory_client, tmp_path):
+    from types import SimpleNamespace
+
+    from src.services.ebook_lookup import find_in_grimmory, get_kosync_id_for_ebook
+
+    grimmory_client._process_book_detail({
+        "id": 10, "primaryFile": {"id": 41, "fileName": "same.epub", "bookType": "EPUB"},
+    })
+    grimmory_client._cache_timestamp = 9999999999
+    group = GrimmoryClientGroup([grimmory_client])
+    parser = MagicMock()
+    container = SimpleNamespace(
+        grimmory_client=lambda: grimmory_client,
+        grimmory_client_group=lambda: group,
+        ebook_parser=lambda: parser,
+    )
+    assert find_in_grimmory("same.epub", "same.epub", container=container)[0]["bookFileId"] == 41
+
+    grimmory_client._process_book_detail({
+        "id": 11, "primaryFile": {"id": 43, "fileName": "same.epub", "bookType": "EPUB"},
+    })
+    assert find_in_grimmory("same.epub", "same.epub", container=container) == (None, None)
+    assert find_in_grimmory("same.epub", "default:same.epub", container=container) == (None, None)
+    assert find_in_grimmory("same.epub", "default:10", container=container)[0]["bookFileId"] == 41
+    assert find_in_grimmory("wrong.epub", "default:11:43", container=container)[0]["bookFileId"] == 43
+
+    (tmp_path / "same.epub").write_bytes(b"unrelated local edition")
+    grimmory_client.download_book = MagicMock(return_value=None)
+    assert get_kosync_id_for_ebook(
+        "same.epub", 11, bl_client=grimmory_client, grimmory_file_id=43,
+        container=container, ebook_dir=tmp_path, epub_cache=tmp_path,
+    ) is None
+    grimmory_client.download_book.assert_called_once_with(11, file_id=43)
+    parser.get_kosync_id.assert_not_called()
+
+
 @pytest.mark.parametrize("audio_is_primary", [False, True])
 def test_processes_primary_and_alternative_formats_with_exact_file_identity(grimmory_client, audio_is_primary):
     ebook = {"id": 41, "fileName": "book.epub", "bookType": "EPUB"}
