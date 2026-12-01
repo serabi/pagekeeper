@@ -473,7 +473,7 @@ class LibbyClient:
         state = self.get_sync_state()
         if not state:
             return None
-        holds = state.get("holds") or []
+        holds = state.get("holds", [])
         if not isinstance(holds, list) or not all(
             isinstance(h, dict) and h.get("cardId") is not None and h.get("id") is not None and h.get("title")
             for h in holds
