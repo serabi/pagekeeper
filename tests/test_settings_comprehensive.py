@@ -262,9 +262,34 @@ class TestSettingsComprehensive(unittest.TestCase):
         self.assertEqual(args[0], "http://abs.local:13378/api/me")
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer payload-token")
 
+    @patch("src.blueprints.settings_bp.http_requests.get")
+    def test_changed_abs_origin_requires_explicit_token(self, mock_get):
+        with patch.dict(os.environ, {"ABS_SERVER": "https://reader.invalid", "ABS_KEY": "fixture-token"}):
+            response = self.client.post("/api/test-connection/abs", json={"server": "https://other.invalid"})
+            self.assertFalse(response.json["success"])
+            mock_get.assert_not_called()
+
+            mock_get.return_value.status_code = 200
+            response = self.client.post(
+                "/api/test-connection/abs", json={"server": "https://other.invalid", "token": "new-fixture-token"}
+            )
+            self.assertTrue(response.json["success"])
+            self.assertEqual(mock_get.call_args.kwargs["headers"]["Authorization"], "Bearer new-fixture-token")
+            self.assertFalse(mock_get.call_args.kwargs["allow_redirects"])
+
+    def test_settings_ignore_internal_keys_and_deny_untrusted_proxy(self):
+        with patch.dict(os.environ, {"INTERNAL_SERVICE_TOKEN": "fixture-token"}):
+            response = self.client.post("/settings", data={"INTERNAL_SERVICE_TOKEN": "ignored"})
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(os.environ["INTERNAL_SERVICE_TOKEN"], "fixture-token")
+            forwarded = {"X-Forwarded-For": "203.0.113.4"}
+            self.assertEqual(self.client.get("/api/logs", headers=forwarded).status_code, 403)
+            self.assertEqual(self.client.post("/api/test-connection/abs", headers=forwarded).status_code, 403)
+
     @patch("src.blueprints.settings_bp.http_requests.post")
     def test_storyteller_connection_test_falls_back_to_saved_secret(self, mock_post):
         os.environ["STORYTELLER_PASSWORD"] = "saved-secret"
+        os.environ["STORYTELLER_API_URL"] = "http://story.local:8000"
         mock_response = Mock()
         mock_response.status_code = 200
         mock_post.return_value = mock_response

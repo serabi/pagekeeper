@@ -41,7 +41,7 @@ def kosync_users_auth():
     """KOReader auth check - validates credentials per kosync-dotnet spec"""
     remote = request.remote_addr
     rate_limiter = current_app.config.get("rate_limiter")
-    if remote not in ("127.0.0.1", "::1") and rate_limiter:
+    if rate_limiter:
         from src.utils.rate_limiter import TokenBucketRateLimiter
 
         if not rate_limiter.check(remote, TokenBucketRateLimiter.AUTH_TOKEN_COST):
@@ -77,7 +77,7 @@ def kosync_users_create():
     """Stub for KOReader user registration check"""
     remote = request.remote_addr
     rate_limiter = current_app.config.get("rate_limiter")
-    if remote not in ("127.0.0.1", "::1") and rate_limiter:
+    if rate_limiter:
         from src.utils.rate_limiter import TokenBucketRateLimiter
 
         if not rate_limiter.check(remote, TokenBucketRateLimiter.AUTH_TOKEN_COST):
@@ -92,7 +92,7 @@ def kosync_users_login():
     """Stub for KOReader login check"""
     remote = request.remote_addr
     rate_limiter = current_app.config.get("rate_limiter")
-    if remote not in ("127.0.0.1", "::1") and rate_limiter:
+    if rate_limiter:
         from src.utils.rate_limiter import TokenBucketRateLimiter
 
         if not rate_limiter.check(remote, TokenBucketRateLimiter.AUTH_TOKEN_COST):

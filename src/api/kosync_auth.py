@@ -44,10 +44,9 @@ def kosync_auth_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
         remote = request.remote_addr
-        is_loopback = remote in ("127.0.0.1", "::1")
 
         rate_limiter = current_app.config.get("rate_limiter")
-        if not is_loopback and rate_limiter:
+        if rate_limiter:
             from src.utils.rate_limiter import TokenBucketRateLimiter
 
             if not rate_limiter.check(remote, TokenBucketRateLimiter.AUTH_TOKEN_COST):
