@@ -787,6 +787,10 @@ class HardcoverClient(JsonHttpClientBase):
                 edition_id
                 progress_pages
                 progress_seconds
+                edition {
+                    pages
+                    audio_seconds
+                }
             }
         }
         """
