@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from threading import Event, Lock
@@ -227,6 +228,22 @@ def test_clear_progress_zeroes_libby_and_keeps_its_cached_sample_as_marker(db, m
 
     assert db.get_state(book.id, "libby").percentage == 0.0
     assert manager._promote_libby_loans({"card-title": {"pct": 0.45}}) == []
+
+
+def test_clear_progress_marker_uses_cached_libby_sample_during_cooldown(db, monkeypatch):
+    monkeypatch.setenv("REPROCESS_ON_CLEAR_IF_NO_ALIGNMENT", "false")
+    book = db.save_book(Book(abs_id="libby-cooldown", title="Cooldown", libby_psn_key="card-title", status="active"))
+    manager, _ = _libby_hardcover_manager(db)
+    manager._pending_clears, manager._pending_clears_lock = set(), Lock()
+    manager.container = None
+    manager._sync_single_book(book, {"Libby": {"card-title": {"pct": 0.42}}})
+    libby = manager.sync_clients["Libby"]
+    libby._positions = {"card-title": {"pct": 0.45}}
+    libby._disabled_until = time.time() + 60
+    ProgressResetService(db, None, manager.sync_clients, Lock(), set(), Lock()).clear_progress(book.id)
+    libby._disabled_until = 0
+
+    assert manager._promote_libby_loans(libby._positions) == []
 
 
 def test_first_sync_after_libby_promotion_starts_from_the_cleared_position(db, monkeypatch):

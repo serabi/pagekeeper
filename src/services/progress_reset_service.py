@@ -102,10 +102,9 @@ class ProgressResetService:
         """Libby's newest known position, kept as a marker so only newer Libby progress restarts the book."""
         seen = self.database_service.get_state(book.id, "libby")
         libby = self.sync_clients.get("Libby")
-        cached = libby.get_service_state(book, None) if libby else None
         positions = [
             *((seen.percentage, seen.timestamp) if seen else ()),
-            cached.current["pct"] if cached else None,
+            libby.cached_pct(book) if libby else None,
         ]
         return max((p for p in positions if p is not None), default=None)
 
