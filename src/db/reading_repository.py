@@ -43,10 +43,7 @@ class ReadingRepository(BaseRepository):
 
     def reset_book_reading_progress(self, book_id, zero_states=(), *, reprocess=False):
         with self.get_session() as session:
-            # Libby's observed position survives a clear so the same cached sample cannot restart the book.
-            cleared = session.execute(
-                delete(State).where(State.book_id == book_id, State.client_name != "libby")
-            ).rowcount
+            cleared = session.execute(delete(State).where(State.book_id == book_id)).rowcount
             session.add_all(zero_states)
             session.execute(
                 update(Book).where(Book.id == book_id).values(
