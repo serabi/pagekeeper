@@ -146,3 +146,16 @@ def test_tiny_tail_joins_last_chunk_and_saved_tail_is_replanned(audio_pipeline, 
     provider.reset_mock()
     transcriber.process_audio("book-tail", audio)
     assert provider.transcribe.call_count == 2
+
+
+def test_low_space_during_decode_stops_owned_process(audio_pipeline, monkeypatch, tmp_path):
+    make_transcriber, _, _, _ = audio_pipeline
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.poll.return_value = None
+    monkeypatch.setattr("src.utils.transcriber.subprocess.Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr("src.utils.transcriber.shutil.disk_usage", lambda _: Mock(free=1))
+
+    with pytest.raises(TranscriptionInterrupted, match="Free up disk space"):
+        make_transcriber()._run_ffmpeg(["-i", "input", str(tmp_path / "output.wav")], Mock())
+    process.kill.assert_called_once()
