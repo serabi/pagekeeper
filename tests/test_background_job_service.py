@@ -758,3 +758,13 @@ class TestJobControl:
         assert service.stop_job(book.id)
 
         service.transcriber.discard_audio_checkpoint.assert_called_once_with(f"book-{book.id}")
+
+    def test_failed_job_insert_leaves_book_queued(self, db):
+        book = _save_book(db)
+        service = _make_service(database_service=db)
+
+        with patch.object(db, "save_job", side_effect=OSError("disk full")), pytest.raises(OSError):
+            service.check_pending_jobs()
+
+        assert db.get_book_by_id(book.id).status == "pending"
+        assert service._job_thread is None
