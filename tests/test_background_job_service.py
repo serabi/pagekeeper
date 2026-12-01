@@ -697,3 +697,53 @@ class TestPhaseTranscription:
 
         assert source == "WHISPER"
         assert raw == "whisper transcript"
+
+
+# ---------------------------------------------------------------------------
+# Job control against a real database
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def db(tmp_path):
+    from src.db.database_service import DatabaseService
+
+    service = DatabaseService(str(tmp_path / "jobs.sqlite"))
+    yield service
+    service.db_manager.close()
+
+
+def _save_book(db, status="pending"):
+    from src.db.models import Book
+
+    return db.save_book(Book(abs_id="fixture", title="Fixture", status=status, ebook_filename="book.epub"))
+
+
+def _alignment_count(db, book_id):
+    from src.db.models import BookAlignment
+
+    with db.get_session() as session:
+        return session.query(BookAlignment).filter_by(book_id=book_id).count()
+
+
+class TestJobControl:
+    def test_cancelling_rerun_keeps_earlier_alignment(self, db):
+        from src.db.models import BookAlignment
+
+        book = _save_book(db, status="processing")
+        with db.get_session() as session:
+            session.add(BookAlignment(book_id=book.id, alignment_map_json='[{"char": 0, "ts": 0.0}]'))
+        service = _make_service(database_service=db)
+
+        assert service.stop_job(book.id)
+
+        assert _alignment_count(db, book.id) == 1
+        assert db.get_book_by_id(book.id).status == "active"
+
+    def test_cancelling_first_run_marks_book_cancelled(self, db):
+        book = _save_book(db, status="processing")
+        service = _make_service(database_service=db)
+
+        assert service.stop_job(book.id)
+
+        assert db.get_book_by_id(book.id).status == "transcription_cancelled"

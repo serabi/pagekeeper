@@ -192,9 +192,9 @@ class BackgroundJobService:
                 self.database_service.delete_book(book_id)
             elif book.status in ("pending", "processing", "failed_retry_later", "failed_permanent"):
                 with self.database_service.get_session() as session:
-                    if book.status == "processing":
-                        session.query(BookAlignment).filter_by(book_id=book_id).delete()
-                    session.query(Book).filter_by(id=book_id).update({"status": "transcription_cancelled"})
+                    has_alignment = session.query(BookAlignment.id).filter_by(book_id=book_id).first() is not None
+                    status = "active" if has_alignment else "transcription_cancelled"
+                    session.query(Book).filter_by(id=book_id).update({"status": status})
             else:
                 return False
             if self._running_book_id != book_id:
