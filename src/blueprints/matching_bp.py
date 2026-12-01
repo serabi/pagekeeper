@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, session, url_for
 from markupsafe import Markup
 
 from src.blueprints.helpers import (
@@ -16,6 +16,7 @@ from src.blueprints.helpers import (
     any_grimmory_configured,
     attempt_hardcover_automatch,
     audiobook_matches_search,
+    dashboard_origin_allowed,
     find_in_grimmory,
     get_abs_service,
     get_audiobook_author,
@@ -952,6 +953,8 @@ def _post_pairing_review(container, manager, database_service, review):
 
 @matching_bp.route("/suggestions/libby/<int:suggestion_id>", methods=["POST"])
 def review_libby_suggestion(suggestion_id):
+    if not dashboard_origin_allowed():
+        abort(403)
     service = get_container().libby_service()
     action = request.form.get("action")
     if action == "add":

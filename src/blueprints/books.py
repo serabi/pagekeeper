@@ -7,6 +7,7 @@ from flask import Blueprint, flash, jsonify, redirect, request, url_for
 
 from src.blueprints.helpers import (
     cleanup_mapping_resources,
+    dashboard_origin_allowed,
     find_in_grimmory,
     get_book_or_404,
     get_container,
@@ -74,6 +75,8 @@ def retry_transcription(book_ref):
 
 @books_bp.route("/api/cancel-transcription/<book_ref>", methods=["POST"])
 def cancel_transcription(book_ref):
+    if not dashboard_origin_allowed():
+        return jsonify({"success": False, "error": "Cross-site request denied."}), 403
     book = get_book_or_404(book_ref)
     if not get_manager().background_job_service.stop_job(book.id):
         return jsonify({"success": False, "error": "This book no longer has a transcription to cancel."}), 409
