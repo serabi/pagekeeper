@@ -130,7 +130,7 @@ else 0 %}
         {% endif %}
 
         <div class="card-footer">
-            <div class="last-sync">{% if mapping.status == 'processing' %}Processing...{% elif mapping.status == 'pending' %}Queued{% elif mapping.status == 'failed_retry_later' %}{% if mapping.storyteller_submission_status in ['queued', 'processing'] %}Awaiting Storyteller{% else %}Retry pending{% endif %}{% else %}Synced {{ mapping.last_sync }}{% endif %}</div>
+            <div class="last-sync">{% if mapping.status == 'processing' %}Processing...{% elif mapping.status == 'pending' %}Queued{% elif mapping.status == 'failed_retry_later' %}{% if mapping.storyteller_submission_status in ['queued', 'processing'] %}Awaiting Storyteller{% else %}Retry pending{% endif %}{% elif mapping.status == 'failed_permanent' %}Failed{% elif mapping.status == 'transcription_cancelled' %}Canceled{% else %}Synced {{ mapping.last_sync }}{% endif %}</div>
             <div class="card-menu">
                 <button class="card-menu-trigger" aria-label="Actions" aria-expanded="false">⋮</button>
                 <div class="card-menu-dropdown">
