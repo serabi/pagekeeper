@@ -568,6 +568,13 @@ function libbyConnectToken(btn) {
     libbyRequest(btn, '/api/libby/connect', { token: input.value.trim() }, input);
 }
 
+document.addEventListener('keydown', function(event) {
+    var buttonId = { libby_setup_code: 'libby_connect_button', libby_identity_token: 'libby_token_button' }[event.target.id];
+    if (event.key !== 'Enter' || !buttonId) return;
+    event.preventDefault();
+    document.getElementById(buttonId).click();
+});
+
 function showLibbyStatus(data) {
     var result = document.getElementById('libby_connect_result');
     if (!result) return;
