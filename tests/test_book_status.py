@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -449,7 +450,7 @@ class TestStatusMachineJournal(unittest.TestCase):
 
         self.machine.transition(book, "active", "local")
 
-        self.mock_db.add_reading_journal.assert_called_once_with(None, event="started", abs_id="b1")
+        self.mock_db.add_reading_journal.assert_called_once_with(None, event="started", abs_id="b1", created_at=datetime(2024, 1, 1))
 
     def test_paused_to_active_shows_resumed(self):
         """Resume from paused should journal 'resumed'."""

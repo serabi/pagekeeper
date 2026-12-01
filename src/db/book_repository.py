@@ -109,6 +109,56 @@ class BookRepository(BaseRepository):
     def get_all_books(self):
         return self._get_all(Book)
 
+    def get_books_by_ids(self, book_ids):
+        return self._get_all(Book, Book.id.in_(book_ids)) if book_ids else []
+
+    def get_books_by_statuses(self, statuses):
+        return self._get_all(Book, Book.status.in_(statuses))
+
+    def get_dashboard_page(self, *, page, page_size, search, filter_name, sort, direction):
+        with self.get_session() as session:
+            query = session.query(Book)
+            title = func.lower(func.coalesce(Book.title_override, Book.title, ""))
+            author = func.lower(func.coalesce(Book.author_override, Book.author, ""))
+            if search:
+                query = query.filter(or_(
+                    title.contains(search.lower(), autoescape=True),
+                    author.contains(search.lower(), autoescape=True),
+                    func.lower(Book.ebook_filename).contains(search.lower(), autoescape=True),
+                ))
+
+            progress = func.coalesce(
+                session.query(func.max(State.percentage)).filter(State.book_id == Book.id).scalar_subquery(), 0
+            )
+            if filter_name == "currently_reading":
+                query = query.filter(Book.status == "active", progress > 0, progress < 1)
+            elif filter_name == "finished":
+                query = query.filter(or_(Book.status == "completed", progress >= 1))
+            elif filter_name in ("paused", "dnf"):
+                query = query.filter(Book.status == filter_name)
+            elif filter_name in ("audiobook", "ebook_only"):
+                query = query.filter(Book.sync_mode == filter_name)
+
+            last_sync = session.query(func.max(State.last_updated)).filter(State.book_id == Book.id).scalar_subquery()
+            column = {
+                "title": title, "progress": progress, "status": Book.status,
+                "last_sync": last_sync, "finished_date": Book.finished_at,
+            }[sort]
+            total = query.count()
+            page = min(page, max(1, (total + page_size - 1) // page_size))
+            ordered = query.order_by(
+                (column.asc() if direction == "asc" else column.desc()).nulls_last(), Book.id,
+            )
+            books = ordered.offset((page - 1) * page_size).limit(page_size).all()
+            return self._expunge_items(session, books), total, page
+
+    def update_source_metadata(self, book_id, *, expected, changes):
+        """Store enrichment only if the corresponding source value is unchanged."""
+        with self.get_session() as session:
+            for field, value in changes.items():
+                column = getattr(Book, field)
+                session.query(Book).filter(Book.id == book_id, column == expected[field]).update({column: value})
+
     def get_books_by_status(self, status):
         return self._get_all(Book, Book.status == status)
 
@@ -314,6 +364,14 @@ class BookRepository(BaseRepository):
                         {Job.book_id: canonical_book_id, Job.abs_id: new_abs_id},
                         synchronize_session=False,
                     )
+                    imported_highlights = session.query(ReadingJournal.bookfusion_highlight_id).filter(
+                        ReadingJournal.book_id == canonical_book_id,
+                        ReadingJournal.bookfusion_highlight_id.is_not(None),
+                    )
+                    session.query(ReadingJournal).filter(
+                        ReadingJournal.book_id == target_book_id,
+                        ReadingJournal.bookfusion_highlight_id.in_(imported_highlights),
+                    ).update({ReadingJournal.bookfusion_highlight_id: None}, synchronize_session=False)
                     session.query(ReadingJournal).filter(ReadingJournal.book_id == target_book_id).update(
                         {ReadingJournal.book_id: canonical_book_id, ReadingJournal.abs_id: new_abs_id},
                         synchronize_session=False,
@@ -455,6 +513,9 @@ class BookRepository(BaseRepository):
 
     def get_states_for_book(self, book_id):
         return self._get_all(State, State.book_id == book_id)
+
+    def get_states_for_books(self, book_ids):
+        return self._get_all(State, State.book_id.in_(book_ids)) if book_ids else []
 
     def get_all_states(self):
         return self._get_all(State)

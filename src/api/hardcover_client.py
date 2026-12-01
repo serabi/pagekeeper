@@ -685,6 +685,7 @@ class HardcoverClient(JsonHttpClientBase):
             error = result["insert_user_book"].get("error")
             if error:
                 logger.error(f"Hardcover update_status error: {error}")
+                return None
             return result["insert_user_book"].get("user_book")
         return None
 
@@ -1239,15 +1240,14 @@ class HardcoverClient(JsonHttpClientBase):
         }
         """
         result = self.query(query)
-        if not result or not result.get("me"):
-            return []
-
-        me = result["me"]
+        me = result.get("me") if result else None
         if isinstance(me, list):
-            me = me[0] if me else {}
+            me = me[0] if me else None
+        if not isinstance(me, dict) or not isinstance(me.get("user_books"), list):
+            raise RuntimeError("Hardcover Want to Read shelf was unavailable")
 
         results = []
-        for ub in me.get("user_books", []):
+        for ub in me["user_books"]:
             book = ub.get("book") or {}
             normalized = self._normalize_book(book)
             # Fallback to user_book's book_id if book object lacks it

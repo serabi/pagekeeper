@@ -1,65 +1,62 @@
 from datetime import datetime
-from unittest.mock import Mock
+
+from src.db.database_service import DatabaseService
+from src.db.models import Book, BookfusionHighlight
 
 
-def _make_book(book_id=42, abs_id="test-abs-id"):
-    book = Mock()
-    book.id = book_id
-    book.abs_id = abs_id
-    return book
+def _highlight(db, book, key, quote, chapter, when=None):
+    with db.get_session() as session:
+        session.add(BookfusionHighlight(
+            "fixture", key, quote, chapter_heading=chapter, highlighted_at=when, matched_book_id=book.id,
+        ))
 
 
-def _make_highlight(quote_text, chapter_heading, highlighted_at=None):
-    highlight = Mock()
-    highlight.quote_text = quote_text
-    highlight.content = quote_text
-    highlight.chapter_heading = chapter_heading
-    highlight.highlighted_at = highlighted_at
-    return highlight
-
-
-def _make_existing_journal(entry):
-    journal = Mock()
-    journal.entry = entry
-    return journal
-
-
-def test_save_journal_dedupes_legacy_plain_text_entry(client, mock_container):
-    book = _make_book()
-    highlight = _make_highlight("Duplicate quote", "## Chapter 1", datetime(2026, 1, 15))
-    existing = _make_existing_journal("Duplicate quote\n— Chapter 1")
-
-    mock_db = mock_container.mock_database_service
-    mock_db.get_book_by_ref.return_value = book
-    mock_db.get_bookfusion_highlights_for_book_by_book_id.return_value = [highlight]
-    mock_db.get_reading_journal_entries_for_book.return_value = [existing]
-
-    resp = client.post("/api/bookfusion/save-journal", json={"abs_id": book.abs_id})
-
-    assert resp.status_code == 200
-    assert resp.get_json() == {"success": True, "saved": 0, "skipped": 1}
-    mock_db.cleanup_bookfusion_import_notes.assert_called_once_with(book.id)
-    mock_db.add_reading_journal.assert_not_called()
-
-
-def test_save_journal_saves_markdown_formatted_chapter(client, mock_container):
-    book = _make_book()
-    highlight = _make_highlight("Fresh quote", "# Chapter 2", datetime(2026, 2, 1))
-
-    mock_db = mock_container.mock_database_service
-    mock_db.get_book_by_ref.return_value = book
-    mock_db.get_bookfusion_highlights_for_book_by_book_id.return_value = [highlight]
-    mock_db.get_reading_journal_entries_for_book.return_value = []
-
-    resp = client.post("/api/bookfusion/save-journal", json={"abs_id": book.abs_id})
-
-    assert resp.status_code == 200
-    assert resp.get_json() == {"success": True, "saved": 1, "skipped": 0}
-    mock_db.cleanup_bookfusion_import_notes.assert_called_once_with(book.id)
-    mock_db.add_reading_journal.assert_called_once_with(
-        book.id,
-        "highlight",
-        entry="Fresh quote\n— *Chapter 2*",
-        created_at=datetime(2026, 2, 1),
-        abs_id=book.abs_id,
+def test_import_preserves_personal_note_and_adopts_verified_legacy_note(client, flask_app, tmp_path):
+    db = DatabaseService(str(tmp_path / "bookfusion.db"))
+    flask_app.config["database_service"] = db
+    book = db.save_book(Book(title="Fixture", abs_id="fixture"))
+    when = datetime(2026, 1, 15)
+    matching_entry = "📖 Quote\n— Chapter 1"
+    personal = db.add_reading_journal(
+        book.id, "note", entry=matching_entry, created_at=datetime(2026, 1, 20), abs_id=book.abs_id
     )
+    legacy = db.add_reading_journal(book.id, "note", entry=matching_entry, created_at=when, abs_id=book.abs_id)
+    previous_highlight = db.add_reading_journal(
+        book.id, "highlight", entry="Other quote\n— Chapter 2", created_at=when, abs_id=book.abs_id
+    )
+    _highlight(db, book, "remote-id", "Quote", "## Chapter 1", when)
+    _highlight(db, book, "other-id", "Other quote", "# Chapter 2", when)
+
+    result = client.post("/api/bookfusion/save-journal", json={"abs_id": book.abs_id})
+    assert result.get_json() == {"success": True, "saved": 0, "skipped": 2}
+    journal = {entry.id: entry for entry in db.get_reading_journal_entries_for_book(book.id)}
+    assert journal[personal.id].entry == matching_entry
+    assert journal[personal.id].event == "note"
+    assert journal[legacy.id].entry == "Quote\n— Chapter 1"
+    assert journal[legacy.id].bookfusion_highlight_id == "remote-id"
+    assert journal[previous_highlight.id].bookfusion_highlight_id == "other-id"
+
+
+def test_same_quote_distinct_ids_survive_partial_failure_and_retry(client, flask_app, tmp_path, monkeypatch):
+    db = DatabaseService(str(tmp_path / "bookfusion.db"))
+    flask_app.config["database_service"] = db
+    book = db.save_book(Book(title="Fixture", abs_id="fixture"))
+    for key in ("one", "two"):
+        _highlight(db, book, key, "Same quote", "Chapter")
+    save = db.save_bookfusion_journal_highlight
+
+    def fail_one(book_id, abs_id, source_id, *args, **kwargs):
+        if source_id == "two":
+            raise RuntimeError("Synthetic failure")
+        return save(book_id, abs_id, source_id, *args, **kwargs)
+
+    monkeypatch.setattr(db, "save_bookfusion_journal_highlight", fail_one, raising=False)
+    first = client.post("/api/bookfusion/save-journal", json={"abs_id": book.abs_id}).get_json()
+    assert first["success"] is False
+    assert (first["saved"], first["skipped"]) == (1, 0)
+    assert first["failures"][0]["highlight_id"] == "two"
+    monkeypatch.setattr(db, "save_bookfusion_journal_highlight", save)
+    assert client.post("/api/bookfusion/save-journal", json={"abs_id": book.abs_id}).get_json() == {
+        "success": True, "saved": 1, "skipped": 1,
+    }
+    assert {row.bookfusion_highlight_id for row in db.get_reading_journal_entries_for_book(book.id)} == {"one", "two"}

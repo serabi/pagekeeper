@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request
 
 from src.blueprints.helpers import get_container, get_database_service
 from src.services.hardcover_service import HC_IGNORED, HC_WANT_TO_READ
+from src.services.status_machine import StatusMachine
 from src.utils.http import json_error
 
 logger = logging.getLogger(__name__)
@@ -95,12 +96,6 @@ def _enrich_tbr_item(item, data, database_service):
     if updates:
         return database_service.update_tbr_item(item.id, **updates)
     return None
-
-
-def _pull_started_at(book_id):
-    """Pull started_at from Hardcover/ABS before falling back to today."""
-    dates = get_container().reading_date_service().pull_reading_dates(book_id)
-    return dates.get("started_at")
 
 
 # ── Endpoints ────────────────────────────────────────────────────────
@@ -273,13 +268,16 @@ def delete_tbr_item(item_id):
             hc_client = get_container().hardcover_client()
             if hc_client.is_configured():
                 result = hc_client.update_status(int(item.hardcover_book_id), HC_IGNORED)
-                hc_removed = result is not None
+                hc_removed = bool(result and result.get("status_id") == HC_IGNORED)
                 if hc_removed:
                     logger.info(f"Hardcover: set book {item.hardcover_book_id} to Ignored (removed from Want to Read)")
                 else:
                     logger.warning(f"Hardcover rejected status 6 for book {item.hardcover_book_id}")
         except Exception as e:
             logger.warning(f"Could not remove from Hardcover: {e}")
+
+    if remove_from_hc and not hc_removed:
+        return jsonify({"success": False, "hc_removed": False, "error": "Hardcover did not remove this book. Try again or remove it from PageKeeper only."}), 502
 
     database_service.delete_tbr_item(item_id)
     return jsonify({"success": True, "hc_removed": hc_removed})
@@ -351,23 +349,9 @@ def start_tbr_item(item_id):
     if not book:
         return json_error("Linked book not found", 404)
 
-    # Transition book to active
-    book.status = "active"
-    book.activity_flag = False
-    database_service.save_book(book)
-
-    if not book.started_at:
-        database_service.update_book_reading_fields(book.id, started_at=_pull_started_at(book.id))
-    database_service.add_reading_journal(book.id, event="started", abs_id=book.abs_id)
-
-    # Push to Hardcover
-    try:
-        container = get_container()
-        hc_service = container.hardcover_service()
-        if hc_service.is_configured():
-            hc_service.push_local_status(book, "active")
-    except Exception as e:
-        logger.debug(f"Could not push active status to Hardcover: {e}")
+    result = StatusMachine(database_service).transition(book, "active", "tbr", container=get_container())
+    if not result["success"]:
+        return json_error(result["error"], 409)
 
     # Delete the TBR item — it has served its purpose
     database_service.delete_tbr_item(item_id)
@@ -461,7 +445,11 @@ def import_hardcover_wtr():
         return json_error("Hardcover not available", 400)
 
     database_service = get_database_service()
-    wtr_books = hc_client.get_want_to_read_books()
+    try:
+        wtr_books = hc_client.get_want_to_read_books()
+    except Exception:
+        logger.exception("Hardcover Want to Read request failed")
+        return json_error("Could not load your Hardcover Want to Read shelf. Try again.", 502)
 
     # Pre-fetch all HC details for auto-linking
     all_hc_details = database_service.get_all_hardcover_details()
