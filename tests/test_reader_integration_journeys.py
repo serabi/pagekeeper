@@ -10,7 +10,7 @@ from test_transcriber_cache_logic import audio_pipeline
 
 from src.api.libby_client import LibbyClient
 from src.db.database_service import DatabaseService
-from src.db.models import Book, HardcoverDetails
+from src.db.models import Book, HardcoverDetails, State
 from src.services.alignment_service import AlignmentService
 from src.services.background_job_service import BackgroundJobService
 from src.services.libby_service import LibbyService
@@ -137,6 +137,7 @@ def test_libby_pair_match_progress_return_and_reconnect(flask_app, db, monkeypat
         exact.accepts_unaligned_progress = False
         manager._setup_sync_clients({"Libby": poller, "Hardcover": follower, "KoSync": exact})
         for book in (ebook, audio):
+            db.save_state(State(book_id=book.id, abs_id=f"book-{book.id}", client_name="libby", percentage=0.3))
             manager._sync_single_book(book, {"Libby": poller.fetch_bulk_state()})
             stored = next(state for state in db.get_states_for_book(book.id) if state.client_name == "libby")
             assert (stored.percentage, stored.xpath, stored.cfi, stored.timestamp) == (0.42, None, None, None)

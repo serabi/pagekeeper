@@ -540,6 +540,12 @@ class SyncManager:
         )
         if not config:
             return
+        libby_state = config.get("Libby")
+        if libby_state is not None:
+            self.database_service.save_state(State(
+                abs_id=abs_id, book_id=book.id, client_name="libby",
+                last_updated=time.time(), percentage=libby_state.current.get("pct"),
+            ))
 
         # Check for ABS offline condition (only for audiobook mode)
         if not (hasattr(book, "sync_mode") and book.sync_mode == "ebook_only"):
@@ -679,10 +685,20 @@ class SyncManager:
         aligned = locator is not None
         locator = locator or LocatorResult(percentage=leader_pct)
 
+        # Libby is read-only and can lag behind other readers, so it may only move services forward.
+        known_pcts = {}
+        if leader == "Libby":
+            stored = self.database_service.get_states_for_book(book.id)
+            known_pcts = {state.client_name: state.percentage or 0 for state in stored}
+            known_pcts.update({name.lower(): state.current.get("pct") or 0 for name, state in config.items()})
+
+        def would_lower(client_name):
+            return known_pcts.get(client_name.lower(), 0) > leader_pct
+
         # Update all other clients and store results
         results: dict[str, SyncResult] = {}
         for client_name, client_state in config.items():
-            if client_name in (leader, "Libby"):
+            if client_name in (leader, "Libby") or would_lower(client_name):
                 continue
             if client_name == "ABS" and hasattr(book, "sync_mode") and book.sync_mode == "ebook_only":
                 continue
@@ -699,7 +715,7 @@ class SyncManager:
 
         # Push to push-only clients (configured but didn't report state)
         for client_name, client in active_clients.items():
-            if client_name in config or client_name in (leader, "Libby"):
+            if client_name in config or client_name in (leader, "Libby") or would_lower(client_name):
                 continue
             if not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True:
                 continue
