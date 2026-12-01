@@ -280,17 +280,10 @@ class LibbySyncClient(SyncClient):
     ) -> ServiceState | None:
         if not self.is_configured():
             return None
-        keys = self.libby_service.loan_keys(book.id) if self.libby_service is not None else [book.libby_psn_key]
-        if not any(keys):
-            return None
-        # Targeted syncs read the last poll instead of polling Libby inside the state-fetch timeout.
-        context = bulk_context if bulk_context is not None else self._positions
-        positions = [(context or {}).get(key) for key in keys]
-        data = next((position for position in positions if position and position.get("pct") is not None), None)
-        if data is None:
+        pct = self.cached_pct(book, bulk_context)
+        if pct is None:
             return None
 
-        pct = data["pct"]
         # Libby rows keep the observed position in percentage and the last synced one in timestamp,
         # so small reads add up across polls instead of resetting the threshold.
         synced = (prev_state.timestamp, prev_state.percentage) if prev_state else ()
@@ -306,6 +299,14 @@ class LibbySyncClient(SyncClient):
             display=("Libby", "{prev:.4%} -> {curr:.4%}"),
             value_formatter=lambda v: f"{v * 100:.4f}%",
         )
+
+    def cached_pct(self, book: Book, bulk_context: dict = None) -> float | None:
+        """The book's last polled Libby position, readable even while polling is paused."""
+        keys = self.libby_service.loan_keys(book.id) if self.libby_service is not None else [book.libby_psn_key]
+        # Targeted syncs read the last poll instead of polling Libby inside the state-fetch timeout.
+        context = (bulk_context if bulk_context is not None else self._positions) or {}
+        positions = [context.get(key) for key in keys if key]
+        return next((position["pct"] for position in positions if position and position.get("pct") is not None), None)
 
     def get_text_from_current_state(self, book: Book, state: ServiceState) -> str | None:
         # Percentage-only locator: text extraction happens via the shared
