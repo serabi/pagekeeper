@@ -28,10 +28,11 @@ import pytest
 JS_DIR = Path(__file__).parent.parent / "static" / "js"
 SNAPSHOT_PATH = Path(__file__).parent / "snapshots" / "fetch_url_inventory.json"
 
-# Matches the first string-literal argument of a fetch( call, across the three
-# JS quote styles. Only the leading literal segment is captured; template
-# interpolations (${...}) terminate the literal and are normalized away below.
-_FETCH_RE = re.compile(r"""fetch\(\s*[`'"]([^`'"$]*)""")
+# Capture literal endpoints passed to fetch or the reader integrations' request helpers.
+_FETCH_RE = re.compile(
+    r"(?:fetch\(\s*|libbyRequest\([^,]+,\s*|updateTranscriptionJob\(\s*)"
+    r"""[`'"]([^`'"$]*)"""
+)
 
 
 def _normalize(url):
@@ -47,7 +48,7 @@ def _normalize(url):
 
 def _extract_fetch_urls():
     urls = set()
-    for js_file in sorted(JS_DIR.glob("*.js")):
+    for js_file in [*sorted(JS_DIR.glob("*.js")), JS_DIR.parent.parent / "templates" / "settings.html"]:
         text = js_file.read_text(encoding="utf-8")
         for match in _FETCH_RE.finditer(text):
             literal = match.group(1)

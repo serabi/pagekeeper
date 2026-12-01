@@ -950,6 +950,26 @@ def _post_pairing_review(container, manager, database_service, review):
     return redirect(url_for("matching.suggestions"))
 
 
+@matching_bp.route("/suggestions/libby/<int:suggestion_id>", methods=["POST"])
+def review_libby_suggestion(suggestion_id):
+    service = get_container().libby_service()
+    action = request.form.get("action")
+    if action == "add":
+        updated = service.merge_tbr_items([suggestion_id])
+    elif action == "dismiss_hold":
+        updated = service.dismiss_tbr_items([suggestion_id])
+    elif action == "unlink":
+        updated = service.review_loan(suggestion_id, None)
+    elif action == "match":
+        book_id = request.form.get("book_id", type=int)
+        updated = book_id is not None and service.review_loan(suggestion_id, book_id)
+    else:
+        updated = False
+    if not updated:
+        flash("That Libby item could not be updated. Refresh the inbox and try again.", "error")
+    return redirect(url_for("matching.suggestions"))
+
+
 @matching_bp.route("/suggestions")
 def suggestions():
     """Currently Reading pairing inbox, with the legacy catalog behind Advanced."""
@@ -963,9 +983,14 @@ def suggestions():
             active_detected = []
         pairings = _group_detected_pairings(active_detected)
         total_detected = database_service.get_detected_book_count()
+        libby_items, libby_books = [], {}
+        if hasattr(container, "libby_client") and container.libby_client().is_configured() is True:
+            libby_items, libby_books = container.libby_service().review_items()
         return render_template(
             "suggestions.html",
             library_view=False,
+            libby_items=libby_items,
+            libby_books=libby_books,
             pairings=pairings,
             pairing_count=len(pairings),
             has_detected_history=isinstance(total_detected, int) and total_detected > 0,
@@ -973,7 +998,7 @@ def suggestions():
         )
 
     raw_suggestions = database_service.get_all_actionable_suggestions()
-    suggestions_list = [serialize_suggestion(s) for s in raw_suggestions if s.matches]
+    suggestions_list = [serialize_suggestion(s) for s in raw_suggestions if s.source not in {"libby_loan", "libby_hold"} and s.matches]
     visible_count = sum(1 for s in suggestions_list if not s.get("hidden"))
     hidden_count = sum(1 for s in suggestions_list if s.get("hidden"))
     suggestions_enabled = current_app.config.get("SUGGESTIONS_ENABLED", False)

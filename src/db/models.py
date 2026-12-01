@@ -211,6 +211,14 @@ class Book(Base):
         return f"<Book(id={self.id}, abs_id='{self.abs_id}', title='{self.title}')>"
 
 
+class LibbyLoan(Base):
+    __tablename__ = "libby_loans"
+
+    psn_key = Column(String(255), primary_key=True)
+    book_id = Column(Integer, ForeignKey("books.id", ondelete="SET NULL"), index=True)
+    journalled_seconds = Column(Integer, nullable=True)
+
+
 class ReadingJournal(Base):
     """Journal entries for reading activity — auto-generated on status transitions and user notes."""
 
