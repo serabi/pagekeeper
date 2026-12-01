@@ -275,6 +275,22 @@ def test_manifest_missing_a_chunk_is_replanned(audio_pipeline):
     assert progress == [0.5, 1.0]
 
 
+def test_chunk_with_null_segments_is_transcribed_again(audio_pipeline):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    audio = audio[1:2]
+    provider.transcribe.return_value = []
+    transcriber = make_transcriber()
+    transcriber.process_audio("book-42", audio)
+    path = transcriber._job_cache("book-42") / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["parts"][0]["chunks"][0]["segments"] = None
+    path.write_text(json.dumps(manifest))
+
+    provider.reset_mock()
+    transcriber.process_audio("book-42", audio)
+    assert provider.transcribe.call_count == 1
+
+
 def test_short_decoded_chunk_is_rejected(audio_pipeline, tmp_path):
     make_transcriber, _, _, _ = audio_pipeline
     source = tmp_path / "source.wav"

@@ -344,7 +344,7 @@ class AudioTranscriber:
         if not audio_urls:
             # An offline source can still retry alignment from a fully transcribed checkpoint.
             if not manifest["parts"] or not all(
-                part.get("chunks") and all("segments" in chunk for chunk in part["chunks"]) for part in manifest["parts"]
+                part.get("chunks") and all(isinstance(chunk.get("segments"), list) for chunk in part["chunks"]) for part in manifest["parts"]
             ):
                 raise TranscriptionInterrupted("No audio parts are available. Check the audio source and retry.")
             audio_urls = [None] * len(manifest["parts"])
@@ -361,7 +361,7 @@ class AudioTranscriber:
         for index, (part, audio) in enumerate(zip(manifest["parts"], audio_urls, strict=True)):
             check_current()
             chunks = part.get("chunks")
-            if chunks is None or any("segments" not in chunk for chunk in chunks):
+            if chunks is None or any(not isinstance(chunk.get("segments"), list) for chunk in chunks):
                 if manifest.get("source_part") != index or not source.exists():
                     report(f"Preparing audio part {index + 1} of {len(audio_urls)}")
                     if manifest.pop("source_part", None) is not None:
@@ -410,7 +410,7 @@ class AudioTranscriber:
             for chunk_index, chunk in enumerate(chunks):
                 check_current()
                 duration = chunk["duration"]
-                if "segments" not in chunk:
+                if not isinstance(chunk.get("segments"), list):
                     label = f"part {index + 1} of {len(audio_urls)}"
                     if len(chunks) > 1:
                         label += f", chunk {chunk_index + 1} of {len(chunks)}"
