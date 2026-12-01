@@ -10,7 +10,7 @@ from test_transcriber_cache_logic import audio_pipeline
 
 from src.api.libby_client import LibbyClient
 from src.db.database_service import DatabaseService
-from src.db.models import Book
+from src.db.models import Book, HardcoverDetails
 from src.services.alignment_service import AlignmentService
 from src.services.background_job_service import BackgroundJobService
 from src.services.libby_service import LibbyService
@@ -38,7 +38,8 @@ def test_libby_pair_match_progress_return_and_reconnect(flask_app, db, monkeypat
 
     client = LibbyClient(db)
     metadata = Mock()
-    metadata.extract_isbns.return_value = []
+    metadata.get_media.side_effect = lambda title_id: {"isbn": "9780000000001"} if title_id == "audio" else {}
+    metadata.extract_isbns.side_effect = lambda media: [media["isbn"]] if media else []
     metadata.extract_cover.return_value = None
     libby = LibbyService(db, client, metadata)
     poller = LibbySyncClient(client, Mock(), libby)
@@ -50,6 +51,7 @@ def test_libby_pair_match_progress_return_and_reconnect(flask_app, db, monkeypat
 
     ebook = db.save_book(Book(title="Ebook Fixture", author="Fixture", sync_mode="ebook_only", status="active"))
     audio = db.save_book(Book(title="Audio Fixture", author="Fixture", status="active"))
+    db.save_hardcover_details(HardcoverDetails(book_id=audio.id, isbn="978-0-00-000000-1"))
     shelf = {
         "cards": [{"id": "card"}],
         "loans": [
