@@ -145,6 +145,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=0.25,
             started_at=None,
             finished_at=None,
+            existing_read=None,
         )
 
         self.assertTrue(result.success)
@@ -180,6 +181,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             audio_seconds=7200,
             started_at=None,
             finished_at=None,
+            existing_read=None,
         )
         self.assertTrue(result.success)
         self.assertEqual(result.updated_state["progress_seconds"], 1800)
@@ -216,6 +218,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             audio_seconds=7200,
             started_at=None,
             finished_at=None,
+            existing_read=None,
         )
         self.assertTrue(result.success)
         self.assertEqual(result.updated_state["progress_seconds"], 3600)
@@ -251,6 +254,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=0.25,
             started_at=None,
             finished_at=None,
+            existing_read=None,
         )
         self.assertTrue(result.success)
         self.assertEqual(result.updated_state["pages"], 50)
@@ -335,6 +339,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             audio_seconds=7200,
             started_at=None,
             finished_at=None,
+            existing_read=None,
         )
         self.assertTrue(result.success)
         saved = self.database_service.get_hardcover_details(self.test_book.id)
@@ -373,6 +378,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=0.995,
             started_at=None,
             finished_at=None,
+            existing_read=None,
         )
 
     @patch("src.sync_clients.hardcover_sync_client.record_write")
@@ -599,6 +605,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=1.0,
             started_at="2024-06-01",
             finished_at="2024-07-15",
+            existing_read=None,
         )
 
     @patch("src.services.hardcover_service.record_write")
@@ -732,6 +739,36 @@ class TestHardcoverSyncClient(unittest.TestCase):
         }
 
         request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        result = self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertFalse(result.success)
+        self.mock_hardcover_client.update_progress.assert_not_called()
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_writes_from_the_read_it_checked(self, mock_record_write):
+        from src.api.hardcover_client import HardcoverClient
+
+        self._link_page_edition(pages=100)
+        hardcover = HardcoverClient()
+        checked = {"user_book_reads": [{"id": 5, "edition_id": 456, "progress_pages": 35}]}
+        newer = {"user_book_reads": [{"id": 5, "edition_id": 456, "progress_pages": 90}]}
+        written = {"update_user_book_read": {"user_book_read": {"id": 5}}}
+        hardcover.is_configured = Mock(return_value=True)
+        hardcover.query = Mock(side_effect=[checked, newer, written])
+        self.hardcover_sync_client.hardcover_client = hardcover
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        lookups = [c for c in hardcover.query.call_args_list if "user_book_reads(" in c.args[0]]
+        self.assertEqual(len(lookups), 1)
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_skips_unchanged_page(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        self.mock_hardcover_client.get_latest_read.return_value = {"id": 5, "edition_id": 456, "progress_pages": 98}
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=1.0), from_libby=True)
         result = self.hardcover_sync_client.update_progress(self.test_book, request)
 
         self.assertFalse(result.success)
