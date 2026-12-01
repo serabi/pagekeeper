@@ -190,6 +190,40 @@ def test_saved_chunks_are_dropped_when_backend_or_audio_changes(audio_pipeline, 
     assert [entry["text"] for entry in transcript] == ["new audio", "new audio"]
 
 
+def test_replaced_source_is_not_reused_after_failed_manifest_write(audio_pipeline, monkeypatch):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    audio = audio[1:2]
+    provider.transcribe.side_effect = [[{"start": 0, "end": 1, "text": "old audio"}], TimeoutError()]
+    with pytest.raises(TranscriptionInterrupted):
+        make_transcriber().process_audio("book-42", audio)
+
+    replaced = silent_wav(6)[:-1] + b"\x01"
+
+    @contextmanager
+    def download(url, **kwargs):
+        yield Mock(headers={}, iter_content=Mock(return_value=[replaced]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    directory = make_transcriber()._job_cache("book-42")
+    (directory / "source.wav").unlink()
+    write = AudioTranscriber._write_manifest
+
+    def fail_once_source_replaced(path, manifest):
+        if (directory / "source.wav").exists():
+            raise OSError("disk full")
+        write(path, manifest)
+
+    monkeypatch.setattr(AudioTranscriber, "_write_manifest", staticmethod(fail_once_source_replaced))
+    with pytest.raises(OSError):
+        make_transcriber().process_audio("book-42", audio)
+
+    monkeypatch.setattr(AudioTranscriber, "_write_manifest", staticmethod(write))
+    provider.transcribe.side_effect = None
+    provider.transcribe.return_value = [{"start": 0, "end": 1, "text": "new audio"}]
+    transcript = make_transcriber().process_audio("book-42", audio)
+    assert [entry["text"] for entry in transcript] == ["new audio", "new audio"]
+
+
 def test_manifest_missing_a_chunk_is_replanned(audio_pipeline):
     make_transcriber, audio, provider, _ = audio_pipeline
     audio = audio[1:2]
