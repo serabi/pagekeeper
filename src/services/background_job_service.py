@@ -342,10 +342,12 @@ class BackgroundJobService:
 
         # Priority 1: Storyteller wordTimeline
         storyteller_force = os.getenv("STORYTELLER_FORCE_MODE", "false").lower() == "true"
-        transcript_source = self._try_storyteller_alignment(book, abs_id, book_text, update_progress, commit_guard=commit_guard)
+        storyteller = self._try_storyteller_alignment(book, abs_id, book_text, update_progress, commit_guard=commit_guard)
 
-        if transcript_source == "STORYTELLER_PENDING":
+        if storyteller == "STORYTELLER_PENDING":
             raise StorytellerDeferral("Storyteller processing not yet complete, deferring until ready")
+        if storyteller:
+            raw_transcript, transcript_source = storyteller, "STORYTELLER_NATIVE"
 
         if storyteller_force and transcript_source != "STORYTELLER_NATIVE":
             if book.storyteller_uuid:
@@ -439,8 +441,8 @@ class BackgroundJobService:
 
         if transcript_source == "STORYTELLER_NATIVE":
             update_progress(None, 3)
-            with publish():
-                pass
+            with publish() as session:
+                self.alignment_service._save_alignment(book.id, raw_transcript, source="storyteller", session=session)
         else:
             if not raw_transcript:
                 raise Exception("Failed to generate transcript from both SMIL and Whisper.")
@@ -456,10 +458,10 @@ class BackgroundJobService:
 
         logger.info(f"Completed: {sanitize_log_data(book_title)}")
 
-    def _try_storyteller_alignment(self, book, abs_id, book_text, update_progress, commit_guard=nullcontext) -> str | None:
+    def _try_storyteller_alignment(self, book, abs_id, book_text, update_progress, commit_guard=nullcontext):
         """Attempt Storyteller word-timeline alignment.
 
-        Returns "STORYTELLER_NATIVE" on success, "STORYTELLER_PENDING" if a
+        Returns the unsaved alignment map on success, "STORYTELLER_PENDING" if a
         submission is still processing, or None on failure/unavailable.
         """
         if not book.storyteller_uuid and not self.storyteller_client:
@@ -476,7 +478,7 @@ class BackgroundJobService:
                     if submission and submission.status not in ("ready", "failed"):
                         if self.storyteller_submission_service:
                             self.storyteller_submission_service._update_submission_status(submission, "ready")
-                    return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress, commit_guard=commit_guard)
+                    return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress)
             except JobStopped:
                 raise
             except Exception as e:
@@ -511,13 +513,13 @@ class BackgroundJobService:
             st_chapters = self.storyteller_client.get_word_timeline_chapters(book.storyteller_uuid)
             if not st_chapters:
                 return None
-            return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress, commit_guard=commit_guard)
+            return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress)
         except Exception as e:
             logger.warning(f"Storyteller wordTimeline failed for '{sanitize_log_data(book.title)}': {e}")
         return None
 
-    def _do_storyteller_alignment(self, book, abs_id, st_chapters, book_text, update_progress, commit_guard=nullcontext) -> str | None:
-        """Run Storyteller alignment once chapters are available."""
+    def _do_storyteller_alignment(self, book, abs_id, st_chapters, book_text, update_progress) -> list[dict] | None:
+        """Build the Storyteller alignment map once chapters are available; phase 3 publishes it."""
         if not self.alignment_service:
             logger.warning(
                 f"Skipping Storyteller alignment for '{sanitize_log_data(book.title)}': alignment_service not available"
@@ -527,11 +529,10 @@ class BackgroundJobService:
             f"Using Storyteller wordTimeline for '{sanitize_log_data(book.title)}' ({len(st_chapters)} chapters)"
         )
         update_progress(0.5, 2)
-        success = self.alignment_service.align_storyteller_and_store(book.id, st_chapters, book_text, commit_guard=commit_guard)
-        if success:
+        alignment_map = self.alignment_service.build_storyteller_alignment(book.id, st_chapters, book_text)
+        if alignment_map:
             update_progress(1.0, 2)
-            return "STORYTELLER_NATIVE"
-        return None
+        return alignment_map
 
     def _auto_submit_to_storyteller(self, book, abs_id, book_title, epub_path) -> bool:
         """Auto-submit a book to Storyteller when force mode is on.

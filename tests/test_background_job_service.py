@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from src.db.models import Job
+from src.services.alignment_service import AlignmentService
 from src.services.background_job_service import BackgroundJobService
 from src.services.storyteller_submission_service import StorytellerDeferral
 
@@ -494,16 +495,19 @@ class TestPhaseAcquireEpub:
 
 
 class TestPhaseAlignment:
-    def test_storyteller_native_skips_transcript(self, db):
-        """STORYTELLER_NATIVE source skips transcript requirement."""
+    def test_storyteller_native_publishes_map_with_book(self, db):
+        """STORYTELLER_NATIVE saves the phase 2 map in the finishing transaction."""
         book = _save_book(db, status="processing")
-        service = _make_service(database_service=db)
+        alignment = AlignmentService(db, Mock())
+        service = _make_service(database_service=db, alignment_service=alignment)
+        alignment_map = [{"char": 0, "ts": 0.0}, {"char": 4, "ts": 1.0}]
 
         service._phase_alignment(
-            book, "abs-123", "Test", Path("/tmp/t.epub"), None, "STORYTELLER_NATIVE", "text", [], Mock(),
+            book, "abs-123", "Test", Path("/tmp/t.epub"), alignment_map, "STORYTELLER_NATIVE", "text", [], Mock(),
         )
 
         assert db.get_book_by_id(book.id).status == "active"
+        assert alignment._get_alignment(book.id) == alignment_map
 
     def test_no_transcript_raises(self):
         """No transcript with non-Storyteller source raises."""
