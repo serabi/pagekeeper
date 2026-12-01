@@ -325,7 +325,7 @@ class TestBookIdentityMerge(unittest.TestCase):
             self.assertEqual(len(books), 2)
             self.assertEqual(session.query(State).one().book_id, source.id)
 
-    def test_attach_audiobook_route_merges_when_link_book_id_is_numeric(self):
+    def test_attach_audiobook_route_preserves_ebook_without_abs_id(self):
         import src.db.migration_utils
 
         original_initialize_database = src.db.migration_utils.initialize_database
@@ -335,7 +335,6 @@ class TestBookIdentityMerge(unittest.TestCase):
 
             source = self.db.save_book(
                 Book(
-                    abs_id="route-ebook-1",
                     title="Route EPUB",
                     ebook_filename="route.epub",
                     kosync_doc_id="b" * 32,
@@ -347,6 +346,7 @@ class TestBookIdentityMerge(unittest.TestCase):
                 State(abs_id=source.abs_id, book_id=source.id, client_name="KOReader", percentage=0.25)
             )
 
+            self.db.add_reading_journal(source.id, "note", entry="Synthetic attachment note")
             app, _ = create_app(test_container=_RouteContainer(self.db, self.temp_dir))
             app.config["TESTING"] = True
 
@@ -371,6 +371,13 @@ class TestBookIdentityMerge(unittest.TestCase):
                 state = session.query(State).one()
                 self.assertEqual(state.book_id, source.id)
                 self.assertEqual(state.abs_id, "abs-route-audiobook")
+                self.assertEqual(state.percentage, 0.25)
+                journal = session.query(ReadingJournal).filter_by(event="note").one()
+                self.assertEqual(journal.book_id, source.id)
+                self.assertEqual(journal.entry, "Synthetic attachment note")
+                document = session.query(KosyncDocument).filter_by(document_hash="b" * 32).one()
+                self.assertEqual(document.linked_book_id, source.id)
+                self.assertEqual(document.linked_abs_id, "abs-route-audiobook")
         finally:
             src.db.migration_utils.initialize_database = original_initialize_database
 
