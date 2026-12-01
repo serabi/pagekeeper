@@ -141,7 +141,7 @@ class LibbySyncClient(SyncClient):
         can_read = self.libby_client.can_read_positions
         if can_read:
             for loan in loans:
-                if self.libby_client.position_access_rejected is True or self.libby_client.reader_throttled is True:
+                if self._reader_blocked():
                     break
                 try:
                     pct, seconds = self._read_loan_position(loan)
@@ -209,17 +209,20 @@ class LibbySyncClient(SyncClient):
                 MAX_CONSECUTIVE_FAILURES,
             )
 
+    def _reader_blocked(self):
+        return self.libby_client.position_access_rejected is True or self.libby_client.reader_throttled is True
+
     def _read_loan_position(self, loan: dict) -> tuple[float | None, int | None]:
         """Resolve one loan's position: legacy store first, then possession."""
         card_id, title_id, media_type = loan["card_id"], loan["title_id"], loan["media_type"]
 
         legacy = self.libby_client.get_legacy_position(card_id, title_id, media_type)
         pct, reading_time = self._extract_position(legacy)
-        if pct is not None:
+        if pct is not None or self._reader_blocked():
             return pct, reading_time
 
         passport = self._get_cached_passport(loan)
-        if not passport:
+        if not passport or self._reader_blocked():
             return None, reading_time
         possession = self.libby_client.get_possession(passport["urls"]["possession"])
         pct, possession_reading_time = self._extract_position(possession)
@@ -262,6 +265,8 @@ class LibbySyncClient(SyncClient):
         if not self.libby_client.can_read_positions:
             return None
         passport = self.libby_client.get_passport(loan["card_id"], loan["title_id"], loan.get("media_type") or "book")
+        if self._reader_blocked():
+            return None
         if isinstance(passport, dict) and isinstance(passport.get("urls"), dict) and passport["urls"].get("possession"):
             self._passport_cache[psn_key] = (passport, time.time())
             return passport

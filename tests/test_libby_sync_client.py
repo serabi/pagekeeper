@@ -136,6 +136,40 @@ class TestBulkFetch:
         mock_libby.check_connection.assert_not_called()
         assert "Try again in 5 minute(s)." in client.status()["shelf"]
 
+    @pytest.mark.parametrize(
+        ("blocked_step", "expected_calls"),
+        [
+            ("legacy", ["legacy"]),
+            ("handshake", ["legacy", "passport", "handshake"]),
+            ("possession", ["legacy", "passport", "handshake", "possession"]),
+        ],
+    )
+    @pytest.mark.parametrize("status", [401, 403, 429])
+    def test_reader_chain_stops_at_first_blocking_response(self, blocked_step, expected_calls, status):
+        calls = []
+        passport = {"urls": {"web": "https://dewey/", "possession": "https://dewey/_d/possession"}, "message": "m"}
+
+        def respond(step, body=None):
+            calls.append(step)
+            ok = 404 if step == "legacy" else 200
+            response = MagicMock(status_code=status if step == blocked_step else ok, headers={})
+            response.json.return_value = body
+            return response
+
+        with patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok", "LIBBY_SYNC_TOKEN": "", "LIBBY_ENABLED": "true"}):
+            libby = LibbyClient(database_service=MagicMock())
+            libby.get_active_loans = MagicMock(return_value=[make_loan("1-1", "book"), make_loan("1-2", "book")])
+            libby.session.request = MagicMock(
+                side_effect=lambda method, url, **k: respond("legacy") if "/data/" in url else MagicMock(status_code=404)
+            )
+            libby.session.get = MagicMock(
+                side_effect=lambda url, **k: respond("possession") if url.endswith("possession") else respond("passport", passport)
+            )
+            libby.session.head = MagicMock(side_effect=lambda *a, **k: respond("handshake"))
+            LibbySyncClient(libby, ebook_parser=MagicMock()).fetch_bulk_state()
+
+        assert calls == expected_calls
+
     def test_malformed_loan_data_does_not_abort_poll(self, client, mock_libby):
         mock_libby.is_configured.return_value = True
         mock_libby.poll_mins = 60
