@@ -253,11 +253,18 @@ def rescan_suggestions_status():
     return jsonify({"success": True, **status})
 
 
+def _libby_hold_ids():
+    payload = request.get_json(silent=True)
+    ids = payload.get("ids", []) if isinstance(payload, dict) else None
+    return [int(i) for i in ids if str(i).isdigit()] if isinstance(ids, list) else None
+
+
 @api_bp.route("/api/libby/tbr/merge", methods=["POST"])
 def libby_tbr_merge():
     """Merge reviewed Libby holds into tbr_items (explicit user action)."""
-    payload = request.get_json(silent=True) or {}
-    ids = [int(i) for i in payload.get("ids", []) if str(i).isdigit()]
+    ids = _libby_hold_ids()
+    if ids is None:
+        return jsonify({"success": False, "detail": "Expected a JSON object with an ids list"}), 400
     container = get_container()
     service = getattr(container, "libby_service", None)
     if service is None:
@@ -269,8 +276,9 @@ def libby_tbr_merge():
 @api_bp.route("/api/libby/tbr/dismiss", methods=["POST"])
 def libby_tbr_dismiss():
     """Dismiss reviewed Libby holds without creating TBR items."""
-    payload = request.get_json(silent=True) or {}
-    ids = [int(i) for i in payload.get("ids", []) if str(i).isdigit()]
+    ids = _libby_hold_ids()
+    if ids is None:
+        return jsonify({"success": False, "detail": "Expected a JSON object with an ids list"}), 400
     container = get_container()
     service = getattr(container, "libby_service", None)
     if service is None:
