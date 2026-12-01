@@ -430,6 +430,21 @@ def test_whisper_sample_failure_log_hides_draft_key(flask_app, monkeypatch, capl
     assert "dg-draft-fixture" not in caplog.text
 
 
+def test_whisper_sample_failure_log_hides_url_encoded_draft_key(flask_app, monkeypatch, caplog):
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    backend = Mock()
+    backend.transcribe.side_effect = RuntimeError("rejected key dg%2Bdraft%2Ffixture")
+    monkeypatch.setattr("src.utils.transcription_providers.get_transcription_provider", Mock(return_value=backend))
+
+    response = flask_app.test_client().post("/api/transcription/test", json={
+        "TRANSCRIPTION_PROVIDER": "deepgram", "DEEPGRAM_API_KEY": "dg+draft/fixture",
+    })
+
+    assert response.status_code == 502
+    assert "rejected key ***" in caplog.text
+    assert "dg%2Bdraft%2Ffixture" not in caplog.text
+
+
 def test_reader_migration_preserves_legacy_libby_match_and_job(tmp_path):
     import sqlite3
 

@@ -5,7 +5,7 @@ import os
 import tempfile
 import wave
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
 import requests as http_requests
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
@@ -307,8 +307,10 @@ def test_transcription():
     except Exception as exc:
         # A draft key is not in the environment yet, so the log redactor cannot know it.
         detail = sanitize_exception(exc)
-        if settings.get("DEEPGRAM_API_KEY"):
-            detail = detail.replace(settings["DEEPGRAM_API_KEY"], "***")
+        key = settings.get("DEEPGRAM_API_KEY")
+        if key:
+            for form in sorted({key, quote(key, safe=""), quote_plus(key)}, key=len, reverse=True):
+                detail = detail.replace(form, "***")
         logger.warning("Transcription test failed (%s)", detail)
         return jsonify({"success": False, "detail": "The sample failed. Check the selected backend and try again."}), 502
     return jsonify({"success": True, "detail": f"Sample processed by {name}."})
