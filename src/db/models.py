@@ -213,12 +213,17 @@ class ReadingJournal(Base):
 
     __tablename__ = "reading_journals"
 
+    __table_args__ = (
+        sa.Index("uq_reading_journal_book_bookfusion_highlight", "book_id", "bookfusion_highlight_id", unique=True),
+    )
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     abs_id = Column(String(255), nullable=False)
     book_id = Column(Integer, ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True)
     event = Column(String(20), nullable=False)  # started|progress|finished|note|paused|resumed|dnf
     entry = Column(Text, nullable=True)  # freeform text note
     percentage = Column(Float, nullable=True)  # progress at time of entry
+    bookfusion_highlight_id = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     book = relationship("Book", back_populates="reading_journals", foreign_keys=[book_id])

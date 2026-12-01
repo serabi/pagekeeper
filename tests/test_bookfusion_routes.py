@@ -329,57 +329,7 @@ def test_save_journal_success(client, mock_container):
 
     assert resp.status_code == 200
     assert resp.get_json() == {"success": True, "saved": 1, "skipped": 0}
-    mock_container.mock_database_service.cleanup_bookfusion_import_notes.assert_called_once_with(book.id)
-    mock_container.mock_database_service.add_reading_journal.assert_called_once_with(
-        42,
-        "highlight",
-        entry="Test quote\n— *Chapter 1*",
-        created_at=datetime(2026, 1, 15),
-        abs_id=book.abs_id,
-    )
-
-
-def test_save_journal_deduplicates_legacy_entry(client, mock_container):
-    book = _make_mock_book(book_id=42)
-    highlight = _make_bf_highlight(
-        quote_text="Duplicate quote",
-        chapter_heading="## Chapter 1",
-        highlighted_at=datetime(2026, 1, 15),
-    )
-    existing_journal = Mock()
-    existing_journal.entry = "Duplicate quote\n— Chapter 1"
-    mock_container.mock_database_service.get_book_by_ref.return_value = book
-    mock_container.mock_database_service.get_bookfusion_highlights_for_book_by_book_id.return_value = [highlight]
-    mock_container.mock_database_service.get_reading_journal_entries_for_book.return_value = [existing_journal]
-
-    resp = client.post("/api/bookfusion/save-journal", json={"abs_id": book.abs_id})
-
-    assert resp.status_code == 200
-    assert resp.get_json() == {"success": True, "saved": 0, "skipped": 1}
-    mock_container.mock_database_service.add_reading_journal.assert_not_called()
-
-
-def test_save_journal_with_existing_entries(client, mock_container):
-    book = _make_mock_book(book_id=42)
-    highlight = _make_bf_highlight(
-        quote_text="New quote",
-        chapter_heading="Chapter 2",
-        highlighted_at=datetime(2026, 2, 1),
-    )
-    existing_journal = Mock()
-    existing_journal.entry = "Old quote"
-    mock_container.mock_database_service.get_book_by_ref.return_value = book
-    mock_container.mock_database_service.get_bookfusion_highlights_for_book_by_book_id.return_value = [highlight]
-    mock_container.mock_database_service.get_reading_journal_entries_for_book.return_value = [existing_journal]
-
-    resp = client.post("/api/bookfusion/save-journal", json={"abs_id": book.abs_id})
-
-    assert resp.status_code == 200
-    assert resp.get_json() == {"success": True, "saved": 1, "skipped": 0}
-    mock_container.mock_database_service.add_reading_journal.assert_called_once_with(
-        42,
-        "highlight",
-        entry="New quote\n— *Chapter 2*",
-        created_at=datetime(2026, 2, 1),
-        abs_id=book.abs_id,
+    mock_container.mock_database_service.save_bookfusion_journal_highlight.assert_called_once_with(
+        42, book.abs_id, highlight.highlight_id, "Test quote\n— *Chapter 1*",
+        datetime(2026, 1, 15), adopt_legacy=True,
     )

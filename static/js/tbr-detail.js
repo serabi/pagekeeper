@@ -302,7 +302,11 @@
     document.body.appendChild(backdrop);
   }
 
+  let removing = false;
+
   function doRemove(removeFromHc) {
+    if (removing) return;
+    removing = true;
     var qs = removeFromHc ? '?remove_from_hc=true' : '';
     fetch('/api/reading/tbr/' + itemId + qs, { method: 'DELETE' })
       .then(function (r) { return r.json(); })
@@ -313,7 +317,8 @@
           showToast(data.error || 'Failed to remove');
         }
       })
-      .catch(function () { showToast('Failed to remove'); });
+      .catch(function () { showToast('Failed to remove'); })
+      .finally(function () { removing = false; });
   }
 
   // ── Cover Picker ──
