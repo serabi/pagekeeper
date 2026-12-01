@@ -18,6 +18,7 @@ from src.db.models import Book, BookAlignment, GrimmoryBook, HardcoverDetails, S
 from src.services.migration_service import MigrationService
 from src.services.progress_reset_service import ProgressResetService
 from src.services.reading_date_service import ReadingDateService
+from src.services.status_machine import StatusMachine
 from src.services.suggestion_service import _MIN_CANDIDATE_SCORE, SuggestionService
 from src.sync_clients.sync_client_interface import SyncResult
 from src.sync_manager import SyncManager
@@ -185,6 +186,17 @@ def test_alignment_migration_keeps_valid_rows_when_one_file_is_invalid(db, tmp_p
         alignment = session.query(BookAlignment).one()
         assert alignment.book_id == valid.id
         assert json.loads(alignment.alignment_map_json) == {"segments": []}
+
+
+def test_invalid_legacy_start_date_allows_reading_transition(db):
+    book = db.save_book(Book(abs_id="legacy-date", status="not_started", started_at="unknown"))
+
+    result = StatusMachine(db).transition(book, "active", "local")
+
+    assert result["success"]
+    assert db.get_book_by_id(book.id).status == "active"
+    event, = db.get_reading_journal_entries_for_book(book.id, event="started")
+    assert isinstance(event.created_at, datetime)
 
 
 def test_hardcover_correction_updates_current_timeline_only(db):
