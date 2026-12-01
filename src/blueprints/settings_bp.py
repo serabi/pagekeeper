@@ -468,7 +468,7 @@ def libby_connect():
         return jsonify({"success": False, "detail": "Could not save the connection. Try again."}), 503
     if not result.get("success"):
         return jsonify({"success": False, "detail": result.get("detail", "Pairing failed.")}), 400
-    return jsonify({"success": True, **_libby_status(poller)})
+    return jsonify({"success": True, "detail": result.get("detail"), **_libby_status(poller)})
 
 
 def _libby_status(poller):
@@ -515,14 +515,16 @@ def libby_disconnect():
     client = poller.libby_client
 
     def disconnect():
-        if not client.disconnect():
-            return {"success": False, "detail": "Libby could not confirm revocation. Try again."}
+        revoked = client.disconnect()
         client.clear_credentials()
         poller.loan_count = None
-        return {"success": True}
+        result = {"success": True}
+        if not revoked:
+            result["detail"] = "Disconnected from PageKeeper. Remove PageKeeper’s connection in Libby to revoke remote access."
+        return result
 
     result = poller.refresh_connection(disconnect)
-    return jsonify({**result, **_libby_status(poller)}), 200 if result["success"] else 502
+    return jsonify({**result, **_libby_status(poller)})
 
 
 @settings_bp.route("/api/kosync/test", methods=["POST"])

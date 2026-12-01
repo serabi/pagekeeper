@@ -184,6 +184,30 @@ def test_libby_pair_match_progress_return_and_reconnect(flask_app, db, monkeypat
         reset_settings_crypto()
 
 
+def test_libby_disconnect_forgets_credentials_when_remote_revocation_fails(flask_app, db, monkeypatch):
+    monkeypatch.setenv("LIBBY_SYNC_TOKEN", "setup-chip")
+    monkeypatch.setenv("LIBBY_IDENTITY_TOKEN", VALID_TOKEN)
+    monkeypatch.setenv("LIBBY_DEVICE_ID", "device")
+    monkeypatch.setenv("LIBBY_ENABLED", "true")
+    client = LibbyClient(db)
+    revoke = Mock(return_value=make_response(503))
+    monkeypatch.setattr(client.session, "post", revoke)
+    poller = LibbySyncClient(client, Mock())
+    monkeypatch.setattr(flask_app.config["container"], "libby_sync_client", lambda: poller)
+
+    response = flask_app.test_client().post("/api/libby/disconnect")
+
+    assert response.status_code == 200
+    result = response.get_json()
+    assert result["success"] and not result["enabled"]
+    assert not result["has_setup_code"] and not result["has_browser_access"]
+    assert "Remove PageKeeper" in result["detail"]
+    for key in ("LIBBY_SYNC_TOKEN", "LIBBY_IDENTITY_TOKEN", "LIBBY_DEVICE_ID"):
+        assert db.get_setting(key) == ""
+    revoke.assert_called_once()
+    assert revoke.call_args.kwargs["headers"]["Authorization"] == "Bearer setup-chip"
+
+
 def configure_worker(flask_app, db, tmp_path, make_transcriber, audio):
     transcriber = make_transcriber()
     ebook = tmp_path / "fixture.epub"

@@ -122,6 +122,36 @@ class TestPairing:
         assert result["error"] == "expired_code"
         assert os.environ.get("LIBBY_SYNC_TOKEN") == ""
 
+    @pytest.mark.parametrize("failure", ["clone", "verify", "save", None])
+    def test_setup_code_revokes_only_the_chip_it_does_not_keep(self, client, mock_db, failure):
+        with patch.dict(os.environ, {"LIBBY_SYNC_TOKEN": "old-chip", "LIBBY_IDENTITY_TOKEN": VALID_TOKEN}):
+            def post(url, **kwargs):
+                if "/chip?" in url:
+                    return make_response(200, {"identity": "new-chip", "chip": "new-uuid"})
+                if url.endswith("/chip/clone/code"):
+                    return make_response(410 if failure == "clone" else 200)
+                assert url.endswith("/chip/revoke")
+                token = "new-chip" if failure else "old-chip"
+                assert kwargs["headers"]["Authorization"] == f"Bearer {token}"
+                assert client.sync_token == ("old-chip" if failure else "new-chip")
+                return make_response(200)
+
+            shelf = {"cards": [{"id": "card"}], "loans": []}
+            with (
+                patch.object(client.session, "post", side_effect=post) as upstream,
+                patch.object(client.session, "get", return_value=make_response(200, {} if failure == "verify" else shelf)),
+            ):
+                if failure == "save":
+                    mock_db.set_settings.side_effect = RuntimeError("save failed")
+                    with pytest.raises(RuntimeError, match="save failed"):
+                        client.pair_with_setup_code("12345678")
+                else:
+                    assert client.pair_with_setup_code("12345678")["success"] is (failure is None)
+
+            assert upstream.call_count == 3
+            assert upstream.call_args.args[0].endswith("/chip/revoke")
+            assert client.identity_token == VALID_TOKEN
+
     def test_identity_token_pairing_stores_full_access(self, client, mock_db):
         cards_payload = {
             "result": "synchronized",
@@ -329,12 +359,13 @@ class TestDisconnect:
         assert mock_request.call_args.kwargs["headers"]["Authorization"] == "Bearer owned"
         mock_request.assert_called_once()
 
-    def test_disconnect_treats_already_invalid_chip_as_success(self, client):
+    @pytest.mark.parametrize("status", [401, 403, 404])
+    def test_disconnect_cannot_confirm_revocation_on_http_error(self, client, status):
         with (
             patch.dict(os.environ, {"LIBBY_SYNC_TOKEN": "owned"}),
-            patch.object(client.session, "post", return_value=make_response(401)),
+            patch.object(client.session, "post", return_value=make_response(status)),
         ):
-            assert client.disconnect() is True
+            assert client.disconnect() is False
 
     def test_disconnect_network_failure_is_false(self, client):
         import requests as requests_lib

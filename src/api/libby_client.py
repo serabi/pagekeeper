@@ -182,14 +182,30 @@ class LibbyClient:
         if not (len(clean_code) == 8 and clean_code.isdigit()):
             return {"success": False, "error": "invalid_code_format", "detail": "Setup code must be 8 digits."}
 
-        chip = self._create_sync_chip()
-        if not chip:
+        chip_token = self._create_sync_chip()
+        if not chip_token:
             return {
                 "success": False,
                 "error": "http_error",
                 "detail": "Could not create a Libby session — try again.",
             }
-        chip_token, chip_id = chip
+        previous_token = self.sync_token
+        saved = False
+        try:
+            result = self._clone_setup_chip(chip_token, clean_code)
+            if not result["success"]:
+                return result
+            self._save_pairing(SYNC_TOKEN=chip_token)
+            saved = True
+        finally:
+            if not saved:
+                self._revoke_setup_chip(chip_token)
+
+        if previous_token != chip_token and not self._revoke_setup_chip(previous_token):
+            result["detail"] = "Setup code replaced. Remove PageKeeper’s previous connection in Libby."
+        return result
+
+    def _clone_setup_chip(self, chip_token, clean_code):
 
         try:
             clone_response = self.session.post(
@@ -242,16 +258,15 @@ class LibbyClient:
                 "detail": "Pairing succeeded but no cards came across — regenerate the code and retry.",
             }
 
-        self._save_pairing(SYNC_TOKEN=chip_token)
         logger.info(
-            "Libby: setup-code pairing complete; %d card(s) linked (%s)",
+            "Libby: setup code verified; %d card(s) linked (%s)",
             len(cards),
             ", ".join(sanitize_log_data(c.get("name") or "") for c in cards) or "none named",
         )
         return {"success": True, "cards": cards}
 
-    def _create_sync_chip(self) -> tuple[str, str] | None:
-        """POST /chip for a fresh blank chip; returns (identity, chip_uuid)."""
+    def _create_sync_chip(self) -> str | None:
+        """POST /chip for a fresh blank chip and return its identity."""
         try:
             response = self.session.post(
                 f"{SENTRY_BASE}/chip?client=dewey&c=d:{DEWEY_VERSION}&s=0",
@@ -267,11 +282,8 @@ class LibbyClient:
             data = response.json()
         except ValueError:
             return None
-        token = data.get("identity")
-        chip_id = data.get("chip")
-        if not token or not chip_id:
-            return None
-        return token, chip_id
+        token = data.get("identity") if isinstance(data, dict) else None
+        return token if isinstance(token, str) and token else None
 
     def pair_with_identity_token(self, token: str) -> dict:
         """Pair full reader access using an identity token copied from the
@@ -323,7 +335,9 @@ class LibbyClient:
 
     def disconnect(self) -> bool:
         """Revoke only the setup-code chip created for PageKeeper."""
-        token = self.sync_token
+        return self._revoke_setup_chip(self.sync_token)
+
+    def _revoke_setup_chip(self, token) -> bool:
         if not token or token == self.identity_token:
             return True
         try:
@@ -335,7 +349,10 @@ class LibbyClient:
         except requests.RequestException as exc:
             logger.warning("Libby: setup chip revoke failed: %s", sanitize_exception(exc))
             return False
-        return response.status_code in (200, 401, 403)
+        if not 200 <= response.status_code < 300:
+            logger.warning("Libby: setup chip revoke returned HTTP %s", response.status_code)
+            return False
+        return True
 
     def remove_position_access(self):
         self._persist_settings(IDENTITY_TOKEN="")
