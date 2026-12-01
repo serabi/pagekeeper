@@ -495,27 +495,16 @@ class TestPhaseAcquireEpub:
 
 
 class TestPhaseAlignment:
-    def test_storyteller_native_skips_transcript(self):
+    def test_storyteller_native_skips_transcript(self, db):
         """STORYTELLER_NATIVE source skips transcript requirement."""
-        book = _make_book()
-        db = Mock()
-        job = _make_job()
-        db.get_latest_job.return_value = job
+        book = _save_book(db, status="processing")
         service = _make_service(database_service=db)
 
         service._phase_alignment(
-            book,
-            "abs-123",
-            "Test",
-            Path("/tmp/t.epub"),
-            None,
-            "STORYTELLER_NATIVE",
-            "text",
-            [],
-            Mock(),
+            book, "abs-123", "Test", Path("/tmp/t.epub"), None, "STORYTELLER_NATIVE", "text", [], Mock(),
         )
 
-        assert book.status == "active"
+        assert db.get_book_by_id(book.id).status == "active"
 
     def test_no_transcript_raises(self):
         """No transcript with non-Storyteller source raises."""
@@ -568,55 +557,40 @@ class TestPhaseAlignment:
                 Mock(),
             )
 
-    def test_success_updates_book_and_job(self):
+    def test_success_updates_book_and_job(self, db):
         """Successful alignment updates book status and clears job error."""
-        book = _make_book()
-        alignment = Mock()
-        alignment.align_and_store.return_value = True
-        db = Mock()
-        job = _make_job(retry_count=2, last_error="prev error")
-        db.get_latest_job.return_value = job
-        service = _make_service(database_service=db, alignment_service=alignment)
+        book = _save_book(db, status="processing")
+        db.save_job(Job(abs_id=book.abs_id, book_id=book.id, last_attempt=time.time(), retry_count=2, last_error="prev"))
+        service = _make_service(database_service=db, alignment_service=_publishing_alignment())
 
         service._phase_alignment(
-            book,
-            "abs-123",
-            "Test",
-            Path("/tmp/test.epub"),
-            "transcript",
-            "WHISPER",
-            "text",
-            [],
-            Mock(),
+            book, "abs-123", "Test", Path("/tmp/test.epub"), "transcript", "WHISPER", "text", [], Mock(),
         )
 
-        assert book.status == "active"
-        assert book.ebook_filename == "test.epub"
-        db.update_latest_job.assert_called_once_with(book.id, retry_count=0, last_error=None, progress=1.0, phase="Ready")
+        current, job = db.get_book_by_id(book.id), db.get_latest_job(book.id)
+        assert (current.status, current.ebook_filename) == ("active", "test.epub")
+        assert (job.retry_count, job.last_error, job.progress, job.phase) == (0, None, 1.0, "Ready")
 
-    def test_no_job_record_on_completion_does_not_crash(self):
+    def test_no_job_record_on_completion_does_not_crash(self, db):
         """If job record is missing at completion, it logs but does not crash."""
-        book = _make_book()
-        alignment = Mock()
-        alignment.align_and_store.return_value = True
-        db = Mock()
-        db.get_latest_job.return_value = None
-        service = _make_service(database_service=db, alignment_service=alignment)
+        book = _save_book(db, status="processing")
+        service = _make_service(database_service=db, alignment_service=_publishing_alignment())
 
-        # Should not raise
         service._phase_alignment(
-            book,
-            "abs-123",
-            "Test",
-            Path("/tmp/test.epub"),
-            "transcript",
-            "WHISPER",
-            "text",
-            [],
-            Mock(),
+            book, "abs-123", "Test", Path("/tmp/test.epub"), "transcript", "WHISPER", "text", [], Mock(),
         )
 
-        assert book.status == "active"
+        assert db.get_book_by_id(book.id).status == "active"
+
+
+def _publishing_alignment():
+    def store(*_args, commit_guard, **_kwargs):
+        with commit_guard():
+            return True
+
+    alignment = Mock()
+    alignment.align_and_store.side_effect = store
+    return alignment
 
 
 # ---------------------------------------------------------------------------

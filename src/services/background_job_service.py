@@ -429,9 +429,23 @@ class BackgroundJobService:
         commit_guard=nullcontext,
     ):
         """Phase 3 (90-100%): Align transcript to book text and finalize."""
+
+        @contextmanager
+        def publish():
+            # The map and the finished book commit together, so cancel sees either the old run or the new one.
+            with commit_guard(), self.database_service.get_session() as session:
+                yield session
+                session.query(Book).filter_by(id=book.id).update(
+                    {"transcript_file": TRANSCRIPT_DB_MANAGED, "ebook_filename": epub_path.name, "status": "active"}
+                )
+                job = session.query(Job).filter_by(book_id=book.id).order_by(Job.last_attempt.desc()).first()
+                if job is not None:
+                    job.retry_count, job.last_error, job.progress, job.phase = 0, None, 1.0, "Ready"
+
         if transcript_source == "STORYTELLER_NATIVE":
             update_progress(None, 3)
-            success = True
+            with publish():
+                pass
         else:
             if not raw_transcript:
                 raise Exception("Failed to generate transcript from both SMIL and Whisper.")
@@ -440,24 +454,10 @@ class BackgroundJobService:
 
             logger.info(f"Aligning transcript ({transcript_source}) using Anchored Alignment...")
             update_progress(None, 3)
-            success = self.alignment_service.align_and_store(
-                book.id, raw_transcript, book_text, chapters, source=transcript_source.lower(), commit_guard=commit_guard
-            )
-            update_progress(None, 3)
-
-        if not success:
-            raise Exception("Alignment failed to generate valid map.")
-
-        with commit_guard():
-            update_progress(1.0, 3)
-            current = self.database_service.get_book_by_id(book.id)
-            if current is not None and current.id == book.id:
-                book = current
-            book.transcript_file = TRANSCRIPT_DB_MANAGED
-            book.ebook_filename = epub_path.name
-            book.status = "active"
-            self.database_service.save_book(book)
-            self.database_service.update_latest_job(book.id, retry_count=0, last_error=None, progress=1.0, phase="Ready")
+            if not self.alignment_service.align_and_store(
+                book.id, raw_transcript, book_text, chapters, source=transcript_source.lower(), commit_guard=publish
+            ):
+                raise Exception("Alignment failed to generate valid map.")
 
         logger.info(f"Completed: {sanitize_log_data(book_title)}")
 
