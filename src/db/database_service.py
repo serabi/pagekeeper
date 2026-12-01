@@ -20,7 +20,6 @@ from .kosync_repository import KoSyncRepository
 from .models import (
     Base,
     DatabaseManager,
-    KosyncDocument,
 )
 from .reading_repository import VALID_JOURNAL_EVENTS, ReadingRepository
 from .settings_repository import SettingsRepository
@@ -423,31 +422,8 @@ class DatabaseService:
         return result
 
     def _ensure_book_kosync_document(self, book):
-        if not book or not book.kosync_doc_id or not book.id:
-            return
         try:
-            existing = self._kosync.get_kosync_document(book.kosync_doc_id)
-            if existing:
-                changed = False
-                if not existing.linked_book_id:
-                    existing.linked_book_id = book.id
-                    existing.linked_abs_id = book.abs_id
-                    changed = True
-                if not existing.filename and book.ebook_filename:
-                    existing.filename = book.ebook_filename
-                    changed = True
-                if changed:
-                    self._kosync.save_kosync_document(existing)
-                return
-
-            self._kosync.save_kosync_document(
-                KosyncDocument(
-                    document_hash=book.kosync_doc_id,
-                    linked_book_id=book.id,
-                    linked_abs_id=book.abs_id,
-                    filename=book.ebook_filename,
-                )
-            )
+            self._kosync.ensure_kosync_document(book)
         except Exception as exc:
             logger.warning("Failed to ensure KoSync document for book %s: %s", book.id, exc)
 
@@ -525,178 +501,82 @@ class DatabaseMigrator:
         self.json_state_path = Path(json_state_path)
 
     def migrate(self):
-        """Perform migration from JSON to SQLAlchemy database."""
-        logger.info("Starting migration from JSON to SQLAlchemy database")
+        """Resume interrupted imports by filling missing rows in one transaction."""
+        from .models import Book, HardcoverDetails, Job, State
 
-        # Migrate mappings/books
-        if self.json_db_path.exists():
-            with open(self.json_db_path, encoding="utf-8") as f:
-                data = json.load(f)
+        paths = [path for path in (self.json_state_path, self.json_db_path) if path.exists()]
+        if not paths:
+            return
+        archives = {path: path.with_suffix(path.suffix + ".migrated") for path in paths}
+        for path, archive in archives.items():
+            if archive.exists():
+                raise FileExistsError(f"Cannot archive {path}: {archive} already exists")
 
-            mappings = data.get("mappings", [])
+        mappings = []
+        if self.json_db_path in paths:
+            mappings = json.loads(self.json_db_path.read_text(encoding="utf-8")).get("mappings", [])
             if isinstance(mappings, dict):
                 mappings = list(mappings.values())
+        states = json.loads(self.json_state_path.read_text(encoding="utf-8")) if self.json_state_path in paths else {}
 
-            self._migrate_books(mappings)
-
-        # Migrate states
-        if self.json_state_path.exists():
-            with open(self.json_state_path, encoding="utf-8") as f:
-                state_data = json.load(f)
-            self._migrate_states(state_data)
-
-        # Rename old files
-        for path in [self.json_db_path, self.json_state_path]:
-            if path.exists():
-                backup = path.with_suffix(path.suffix + ".migrated")
-                path.rename(backup)
-                logger.info(f"Renamed {path} to {backup}")
-
-        logger.info("Migration completed successfully")
-
-    def _migrate_books(self, mappings_list):
-        """Convert JSON mappings to Book + Job + HardcoverDetails records."""
-        from .models import Book, HardcoverDetails, Job
-
-        for m in mappings_list:
-            abs_id = m.get("abs_id")
-            if not abs_id:
-                continue
-
-            book = Book(
-                abs_id=abs_id,
-                title=m.get("title") or m.get("abs_title"),
-                ebook_filename=m.get("ebook_filename"),
-                original_ebook_filename=m.get("original_ebook_filename"),
-                kosync_doc_id=m.get("kosync_doc_id"),
-                transcript_file=m.get("transcript_file"),
-                status=m.get("status", "active"),
-                duration=m.get("duration"),
-                sync_mode=m.get("sync_mode", "audiobook"),
-                storyteller_uuid=m.get("storyteller_uuid"),
-                abs_ebook_item_id=m.get("abs_ebook_item_id"),
-                ebook_item_id=m.get("abs_ebook_item_id"),
-            )
-            saved_book = self.db_service.save_book(book)
-
-            # Migrate job data if present
-            if m.get("last_sync_attempt") or m.get("retry_count"):
-                job = Job(
-                    abs_id=abs_id,
-                    book_id=saved_book.id,
-                    last_attempt=m.get("last_sync_attempt"),
-                    retry_count=m.get("retry_count", 0),
-                    last_error=m.get("last_error"),
-                )
-                self.db_service.save_job(job)
-
-            # Migrate hardcover details if present
-            hc = {}
-            for key in [
-                "hardcover_book_id",
-                "hardcover_slug",
-                "hardcover_edition_id",
-                "hardcover_pages",
-                "hardcover_audio_seconds",
-                "isbn",
-                "asin",
-                "matched_by",
-            ]:
-                if m.get(key):
-                    hc[key] = m[key]
-
-            if hc:
-                details = HardcoverDetails(abs_id=abs_id, book_id=saved_book.id, **hc)
-                self.db_service.save_hardcover_details(details)
-
-            logger.debug(f"Migrated book: {abs_id}")
-
-    def _migrate_states(self, state_dict):
-        """Migrate state data to State models."""
-        from .models import State
-
-        for abs_id, data in state_dict.items():
-            last_updated = data.get("last_updated")
-
-            # Look up book_id from abs_id
-            book = self.db_service.get_book_by_abs_id(abs_id)
-            if not book:
-                logger.warning(f"Skipping state migration for unknown book: {abs_id}")
-                continue
-            book_id = book.id
-
-            if "kosync_pct" in data:
-                self.db_service.save_state(
-                    State(
+        with self.db_service.get_session() as session:
+            for mapping in mappings:
+                abs_id = mapping.get("abs_id")
+                if not abs_id:
+                    continue
+                book = session.query(Book).filter_by(abs_id=abs_id).one_or_none()
+                if book is None:
+                    book = Book(
                         abs_id=abs_id,
-                        book_id=book_id,
-                        client_name="kosync",
-                        last_updated=last_updated,
-                        percentage=data["kosync_pct"],
-                        xpath=data.get("kosync_xpath"),
+                        title=mapping.get("title") or mapping.get("abs_title"),
+                        status=mapping.get("status", "active"),
+                        sync_mode=mapping.get("sync_mode", "audiobook"),
+                        ebook_item_id=mapping.get("abs_ebook_item_id"),
+                        **{field: mapping.get(field) for field in (
+                            "ebook_filename", "original_ebook_filename", "kosync_doc_id", "transcript_file",
+                            "duration", "storyteller_uuid", "abs_ebook_item_id",
+                        )},
                     )
-                )
+                    session.add(book)
+                    session.flush()
+                if book.kosync_doc_id:
+                    self.db_service._kosync.ensure_book_kosync_document_in_session(session, book)
+                if (mapping.get("last_sync_attempt") or mapping.get("retry_count")) and not book.jobs:
+                    session.add(Job(
+                        abs_id=abs_id, book_id=book.id, last_attempt=mapping.get("last_sync_attempt"),
+                        retry_count=mapping.get("retry_count", 0), last_error=mapping.get("last_error"),
+                    ))
+                details = {field: mapping[field] for field in (
+                    "hardcover_book_id", "hardcover_slug", "hardcover_edition_id", "hardcover_pages",
+                    "hardcover_audio_seconds", "isbn", "asin", "matched_by",
+                ) if mapping.get(field)}
+                if details and not book.hardcover_details:
+                    session.add(HardcoverDetails(abs_id=abs_id, book_id=book.id, **details))
 
-            if "abs_pct" in data:
-                self.db_service.save_state(
-                    State(
-                        abs_id=abs_id,
-                        book_id=book_id,
-                        client_name="abs",
-                        last_updated=last_updated,
-                        percentage=data["abs_pct"],
-                        timestamp=data.get("abs_ts"),
-                    )
-                )
+            state_fields = {
+                "kosync": ("xpath",), "abs": ("ts",), "absebook": ("cfi",),
+                "storyteller": ("xpath", "cfi"), "grimmory": ("xpath", "cfi"),
+            }
+            for abs_id, data in states.items():
+                book = session.query(Book).filter_by(abs_id=abs_id).one_or_none()
+                if not book:
+                    logger.warning("Skipping legacy state for unknown book: %s", abs_id)
+                    continue
+                existing = {state.client_name for state in book.states}
+                for client, fields in state_fields.items():
+                    pct = f"{client}_pct"
+                    if pct in data and client not in existing:
+                        session.add(State(
+                            abs_id=abs_id, book_id=book.id, client_name=client,
+                            last_updated=data.get("last_updated"), percentage=data[pct],
+                            **{("timestamp" if field == "ts" else field): data.get(f"{client}_{field}")
+                               for field in fields},
+                        ))
+            session.flush()
 
-            if "absebook_pct" in data:
-                self.db_service.save_state(
-                    State(
-                        abs_id=abs_id,
-                        book_id=book_id,
-                        client_name="absebook",
-                        last_updated=last_updated,
-                        percentage=data["absebook_pct"],
-                        cfi=data.get("absebook_cfi"),
-                    )
-                )
-
-            if "storyteller_pct" in data:
-                self.db_service.save_state(
-                    State(
-                        abs_id=abs_id,
-                        book_id=book_id,
-                        client_name="storyteller",
-                        last_updated=last_updated,
-                        percentage=data["storyteller_pct"],
-                        xpath=data.get("storyteller_xpath"),
-                        cfi=data.get("storyteller_cfi"),
-                    )
-                )
-
-            if "grimmory_pct" in data:
-                self.db_service.save_state(
-                    State(
-                        abs_id=abs_id,
-                        book_id=book_id,
-                        client_name="grimmory",
-                        last_updated=last_updated,
-                        percentage=data["grimmory_pct"],
-                        xpath=data.get("grimmory_xpath"),
-                        cfi=data.get("grimmory_cfi"),
-                    )
-                )
+        for path, archive in archives.items():
+            path.rename(archive)
+            logger.info("Archived migrated source %s", path)
 
     def should_migrate(self) -> bool:
-        """Check if migration is needed (JSON files exist but no data in SQLAlchemy)."""
-        try:
-            with self.db_service.get_session() as session:
-                from sqlalchemy import text
-
-                count = session.execute(text("SELECT count(*) FROM books")).scalar()
-                if count > 0:
-                    return False
-        except Exception as e:
-            logger.debug(f"Could not check books table: {e}")
-
         return self.json_db_path.exists() or self.json_state_path.exists()
