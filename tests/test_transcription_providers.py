@@ -143,6 +143,15 @@ class TestDeepgramProvider(unittest.TestCase):
                 self.assertEqual(segments[0]["start"], 0.5)
                 self.assertEqual(segments[0]["end"], 2.5)
 
+    def test_missing_results_is_an_error_not_silence(self):
+        mock_deepgram = MagicMock()
+        mock_deepgram.DeepgramClient.return_value.listen.v1.media.transcribe_file.return_value = MagicMock(results=None)
+        with patch.dict(sys.modules, {"deepgram": mock_deepgram}):
+            with patch.dict(os.environ, {"DEEPGRAM_API_KEY": DUMMY_API_KEY}):
+                with patch("builtins.open", new_callable=unittest.mock.mock_open, read_data=b"audio_data"):
+                    with self.assertRaises(ValueError):
+                        DeepgramProvider().transcribe(Path("test.wav"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -293,7 +293,8 @@ class AudioTranscriber:
         self._run_ffmpeg(
             ["-ss", str(start), "-i", str(source), "-t", str(duration), *self.PCM, str(output)], check_current
         )
-        if self.get_audio_duration(output) <= 0:
+        # A short chunk would leave a hole and shift every later timestamp.
+        if self.get_audio_duration(output) < duration - 0.05:
             raise TranscriptionInterrupted("An audio chunk could not be decoded. Check the source and retry.")
 
     @time_execution

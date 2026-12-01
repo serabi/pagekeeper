@@ -184,6 +184,8 @@ class DeepgramProvider(TranscriptionProvider):
                                 segments_out.append(current_segment)
                         elif hasattr(alternative, "transcript") and alternative.transcript:
                             segments_out.append({"start": 0, "end": 0, "text": alternative.transcript.strip()})
+        else:
+            raise ValueError("Deepgram returned no results")
 
         logger.info(f"Deepgram transcription complete: {len(segments_out)} segments")
         return segments_out
