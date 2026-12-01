@@ -389,20 +389,25 @@ class DatabaseService:
 
     # ── Bulk data helpers (avoid N+1 in views) ──
 
-    def get_states_by_book(self):
+    def get_states_by_book(self, book_ids=None):
         """Return all sync states grouped by book_id: dict[int, list[State]]."""
-        all_states = self._books.get_all_states()
+        all_states = (
+            self._books.get_all_states() if book_ids is None else self._books.get_states_for_books(book_ids)
+        )
         result = {}
         for state in all_states:
             result.setdefault(state.book_id, []).append(state)
         return result
 
-    def get_grimmory_by_filename(self, enabled_server_ids=None):
+    def get_grimmory_by_filename(self, enabled_server_ids=None, *, filenames=None):
         """Return all Grimmory books grouped by lowercase filename.
 
         When *enabled_server_ids* is given, only books from those instances are included.
         """
-        all_books = self._grimmory.get_all_grimmory_books()
+        all_books = (
+            self._grimmory.get_all_grimmory_books() if filenames is None
+            else self._grimmory.get_grimmory_books_for_filenames(filenames)
+        )
         result = {}
         for bl_book in all_books:
             if bl_book.filename:

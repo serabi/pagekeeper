@@ -65,21 +65,19 @@ class StorytellerRepository(BaseRepository):
             )
             return self._query_and_expunge(session, query, one=True)
 
-    def get_all_storyteller_submissions_latest(self):
+    def get_all_storyteller_submissions_latest(self, book_ids=None):
         """Get the most recent submission per book (for dashboard bulk display).
 
         Returns a dict of {book_id: StorytellerSubmission}.
         """
         with self.get_session() as session:
-            latest = (
-                session.query(
-                    StorytellerSubmission.book_id,
-                    func.max(StorytellerSubmission.submitted_at).label("max_ts"),
-                )
-                .filter(StorytellerSubmission.book_id.isnot(None))
-                .group_by(StorytellerSubmission.book_id)
-                .subquery()
-            )
+            owner = StorytellerSubmission.book_id
+            latest_query = session.query(
+                owner, func.max(StorytellerSubmission.submitted_at).label("max_ts")
+            ).filter(owner.isnot(None))
+            if book_ids is not None:
+                latest_query = latest_query.filter(owner.in_(book_ids))
+            latest = latest_query.group_by(owner).subquery()
 
             query = (
                 session.query(StorytellerSubmission)

@@ -522,7 +522,7 @@ class TestReadingRoutes(unittest.TestCase):
         )
         book.id = 1
         self.db.get_book_by_ref.return_value = book
-        self.db.get_states_by_book.return_value = {}
+        self.db.get_states_for_book.return_value = []
         self.db.get_grimmory_by_filename.return_value = {}
         self.db.get_hardcover_details.return_value = None
         self.db.get_reading_journals.return_value = []
@@ -551,7 +551,7 @@ class TestReadingRoutes(unittest.TestCase):
         )
         book.id = 1
         self.db.get_book_by_ref.return_value = book
-        self.db.get_states_by_book.return_value = {}
+        self.db.get_states_for_book.return_value = []
         self.db.get_grimmory_by_filename.return_value = {}
         self.db.get_hardcover_details.return_value = None
         self.db.get_reading_journals.return_value = []
@@ -576,7 +576,7 @@ class TestReadingRoutes(unittest.TestCase):
         )
         book.id = 1
         self.db.get_book_by_ref.return_value = book
-        self.db.get_states_by_book.return_value = {}
+        self.db.get_states_for_book.return_value = []
         self.db.get_grimmory_by_filename.return_value = {}
         self.db.get_hardcover_details.return_value = None
         self.db.get_reading_journals.return_value = []
@@ -601,7 +601,7 @@ class TestReadingRoutes(unittest.TestCase):
         )
         book.id = 1
         self.db.get_book_by_ref.return_value = book
-        self.db.get_states_by_book.return_value = {}
+        self.db.get_states_for_book.return_value = []
         self.db.get_grimmory_by_filename.return_value = {}
         self.db.get_hardcover_details.return_value = None
         self.db.get_reading_journals.return_value = []
