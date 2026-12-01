@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.db.database_service import DatabaseService
-from src.db.models import Book, HardcoverDetails
+from src.db.models import Book, HardcoverDetails, State
 from src.services.hardcover_service import HardcoverService
 from src.sync_clients.hardcover_sync_client import (
     HC_CURRENTLY_READING,
@@ -671,6 +671,55 @@ class TestHardcoverSyncClient(unittest.TestCase):
         saved = self.database_service.get_hardcover_details(self.test_book.id)
         self.assertEqual(saved.hardcover_user_book_id, 700)
         self.assertEqual(saved.hardcover_status_id, HC_READ)
+
+    def _link_page_edition(self, pages):
+        self._set_test_book_sync_mode("ebook_only")
+        self.database_service.save_hardcover_details(HardcoverDetails(
+            abs_id="test-hardcover-book",
+            book_id=self.test_book.id,
+            hardcover_book_id="123",
+            hardcover_edition_id="456",
+            hardcover_pages=pages,
+            matched_by="test",
+            hardcover_user_book_id=789,
+            hardcover_status_id=HC_CURRENTLY_READING,
+        ))
+
+    def _save_libby_state(self, pct):
+        self.database_service.save_state(State(
+            abs_id=self.test_book.abs_id, book_id=self.test_book.id, client_name="libby", percentage=pct,
+        ))
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_never_finishes_one_page_edition(self, mock_record_write):
+        self._link_page_edition(pages=1)
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.mock_hardcover_client.update_status.assert_not_called()
+        _, kwargs = self.mock_hardcover_client.update_progress.call_args
+        self.assertFalse(kwargs["is_finished"])
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_initial_push_from_libby_does_not_mark_read(self, mock_record_write):
+        self._link_page_edition(pages=300)
+        self._save_libby_state(0.996)
+
+        self.hardcover_service.push_initial_progress(self.test_book, self.hardcover_sync_client)
+
+        self.mock_hardcover_client.update_status.assert_not_called()
+        _, kwargs = self.mock_hardcover_client.update_progress.call_args
+        self.assertFalse(kwargs["is_finished"])
+
+    def test_backfill_ignores_libby_progress(self):
+        self._link_page_edition(pages=300)
+        self._save_libby_state(0.996)
+
+        self.hardcover_service.backfill_hardcover_states()
+
+        clients = [s.client_name for s in self.database_service.get_states_for_book(self.test_book.id)]
+        self.assertNotIn("hardcover", clients)
 
     def test_push_local_rating_returns_local_only_for_unlinked_book(self):
         result = self.hardcover_service.push_local_rating(self.test_book, 4.0)

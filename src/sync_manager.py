@@ -11,7 +11,7 @@ from src.db.models import State
 from src.services.alignment_service import AlignmentService, normalize_for_cross_format_comparison
 from src.services.background_job_service import BackgroundJobService
 from src.services.cache_cleanup_service import CacheCleanupService
-from src.services.hardcover_service import PROGRESS_COMPLETE_THRESHOLD
+from src.services.hardcover_service import LIBBY_PROGRESS_CEILING
 from src.services.library_service import LibraryService
 from src.services.migration_service import MigrationService
 from src.services.progress_reset_service import ProgressResetService
@@ -42,9 +42,6 @@ if not hasattr(root_logger, "_configured") or not root_logger._configured:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 logger = logging.getLogger(__name__)
-
-# Libby may move progress forward but never far enough to mark a book finished anywhere.
-LIBBY_PROGRESS_CEILING = PROGRESS_COMPLETE_THRESHOLD - 0.001
 
 
 class SyncManager:
@@ -734,7 +731,9 @@ class SyncManager:
             if client is None or (not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True):
                 continue
             try:
-                request = UpdateProgressRequest(locator, txt, previous_location=client_state.previous_pct)
+                request = UpdateProgressRequest(
+                    locator, txt, previous_location=client_state.previous_pct, from_libby=leader == "Libby"
+                )
                 result = client.update_progress(book, request)
                 results[client_name] = result
             except Exception as e:
@@ -748,7 +747,7 @@ class SyncManager:
             if not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True:
                 continue
             try:
-                request = UpdateProgressRequest(locator, txt, previous_location=0.0)
+                request = UpdateProgressRequest(locator, txt, previous_location=0.0, from_libby=leader == "Libby")
                 result = client.update_progress(book, request)
                 results[client_name] = result
             except Exception as e:
