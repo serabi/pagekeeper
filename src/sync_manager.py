@@ -481,6 +481,11 @@ class SyncManager:
                 book, state.current["pct"], container=self.container, source_label="Libby"
             )
             if result and result.get("success"):
+                if seen:
+                    self.database_service.save_state(State(
+                        abs_id=book.abs_id, book_id=book.id, client_name="libby",
+                        last_updated=time.time(), percentage=seen.percentage, timestamp=None,
+                    ))
                 promoted.append(book)
         return promoted
 

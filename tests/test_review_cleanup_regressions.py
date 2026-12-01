@@ -228,6 +228,24 @@ def test_clear_progress_zeroes_libby_and_keeps_its_cached_sample_as_marker(db, m
     assert db.get_state(book.id, "libby").percentage == 0.0
     assert manager._promote_libby_loans({"card-title": {"pct": 0.45}}) == []
 
+
+def test_first_sync_after_libby_promotion_starts_from_the_cleared_position(db, monkeypatch):
+    monkeypatch.setenv("REPROCESS_ON_CLEAR_IF_NO_ALIGNMENT", "false")
+    book = db.save_book(Book(abs_id="libby-restart", title="Restart", libby_psn_key="card-title", status="active"))
+    manager, hardcover = _libby_hardcover_manager(db)
+    manager._pending_clears, manager._pending_clears_lock = set(), Lock()
+    manager.container = None
+    manager._sync_single_book(book, {"Libby": {"card-title": {"pct": 0.45}}})
+    ProgressResetService(db, None, manager.sync_clients, Lock(), set(), Lock()).clear_progress(book.id)
+    hardcover.update_progress.reset_mock()
+
+    positions = {"card-title": {"pct": 0.453}}
+    [promoted] = manager._promote_libby_loans(positions)
+    manager._sync_single_book(promoted, {"Libby": positions})
+
+    assert hardcover.update_progress.call_args.args[1].locator_result.percentage == 0.453
+
+
 def test_libby_led_sync_never_finishes_a_book(db):
     book = db.save_book(Book(abs_id="libby-end", title="End", libby_psn_key="card-title", status="active"))
     db.save_state(State(book_id=book.id, abs_id=book.abs_id, client_name="libby", percentage=0.9))
