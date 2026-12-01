@@ -344,8 +344,6 @@ def index():
 
         covers = resolve_book_covers(
             book,
-            abs_service,
-            database_service,
             book_type,
             grimmory_meta=bl_meta,
             hardcover_details=hardcover_details,

@@ -47,7 +47,7 @@
         </aside>
         {% endif %}
 
-        <form class="controls-bar" method="get" action="{{ url_for('dashboard.index') }}">
+        <form class="controls-bar dashboard-controls" method="get" action="{{ url_for('dashboard.index') }}">
             <div class="control-group">
                 <label for="dashboard-search">Search books</label>
                 <input type="search" id="dashboard-search" name="q" value="{{ dashboard_args.q }}">
@@ -67,6 +67,8 @@
                     <option value="{{ value }}"{% if value == dashboard_args.sort %} selected{% endif %}>{{ label }}</option>
                     {% endfor %}
                 </select>
+            </div>
+            <div class="control-group">
                 <label for="sort-direction">Order</label>
                 <select id="sort-direction" name="direction">
                     <option value="asc"{% if dashboard_args.direction == 'asc' %} selected{% endif %}>Ascending</option>

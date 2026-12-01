@@ -118,13 +118,13 @@ class BookRepository(BaseRepository):
     def get_dashboard_page(self, *, page, page_size, search, filter_name, sort, direction):
         with self.get_session() as session:
             query = session.query(Book)
-            title = func.lower(func.coalesce(Book.title_override, Book.title, ""))
-            author = func.lower(func.coalesce(Book.author_override, Book.author, ""))
+            title = func.unicode_lower(func.coalesce(Book.title_override, Book.title, ""))
+            author = func.unicode_lower(func.coalesce(Book.author_override, Book.author, ""))
             if search:
                 query = query.filter(or_(
                     title.contains(search.lower(), autoescape=True),
                     author.contains(search.lower(), autoescape=True),
-                    func.lower(Book.ebook_filename).contains(search.lower(), autoescape=True),
+                    func.unicode_lower(Book.ebook_filename).contains(search.lower(), autoescape=True),
                 ))
 
             progress = func.coalesce(
