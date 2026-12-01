@@ -134,6 +134,7 @@ class TestBulkFetch:
         assert client._retry_after_until >= time.time() + 290
         assert client.check_connection() is False
         mock_libby.check_connection.assert_not_called()
+        assert "Try again in 5 minute(s)." in client.status()["shelf"]
 
     def test_malformed_loan_data_does_not_abort_poll(self, client, mock_libby):
         mock_libby.is_configured.return_value = True
