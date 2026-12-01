@@ -177,7 +177,7 @@ def api_status():
             pct_val = round(state.percentage * 100, 1) if state.percentage is not None else 0
 
             mapping["states"][client_name] = {
-                "timestamp": state.timestamp or 0,
+                "timestamp": 0 if client_name == "libby" else state.timestamp or 0,
                 "percentage": pct_val,
                 "xpath": getattr(state, "xpath", None),
                 "last_updated": state.last_updated,
