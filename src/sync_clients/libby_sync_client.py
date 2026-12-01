@@ -82,8 +82,12 @@ class LibbySyncClient(SyncClient):
     # ── Bulk fetch ─────────────────────────────────────────────────
 
     def status(self):
+        shelf = self.shelf_status
+        wait = max(self._retry_after_until, self._disabled_until) - time.time()
+        if wait > 0:
+            shelf += f" Refresh is paused after errors. Try again in {math.ceil(wait / 60)} minute(s)."
         return {
-            "shelf": self.shelf_status,
+            "shelf": shelf,
             "positions": self.position_status,
             "last_shelf_success": self.last_shelf_success,
             "loan_count": self.loan_count,
