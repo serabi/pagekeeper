@@ -75,7 +75,7 @@ class ProgressResetService:
                     percentage=0.0, timestamp=now, last_updated=now,
                 )
                 for name in self.sync_clients
-                if name != "ABS" or book.sync_mode != "ebook_only"
+                if name != "Libby" and (name != "ABS" or book.sync_mode != "ebook_only")
             ]
             cleared = self.database_service.reset_book_reading_progress(
                 book.id, states, reprocess=self._needs_alignment_reprocess(book.id),
@@ -135,6 +135,8 @@ class ProgressResetService:
         locator = LocatorResult(percentage=0.0)
         request = UpdateProgressRequest(locator_result=locator, txt="", previous_location=None)
         for client_name, client in self.sync_clients.items():
+            if client_name == "Libby":
+                continue
             if client_name == "ABS" and book.sync_mode == "ebook_only":
                 logger.debug(f"'{book.title}' Ebook-only mode - skipping ABS progress reset")
                 continue

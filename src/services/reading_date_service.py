@@ -286,7 +286,7 @@ class ReadingDateService:
         update_req = UpdateProgressRequest(locator_result=locator, txt="Book finished", previous_location=None)
 
         for client_name, client in container.sync_clients().items():
-            if not client.is_configured():
+            if client_name == "Libby" or not client.is_configured():
                 continue
             try:
                 if client_name.lower() == "abs":

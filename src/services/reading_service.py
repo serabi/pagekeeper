@@ -77,7 +77,7 @@ class ReadingService:
         update_req = UpdateProgressRequest(locator_result=locator, txt="Book finished", previous_location=None)
 
         for client_name, client in container.sync_clients().items():
-            if client.is_configured():
+            if client_name != "Libby" and client.is_configured():
                 try:
                     if client_name.lower() == "abs":
                         client.abs_client.mark_finished(book.abs_id)
