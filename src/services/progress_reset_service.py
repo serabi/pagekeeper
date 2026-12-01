@@ -77,9 +77,10 @@ class ProgressResetService:
                 for name in self.sync_clients
                 if name != "ABS" or book.sync_mode != "ebook_only"
             ]
-            cleared = self.database_service.reset_book_reading_progress(book.id, states)
+            cleared = self.database_service.reset_book_reading_progress(
+                book.id, states, reprocess=self._needs_alignment_reprocess(book.id),
+            )
             reset_results = self._reset_external_clients(book.id)
-            self._finalize_clear_status(book.id)
             self._delete_kosync_documents(book)
             return {
                 "book_id": requested_ref,
@@ -99,9 +100,7 @@ class ProgressResetService:
     def _delete_kosync_documents(self, book):
         """Delete KOSync document records for a book to prevent stale re-sync.
 
-        Must run only after all ``save_book`` status writes for this clear have
-        completed; ``save_book`` calls ``_ensure_book_kosync_document``, which
-        would otherwise resurrect a document deleted earlier in the process.
+        Run after client resets so KoSync can still resolve its document.
         """
         sibling_docs = self.database_service.get_kosync_documents_for_book_by_book_id(book.id)
         for doc in sibling_docs:
@@ -111,22 +110,14 @@ class ProgressResetService:
             self.database_service.delete_kosync_document(book.kosync_doc_id)
             logger.info(f"Deleted KOSync document record: {book.kosync_doc_id[:8]}...")
 
-    def _finalize_clear_status(self, book_id):
-        """Handle smart-reset status finalization after clearing progress."""
-        smart_reset = os.getenv("REPROCESS_ON_CLEAR_IF_NO_ALIGNMENT", "true").lower() == "true"
-        if not smart_reset:
-            logger.info("   Reset progress to 0% (Smart re-process disabled)")
-            return
-
-        book = self.database_service.get_book_by_ref(book_id)
-        has_alignment = bool(book and self.alignment_service and self.alignment_service.has_alignment(book.id))
-        if has_alignment:
-            logger.info(f"   Alignment map exists for '{sanitize_log_data(str(book_id))}' — no re-transcription needed")
-        else:
-            if book:
-                book.status = "pending"
-                self.database_service.save_book(book)
-                logger.info(f"   Book '{sanitize_log_data(str(book_id))}' marked 'pending' for alignment check")
+    def _needs_alignment_reprocess(self, book_id):
+        if os.getenv("REPROCESS_ON_CLEAR_IF_NO_ALIGNMENT", "true").lower() != "true":
+            return False
+        try:
+            return not (self.alignment_service and self.alignment_service.has_alignment(book_id))
+        except Exception:
+            logger.exception("Could not check whether book %s needs alignment", book_id)
+            return False
 
     def _reset_external_clients(self, book_id):
         """Push 0% progress to all external sync clients for a book.
