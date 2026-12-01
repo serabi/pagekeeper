@@ -98,9 +98,6 @@ class BackgroundJobService:
                         self.database_service.save_book(book)
                 elif book.status == "processing":
                     logger.info(f"Recovering interrupted job: {sanitize_log_data(book.title)}")
-                    book.status = "failed_retry_later"
-                    self.database_service.save_book(book)
-
                     existing_job = self.database_service.get_latest_job(book.id)
                     job = Job(
                         abs_id=book.abs_id,
@@ -110,7 +107,10 @@ class BackgroundJobService:
                         last_error="Interrupted by restart. Retry to continue from the last completed audio chunk.",
                         phase="Restarted",
                     )
+                    # Write the job first: a failure here must not strand the book without one.
                     self.database_service.save_job(job)
+                    book.status = "failed_retry_later"
+                    self.database_service.save_book(book)
 
         except Exception as e:
             logger.error(f"Error cleaning up stale jobs: {e}")
@@ -161,9 +161,6 @@ class BackgroundJobService:
                 f"[{job_idx}/{total_jobs}] Starting background transcription: {sanitize_log_data(target_book.title)}"
             )
 
-            target_book.status = "processing"
-            self.database_service.save_book(target_book)
-
             # Create or update job record, preserving existing retry_count
             existing_job = self.database_service.get_latest_job(target_book.id)
             job = Job(
@@ -176,6 +173,9 @@ class BackgroundJobService:
                 phase="Preparing ebook",
             )
             attempt = self.database_service.save_job(job)
+            # Mark processing only after the job exists, so a failed insert leaves the book queued.
+            target_book.status = "processing"
+            self.database_service.save_book(target_book)
             self._running_book_id = target_book.id
 
             self._job_thread = threading.Thread(
