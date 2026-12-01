@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -258,13 +259,29 @@ class AudioTranscriber:
         finally:
             staging.unlink(missing_ok=True)
 
-    def _prepare_chunk(self, source, output, start, duration):
+    def _prepare_chunk(self, source, output, start, duration, check_current):
         self._ensure_space(source.parent, math.ceil(duration * 32000))
-        subprocess.run(
-            ["ffmpeg", "-nostdin", "-y", "-ss", str(start), "-i", str(source), "-t", str(duration),
-             "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-loglevel", "error", str(output)],
-            check=True, capture_output=True, timeout=300,
-        )
+        command = [
+            "ffmpeg", "-nostdin", "-y", "-ss", str(start), "-i", str(source), "-t", str(duration),
+            "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-loglevel", "error", str(output),
+        ]
+        deadline = time.monotonic() + 300
+        with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+            try:
+                while process.poll() is None:
+                    check_current()
+                    if time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired(command, 300)
+                    try:
+                        process.wait(timeout=0.5)
+                    except subprocess.TimeoutExpired:
+                        continue
+                if process.returncode:
+                    raise subprocess.CalledProcessError(process.returncode, command)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        check_current()
         if self.get_audio_duration(output) <= 0:
             raise TranscriptionInterrupted("An audio chunk could not be decoded. Check the source and retry.")
 
@@ -336,7 +353,7 @@ class AudioTranscriber:
                         label += f", chunk {chunk_index + 1} of {len(chunks)}"
                     report(f"Preparing {label}")
                     try:
-                        self._prepare_chunk(source, output, offset, duration)
+                        self._prepare_chunk(source, output, offset, duration, check_current)
                         if provider is None:
                             report("Loading transcription backend (the local model may download on first use)")
                             try:
