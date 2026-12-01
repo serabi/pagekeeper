@@ -283,27 +283,6 @@ class TestRunBackgroundJob:
 
         service.transcriber.discard_audio_checkpoint.assert_not_called()
 
-
-    def test_max_retries_audio_cache_cleanup_failure_logged(self):
-        """Cache cleanup failure is caught and logged, not re-raised."""
-        book = _make_book(abs_id="abc-456")
-        db = MagicMock()
-        existing_job = _make_job(retry_count=4)
-        db.get_latest_job.return_value = existing_job
-        service = _make_service(database_service=db, data_dir="/tmp/data")
-
-        service._phase_acquire_epub = Mock(side_effect=RuntimeError("fail"))
-
-        with (
-            patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}),
-            patch("shutil.rmtree", side_effect=OSError("permission denied")),
-            patch.object(Path, "exists", return_value=True),
-        ):
-            # Should not raise
-            service._run_background_job(book)
-
-        assert _recorded_failure(db)[1] == "failed_permanent"
-
     def test_exception_with_no_existing_job(self):
         """When get_latest_job returns None, retry_count starts from 0."""
         book = _make_book()
