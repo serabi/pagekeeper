@@ -1,6 +1,7 @@
 """Tests for BackgroundJobService — focused on error paths and job lifecycle."""
 
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -670,6 +671,7 @@ class TestPhaseTranscription:
             progress_callback=transcriber.process_audio.call_args.kwargs["progress_callback"],
             phase_callback=transcriber.process_audio.call_args.kwargs["phase_callback"],
             check_current=None,
+            commit_guard=nullcontext,
         )
 
     def test_smil_failure_falls_back_to_whisper(self):
@@ -747,3 +749,12 @@ class TestJobControl:
         assert service.stop_job(book.id)
 
         assert db.get_book_by_id(book.id).status == "transcription_cancelled"
+
+    def test_cancelling_running_job_discards_checkpoint(self, db):
+        book = _save_book(db, status="processing")
+        service = _make_service(database_service=db)
+        service._running_book_id = book.id
+
+        assert service.stop_job(book.id)
+
+        service.transcriber.discard_audio_checkpoint.assert_called_once_with(f"book-{book.id}")

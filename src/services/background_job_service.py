@@ -197,8 +197,7 @@ class BackgroundJobService:
                     session.query(Book).filter_by(id=book_id).update({"status": status})
             else:
                 return False
-            if self._running_book_id != book_id:
-                self.transcriber.discard_audio_checkpoint(f"book-{book_id}")
+            self.transcriber.discard_audio_checkpoint(f"book-{book_id}")
             return True
 
     def retry_job(self, book_id):
@@ -283,7 +282,7 @@ class BackgroundJobService:
             with self._job_lock:
                 if attempt is not None:
                     current = self.database_service.get_book_by_id(book.id)
-                    if current is None or current.status == "transcription_cancelled":
+                    if current is None or current.status in ("transcription_cancelled", "active"):
                         self.transcriber.discard_audio_checkpoint(cache_key)
                     self._running_book_id = None
 
@@ -405,6 +404,7 @@ class BackgroundJobService:
                     progress_callback=lambda p: update_progress(p, 2),
                     phase_callback=lambda phase, pct: update_progress(pct, 2, phase),
                     check_current=check_current,
+                    commit_guard=commit_guard,
                 )
                 if raw_transcript:
                     transcript_source = "WHISPER"
