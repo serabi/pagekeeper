@@ -12,7 +12,7 @@ import signal
 import time
 from pathlib import Path
 
-from flask import abort, current_app
+from flask import abort, current_app, request
 
 from src.services import ebook_lookup
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url  # noqa: F401
@@ -53,6 +53,17 @@ def get_book_or_404(ref):
     if not book:
         abort(404)
     return book
+
+
+def dashboard_origin_allowed():
+    if request.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}:
+        return False
+    trusted_proxy = os.environ.get("PAGEKEEPER_TRUST_DASHBOARD_PROXY", "").lower() == "true"
+    expected_origin = request.host_url.rstrip("/")
+    if trusted_proxy and request.headers.get("X-Forwarded-Proto") == "https":
+        expected_origin = f"https://{request.host}"
+    origin = request.headers.get("Origin")
+    return not origin or origin == expected_origin
 
 
 # --------------- Grimmory helpers ---------------

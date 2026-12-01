@@ -11,7 +11,7 @@ import requests as http_requests
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 
 from src.api.kosync_auth import _is_private_ip
-from src.blueprints.helpers import get_container, get_database_service
+from src.blueprints.helpers import dashboard_origin_allowed, get_container, get_database_service
 from src.utils.config_loader import PAIRING_ONLY_SETTINGS, load_settings, validate_timezone
 from src.utils.logging_utils import redact_log_secrets, sanitize_exception
 from src.utils.secret_settings import SECRET_SETTING_KEYS
@@ -101,18 +101,10 @@ def dashboard_admin_allowed():
     """Keep direct LAN dashboards usable and require explicit trust for proxies."""
     if _is_secret_request_authorized():
         return True
-    if request.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}:
-        return False
     trusted_proxy = os.environ.get("PAGEKEEPER_TRUST_DASHBOARD_PROXY", "").lower() == "true"
     forwarded = any(name.lower().startswith("x-forwarded-") for name in request.headers.keys())
     forwarded = forwarded or "Forwarded" in request.headers or "X-Real-IP" in request.headers
-    origin = request.headers.get("Origin")
-    expected_origin = request.host_url.rstrip("/")
-    if trusted_proxy and request.headers.get("X-Forwarded-Proto") == "https":
-        expected_origin = f"https://{request.host}"
-    if origin and origin != expected_origin:
-        return False
-    return _is_private_ip(request.remote_addr) and (trusted_proxy or not forwarded)
+    return dashboard_origin_allowed() and _is_private_ip(request.remote_addr) and (trusted_proxy or not forwarded)
 
 
 def _is_secret_request_authorized() -> bool:
