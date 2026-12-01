@@ -304,7 +304,11 @@ def test_transcription():
             backend.transcribe(sample)
         name = backend.backend_description() if isinstance(backend, LocalWhisperProvider) else backend.get_name()
     except Exception as exc:
-        logger.warning("Transcription test failed (%s)", sanitize_exception(exc))
+        # A draft key is not in the environment yet, so the log redactor cannot know it.
+        detail = sanitize_exception(exc)
+        if settings.get("DEEPGRAM_API_KEY"):
+            detail = detail.replace(settings["DEEPGRAM_API_KEY"], "***")
+        logger.warning("Transcription test failed (%s)", detail)
         return jsonify({"success": False, "detail": "The sample failed. Check the selected backend and try again."}), 502
     return jsonify({"success": True, "detail": f"Sample processed by {name}."})
 
