@@ -41,7 +41,7 @@ class ReadingRepository(BaseRepository):
             session.expunge(obj)
             return obj
 
-    def reset_book_reading_progress(self, book_id, zero_states=()):
+    def reset_book_reading_progress(self, book_id, zero_states=(), *, reprocess=False):
         with self.get_session() as session:
             cleared = session.execute(delete(State).where(State.book_id == book_id)).rowcount
             session.add_all(zero_states)
@@ -49,7 +49,7 @@ class ReadingRepository(BaseRepository):
                 update(Book).where(Book.id == book_id).values(
                     started_at=None,
                     finished_at=None,
-                    status=case(
+                    status="pending" if reprocess else case(
                         (Book.status.in_(("pending", "processing")), Book.status),
                         else_="not_started",
                     ),
