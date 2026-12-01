@@ -568,6 +568,7 @@ class SyncManager:
             self.database_service.save_state(State(
                 abs_id=abs_id, book_id=book.id, client_name="libby",
                 last_updated=time.time(), percentage=libby_state.current.get("pct"),
+                timestamp=libby_state.previous_pct,
             ))
 
         # Check for ABS offline condition (only for audiobook mode)

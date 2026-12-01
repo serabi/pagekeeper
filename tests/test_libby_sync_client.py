@@ -168,9 +168,7 @@ class TestBulkFetch:
 
 class TestServiceState:
     def _state(self, pct):
-        s = MagicMock(spec=State)
-        s.percentage = pct
-        return s
+        return State(abs_id="libby-book", client_name="libby", percentage=pct)
 
     def test_state_from_bulk_context(self, client):
         book = Book(title="Lost Metal", libby_psn_key="65497484-8209392")

@@ -286,7 +286,10 @@ class LibbySyncClient(SyncClient):
             return None
 
         pct = data["pct"]
-        previous = prev_state.percentage if prev_state and prev_state.percentage is not None else pct
+        # Libby rows keep the observed position in percentage and the last synced one in timestamp,
+        # so small reads add up across polls instead of resetting the threshold.
+        synced = (prev_state.timestamp, prev_state.percentage) if prev_state else ()
+        previous = next((value for value in synced if value is not None), pct)
         threshold = float(os.getenv("SYNC_DELTA_KOSYNC_PERCENT", 1)) / 100.0
 
         return ServiceState(

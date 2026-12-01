@@ -152,23 +152,47 @@ def test_audio_without_text_syncs_percentage_but_not_positions(db):
     }
 
 
-def test_stale_libby_position_never_lowers_other_services(db):
-    book = db.save_book(Book(abs_id="libby-stale", title="Stale", libby_psn_key="card-title", status="active"))
-    db.save_state(State(book_id=book.id, abs_id=book.abs_id, client_name="hardcover", percentage=0.9))
+def _libby_hardcover_manager(db):
     libby_api = Mock()
     libby_api.is_configured.return_value = True
     hardcover = Mock(accepts_unaligned_progress=True)
     hardcover.get_supported_sync_types.return_value = {"audiobook", "ebook"}
     hardcover.get_service_state.return_value = None
+    hardcover.update_progress.side_effect = lambda _, request: SyncResult(request.locator_result.percentage, True)
     manager = SyncManager.__new__(SyncManager)
     manager.database_service = db
     manager.alignment_service = None
     manager.ebook_parser = Mock()
     manager.sync_delta_between_clients = 0.01
     manager.sync_clients = {"Libby": LibbySyncClient(libby_api, Mock()), "Hardcover": hardcover}
+    return manager, hardcover
 
-    for pct in (0.42, 0.45):
+
+def test_small_libby_advances_add_up_to_a_sync(db):
+    book = db.save_book(Book(abs_id="libby-small", title="Small", libby_psn_key="card-title", status="active"))
+    db.save_state(State(book_id=book.id, abs_id=book.abs_id, client_name="hardcover", percentage=0.4))
+    manager, hardcover = _libby_hardcover_manager(db)
+
+    for pct in (0.4, 0.406, 0.412):
         manager._sync_single_book(book, {"Libby": {"card-title": {"pct": pct}}})
+
+    assert hardcover.update_progress.call_args.args[1].locator_result.percentage == 0.412
+
+
+def test_stale_libby_position_never_lowers_other_services(db):
+    book = db.save_book(Book(abs_id="libby-stale", title="Stale", libby_psn_key="card-title", status="active"))
+    db.save_state(State(book_id=book.id, abs_id=book.abs_id, client_name="hardcover", percentage=0.3))
+    manager, hardcover = _libby_hardcover_manager(db)
+
+    manager._sync_single_book(book, {"Libby": {"card-title": {"pct": 0.42}}})
+
+    hardcover.update_progress.assert_not_called()
+    assert {state.client_name: state.percentage for state in db.get_states_for_book(book.id)} == {
+        "hardcover": 0.3, "libby": 0.42,
+    }
+
+    db.save_state(State(book_id=book.id, abs_id=book.abs_id, client_name="hardcover", percentage=0.9))
+    manager._sync_single_book(book, {"Libby": {"card-title": {"pct": 0.45}}})
 
     hardcover.update_progress.assert_not_called()
     assert {state.client_name: state.percentage for state in db.get_states_for_book(book.id)} == {
