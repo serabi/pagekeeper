@@ -270,12 +270,14 @@ class BackgroundJobService:
                     error = str(exc) if deferred or isinstance(exc, TranscriptionInterrupted) else (
                         "PageKeeper could not prepare or align this book. Check the sources and retry."
                     )
-                    self.database_service.save_job(Job(
-                        abs_id=abs_id, book_id=book.id, last_attempt=time.time(), retry_count=retry_count,
-                        last_error=error, progress=job.progress if job else 0.0, phase="Interrupted",
-                    ))
-                    book.status = "failed_permanent" if retry_count >= max_retries else "failed_retry_later"
-                    self.database_service.save_book(book)
+                    status = "failed_permanent" if retry_count >= max_retries else "failed_retry_later"
+                    # Touch only the status so edits made to the book during the run survive.
+                    with self.database_service.get_session() as session:
+                        session.add(Job(
+                            abs_id=abs_id, book_id=book.id, last_attempt=time.time(), retry_count=retry_count,
+                            last_error=error, progress=job.progress if job else 0.0, phase="Interrupted",
+                        ))
+                        session.query(Book).filter_by(id=book.id).update({"status": status})
             except JobStopped:
                 pass
         finally:
