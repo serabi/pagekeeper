@@ -222,6 +222,18 @@ class TestSettingsComprehensive(unittest.TestCase):
         if hasattr(time, "tzset"):
             time.tzset()
 
+    def test_removed_libby_access_stays_removed_over_environment(self):
+        from src.utils.config_loader import ConfigLoader
+
+        database_service = Mock()
+        database_service.get_all_settings.return_value = {"LIBBY_IDENTITY_TOKEN": "", "ABS_KEY": ""}
+        database_service.get_undecryptable_secret_keys.return_value = []
+
+        with patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "env-token", "ABS_KEY": "env-key"}, clear=False):
+            ConfigLoader.load_settings(database_service)
+            self.assertEqual(os.environ["LIBBY_IDENTITY_TOKEN"], "")
+            self.assertEqual(os.environ["ABS_KEY"], "env-key")
+
     @unittest.skipUnless(hasattr(time, "tzset"), "time.tzset is unavailable on this platform")
     def test_loading_settings_applies_process_timezone(self):
         from src.utils.config_loader import ConfigLoader
