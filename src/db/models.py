@@ -939,6 +939,7 @@ class DatabaseManager:
 
         @event.listens_for(self.engine, "connect")
         def set_sqlite_pragma(dbapi_connection, connection_record):
+            dbapi_connection.create_function("unicode_lower", 1, lambda value: value.lower() if value is not None else None, deterministic=True)
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")

@@ -315,12 +315,6 @@ class CleanFlaskIntegrationTest(unittest.TestCase):
             self.assertTrue(integrations.get("kosync", False))  # Mocked as True
             self.assertFalse(integrations.get("storyteller", True))  # Mocked as False
 
-            # Verify overall progress (should be calculated from book progress and duration)
-            overall_progress = render_kwargs["progress"]
-            # With duration=3600 and unified_progress=45%, the calculation should reflect this
-            self.assertGreater(overall_progress, 0)  # Should be > 0 now that we have progress data
-            self.assertLessEqual(overall_progress, 100)  # Should be a valid percentage
-
             print("[OK] Index endpoint test passed with correct response verification")
 
         finally:

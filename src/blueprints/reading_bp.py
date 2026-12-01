@@ -164,8 +164,6 @@ def _get_cached_abs_reading_metadata_by_id():
 
 def _build_book_reading_data(
     book,
-    database_service,
-    abs_service,
     states_by_book,
     grimmory_by_filename=None,
     abs_metadata_by_id=None,
@@ -189,7 +187,7 @@ def _build_book_reading_data(
     max_progress = ReadingService.max_progress(states, as_percent=True)
 
     covers = resolve_book_covers(
-        book, abs_service, database_service, book_type, grimmory_meta=bl_meta, hardcover_details=hardcover_details
+        book, book_type, grimmory_meta=bl_meta, hardcover_details=hardcover_details
     )
 
     return {
@@ -263,8 +261,6 @@ def reading_index():
     all_book_data = [
         _build_book_reading_data(
             b,
-            database_service,
-            abs_service,
             states_by_book,
             grimmory_by_filename,
             abs_metadata_by_id,
@@ -408,8 +404,6 @@ def reading_detail(book_ref):
     hc_details = database_service.get_hardcover_details(book.id)
     book_data = _build_book_reading_data(
         book,
-        database_service,
-        abs_service,
         states_by_book,
         grimmory_by_filename,
         abs_metadata_by_id=abs_metadata_by_id,

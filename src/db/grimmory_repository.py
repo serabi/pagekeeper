@@ -38,7 +38,7 @@ class GrimmoryRepository(BaseRepository):
         names = {filename.lower() for filename in filenames if filename}
         if not names:
             return []
-        return self._get_all(GrimmoryBook, func.lower(GrimmoryBook.filename).in_(names))
+        return self._get_all(GrimmoryBook, func.unicode_lower(GrimmoryBook.filename).in_(names))
 
     def get_all_grimmory_books(self, server_id=None):
         if server_id is None:
