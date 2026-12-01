@@ -206,3 +206,11 @@ def test_manifest_missing_a_chunk_is_replanned(audio_pipeline):
     transcriber.process_audio("book-42", audio, progress_callback=progress.append)
     assert provider.transcribe.call_count == 2
     assert progress == [0.5, 1.0]
+
+
+def test_short_decoded_chunk_is_rejected(audio_pipeline, tmp_path):
+    make_transcriber, _, _, _ = audio_pipeline
+    source = tmp_path / "source.wav"
+    source.write_bytes(silent_wav(2))
+    with pytest.raises(TranscriptionInterrupted, match="could not be decoded"):
+        make_transcriber()._prepare_chunk(source, tmp_path / "chunk.wav", 0, 3, Mock())
