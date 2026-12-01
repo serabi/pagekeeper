@@ -237,6 +237,7 @@ def test_whisper_retry_resumes_then_retries_alignment_without_audio(flask_app, d
     assert worker.transcriber._job_cache(f"book-{book.id}").exists()
 
     provider.reset_mock()
+    worker.abs_client.get_audio_files.return_value = []
     assert web.post(f"/api/retry-transcription/{book.id}").get_json()["success"]
     worker.check_pending_jobs()
     finish(worker)

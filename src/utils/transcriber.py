@@ -302,9 +302,6 @@ class AudioTranscriber:
     def process_audio(self, abs_id, audio_urls, full_book_text=None, progress_callback=None,
                       phase_callback=None, check_current=None, commit_guard=nullcontext) -> list:
         """Checkpoint each successful chunk and hold the transcript until alignment commits."""
-        if not audio_urls:
-            raise TranscriptionInterrupted("No audio parts are available. Check the audio source and retry.")
-
         def report(phase, fraction=None):
             if phase_callback:
                 phase_callback(phase, fraction)
@@ -328,7 +325,7 @@ class AudioTranscriber:
         try:
             saved = json.loads(path.read_text())
             if (saved["chunk_seconds"] == self.CHUNK_SECONDS and saved["backend"] == backend
-                    and [part["identity"] for part in saved["parts"]] == identities):
+                    and (not identities or [part["identity"] for part in saved["parts"]] == identities)):
                 for part in saved["parts"]:
                     # Replan anything this version would not have planned, such as a stuck tiny tail.
                     if "chunks" in part and ([chunk["duration"] for chunk in part["chunks"]]
@@ -337,6 +334,13 @@ class AudioTranscriber:
                 manifest = saved
         except (OSError, ValueError, KeyError, TypeError):
             pass
+        if not audio_urls:
+            # An offline source can still retry alignment from a fully transcribed checkpoint.
+            if not manifest["parts"] or not all(
+                part.get("chunks") and all("segments" in chunk for chunk in part["chunks"]) for part in manifest["parts"]
+            ):
+                raise TranscriptionInterrupted("No audio parts are available. Check the audio source and retry.")
+            audio_urls = [None] * len(manifest["parts"])
         download = directory / "source.audio"
         source = directory / "source.wav"
         if not any("chunks" in part for part in manifest["parts"]):
