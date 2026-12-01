@@ -18,6 +18,7 @@ from .models import (
     Job,
     KosyncDocument,
     LibbyLoan,
+    PendingSuggestion,
     ReadingJournal,
     State,
     StorytellerSubmission,
@@ -277,6 +278,15 @@ class BookRepository(BaseRepository):
         with self.get_session() as session:
             session.query(KosyncDocument).filter(KosyncDocument.linked_book_id == book_id).update(
                 {KosyncDocument.linked_abs_id: None, KosyncDocument.linked_book_id: None}
+            )
+            linked_loans = session.query(LibbyLoan.psn_key).filter(LibbyLoan.book_id == book_id)
+            session.query(PendingSuggestion).filter(
+                PendingSuggestion.source == "libby_loan",
+                PendingSuggestion.source_id.in_(linked_loans),
+                PendingSuggestion.status == "matched",
+            ).update({"status": "pending"}, synchronize_session=False)
+            session.query(LibbyLoan).filter(LibbyLoan.book_id == book_id).update(
+                {LibbyLoan.book_id: None, LibbyLoan.journalled_seconds: None}, synchronize_session=False
             )
             book = session.query(Book).filter(Book.id == book_id).first()
             if book:

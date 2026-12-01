@@ -195,3 +195,22 @@ def test_returned_job_is_detached_and_usable(db_service):
 
     assert updated.book_id == book.id
     assert updated.progress == 0.6
+
+
+# ── delete_book ──
+
+
+def test_delete_book_unlinks_libby_loan_and_requeues_review(db_service):
+    from src.db.models import LibbyLoan, PendingSuggestion
+
+    book = _save_book(db_service)
+    with db_service.get_session() as session:
+        session.add(LibbyLoan(psn_key="card-title", book_id=book.id, journalled_seconds=60))
+        session.add(PendingSuggestion(source="libby_loan", source_id="card-title", title="Title", status="matched"))
+
+    assert db_service.delete_book(book.id)
+
+    with db_service.get_session() as session:
+        loan = session.get(LibbyLoan, "card-title")
+        assert (loan.book_id, loan.journalled_seconds) == (None, None)
+        assert session.query(PendingSuggestion).filter_by(source_id="card-title").one().status == "pending"
