@@ -276,7 +276,7 @@ Configure in **Settings > Hardcover**:
 2. In PageKeeper, open **Settings > Libby**, enter the code and choose **Connect shelf**. Use **Refresh shelf** to check the connection again.
 3. Open **Review loans and holds** to match a loan to the edition in your library or add a hold to Want to Read.
 
-To import reading percentages as well, expand **Optional reading progress access** and follow the browser token instructions. You can remove this access separately and keep your shelf connected. PageKeeper can share percentages with compatible configured services. Your reading position in Libby stays under your control.
+To import reading percentages as well, expand **Optional reading progress access** and follow the browser token instructions. You can remove this access separately and keep your shelf connected. PageKeeper can share percentages with compatible configured services. Your reading position in Libby stays under your control. The first reading-time total for a matched loan establishes a baseline. PageKeeper journals additional time once at least five minutes have accumulated.
 
 ### BookFusion
 
@@ -548,14 +548,6 @@ All settings are configurable from the web UI and persist in the database. Envir
 |---|---|---|
 | `HARDCOVER_ENABLED` | `false` | Enable Hardcover sync |
 | `HARDCOVER_TOKEN` | (none) | Hardcover API token |
-
-### Libby
-
-1. In Libby, open **Copy To Another Device** and get the eight-digit Sonos setup code.
-2. In PageKeeper, open **Settings > Libby**, enter the code and choose **Connect shelf**. Use **Refresh shelf** to check the connection again.
-3. Open **Review loans and holds** to match a loan to the edition in your library or add a hold to Want to Read.
-
-To import reading percentages as well, expand **Optional reading progress access** and follow the browser token instructions. You can remove this access separately and keep your shelf connected. PageKeeper can share percentages with compatible configured services. Your reading position in Libby stays under your control.
 
 ### BookFusion
 

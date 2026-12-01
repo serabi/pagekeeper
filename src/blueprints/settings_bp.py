@@ -478,11 +478,11 @@ def _libby_status(poller):
 
 @settings_bp.route("/api/libby/status", methods=["GET", "POST"])
 def libby_status():
+    if not dashboard_admin_allowed():
+        return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
     poller = get_container().libby_sync_client()
     if request.method == "POST":
-        if not dashboard_admin_allowed():
-            return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
-        poller.fetch_bulk_state()
+        poller.fetch_bulk_state(force=True)
     return jsonify({"success": True, **_libby_status(poller)})
 
 

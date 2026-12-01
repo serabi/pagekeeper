@@ -694,6 +694,7 @@
                         <button type="button" class="btn btn-primary" id="libby_connect_button" onclick="libbyConnect(this)">Connect shelf</button>
                         <button type="button" class="btn" onclick="libbyRequest(this, '/api/libby/status')">Refresh shelf</button>
                         <a href="{{ url_for('matching.suggestions') }}">Review loans and holds</a>
+                        <a href="{{ url_for('matching.suggestions', unlinked='1') }}">Review previously unlinked loans</a>
 
                         <details>
                             <summary>Optional reading progress access</summary>
