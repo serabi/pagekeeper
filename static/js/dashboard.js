@@ -535,6 +535,7 @@ function openActionPanel(trigger) {
     panel.offsetHeight;
     panel.classList.add('open');
     trigger.setAttribute('aria-expanded', 'true');
+    panelBody.querySelector('.card-menu-main button:not([disabled])')?.focus();
 }
 
 function closeActionPanel() {
@@ -556,7 +557,10 @@ function closeActionPanel() {
             _panelSourceMenu.appendChild(panelBody.firstChild);
         }
         const trigger = _panelSourceMenu.closest('.card-menu')?.querySelector('.card-menu-trigger');
-        if (trigger) trigger.setAttribute('aria-expanded', 'false');
+        if (trigger) {
+            trigger.setAttribute('aria-expanded', 'false');
+            trigger.focus({ preventScroll: true });
+        }
         _panelSourceMenu = null;
     }
 
@@ -619,6 +623,7 @@ document.addEventListener('click', function(e) {
         var subView = panelBody.querySelector('.card-menu-status-sub');
         if (mainView) mainView.style.display = 'none';
         if (subView) subView.style.display = '';
+        subView?.querySelector('.card-menu-back')?.focus();
         return;
     }
     // Submenu: back to main
@@ -630,6 +635,7 @@ document.addEventListener('click', function(e) {
         var subView = panelBody.querySelector('.card-menu-status-sub');
         if (mainView) mainView.style.display = '';
         if (subView) subView.style.display = 'none';
+        mainView?.querySelector('.card-menu-submenu-trigger')?.focus();
         return;
     }
     if (e.target.closest('.action-panel-overlay')) {
@@ -638,8 +644,5 @@ document.addEventListener('click', function(e) {
 });
 
 document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape') {
-        closeActionPanel();
-        closeConfirmModal();
-    }
+    if (e.key === 'Escape' && !e.defaultPrevented) closeActionPanel();
 });

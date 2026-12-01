@@ -203,6 +203,24 @@
             });
         });
 
+        document.querySelectorAll('[data-libby-confirm]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                var title = button.closest('li').querySelector('strong').textContent;
+                var label = button.textContent.trim();
+                var unlinked = button.form.elements.namedItem('unlinked');
+                PKModal.confirmForm({
+                    title: label + '?',
+                    message: '"' + title + '"' + (button.value === 'dismiss_hold'
+                        ? ' will be removed from the Libby inbox.'
+                        : ' will move to previously unlinked loans.'),
+                    formAction: button.form.getAttribute('action'),
+                    hiddenFields: { action: button.value, unlinked: unlinked ? unlinked.value : '' },
+                    confirmLabel: label,
+                    confirmClass: 'btn btn-warning'
+                });
+            });
+        });
+
         poller.start();
     }
 

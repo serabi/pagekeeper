@@ -625,6 +625,17 @@ async function libbyRequest(btn, url, data, input) {
     }
 }
 
+function libbyRemovePositions(btn) {
+    if (btn.getAttribute('aria-disabled') === 'true') return;
+    PKModal.confirm({
+        title: 'Remove browser access?',
+        message: 'PageKeeper will forget the saved browser token and stop importing reading positions.',
+        confirmLabel: 'Remove browser access',
+        confirmClass: 'btn btn-warning',
+        onConfirm: function() { libbyRequest(btn, '/api/libby/positions/remove'); }
+    });
+}
+
 function libbyDisconnect(btn) {
     if (btn.getAttribute('aria-disabled') === 'true') return;
     PKModal.confirm({

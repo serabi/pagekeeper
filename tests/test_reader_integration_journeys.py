@@ -89,7 +89,7 @@ def test_libby_pair_match_progress_return_and_reconnect(flask_app, db, monkeypat
 
     try:
         settings = BeautifulSoup(web.get("/settings").data, "html.parser")
-        assert settings.select_one("label[for=libby_setup_code]")
+        assert settings.select_one("#panel-libby .sub-section > .sub-section-body label[for=libby_setup_code]")
         assert settings.select_one("#libby_connect_result[role=status]")
         assert web.post("/api/libby/connect", json={"code": "12345678"}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
         paired = web.post("/api/libby/connect", json={"code": "12345678"}).get_json()
@@ -107,14 +107,19 @@ def test_libby_pair_match_progress_return_and_reconnect(flask_app, db, monkeypat
         match = next(control for control in inbox.select('button[value=match]')
                      if "Unmatched Fixture" in control.find_parent("li").text)
         assert match and "Ebook Fixture" in match.find_parent("form").text
+        assert match["aria-label"] == "Match book for Unmatched Fixture by Fixture"
         action = match.find_parent("form")["action"]
         assert web.post(
             action, data={"action": "match", "book_id": ebook.id},
             headers={"Origin": "http://localhost", "Sec-Fetch-Site": "same-origin"},
         ).status_code == 302
         assert b"Change match" in web.get("/suggestions").data
-        hold = inbox.select_one('button[value=add]').find_parent("form")
-        assert web.post(hold["action"], data={"action": "add"}).status_code == 302
+        add = inbox.select_one('button[value=add]')
+        assert add["aria-label"] == "Add to Want to Read (Hold Fixture)"
+        dismiss = add.find_parent("form").select_one('button[value=dismiss_hold]')
+        assert dismiss["aria-label"] == "Dismiss Hold Fixture"
+        assert dismiss["type"] == "button" and dismiss.has_attr("data-libby-confirm")
+        assert web.post(add.find_parent("form")["action"], data={"action": "add"}).status_code == 302
         assert [item.title for item in db.get_tbr_items()] == ["Hold Fixture"]
         unlinked_form = BeautifulSoup(web.get("/suggestions?unlinked=1").data, "html.parser").select_one(
             "button[value=match]").find_parent("form")
@@ -318,6 +323,11 @@ def test_whisper_retry_resumes_then_retries_alignment_without_audio(flask_app, d
     assert db.get_book_by_id(book.id).status == "failed_retry_later"
     assert downloads == ["one", "two", "three"]
     assert worker.transcriber._job_cache(f"book-{book.id}").exists()
+    db.set_setting("dashboard_date_sync_last_run", str(time.time()))
+    flask_app.config["abs_service"] = Mock(is_available=Mock(return_value=False), get_audiobooks=Mock(return_value=[]))
+    dashboard = BeautifulSoup(web.get("/").data, "html.parser")
+    retry = dashboard.select_one(f'.book-card[data-book-id="{book.id}"] button[onclick^=retryTranscription]')
+    assert retry.get_text(strip=True) == "Retry Processing"
 
     provider.reset_mock()
     worker.abs_client.get_audio_files.return_value = []

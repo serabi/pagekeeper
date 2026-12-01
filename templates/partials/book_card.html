@@ -310,7 +310,7 @@ else 0 %}
                         {% elif mapping.status == 'completed' %}
                         <button class="card-menu-item" onclick='syncNow({{ mapping.id }}, this)'>Sync status to all services</button>
                         {% elif mapping.status in ['failed_retry_later', 'failed_permanent', 'transcription_cancelled'] %}
-                        <button class="card-menu-item" onclick='retryTranscription({{ mapping.id }}, this)'>Retry Transcription</button>
+                        <button class="card-menu-item" onclick='retryTranscription({{ mapping.id }}, this)'>Retry Processing</button>
                         {% elif mapping.status not in ['pending', 'processing'] %}
                         <button class="card-menu-item" onclick='syncNow({{ mapping.id }}, this)'>Sync Now</button>
                         {% endif %}
