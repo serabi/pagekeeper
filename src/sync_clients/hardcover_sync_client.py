@@ -248,7 +248,6 @@ class HardcoverSyncClient(SyncClient):
                 current_percentage=percentage,
                 started_at=book.started_at,
                 finished_at=book.finished_at,
-                cached_read_id=hardcover_details.hardcover_user_book_read_id,
             )
 
             if not result or not result.get("success"):
@@ -298,7 +297,6 @@ class HardcoverSyncClient(SyncClient):
                 audio_seconds=audio_seconds,
                 started_at=book.started_at,
                 finished_at=book.finished_at,
-                cached_read_id=hardcover_details.hardcover_user_book_read_id,
             )
 
             if not result or not result.get("success"):
