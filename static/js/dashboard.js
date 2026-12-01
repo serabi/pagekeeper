@@ -418,7 +418,11 @@ function cancelTranscription(bookId, btn) {
 }
 
 async function updateTranscriptionJob(endpoint, bookId, btn) {
-    const status = btn.closest('.book-card')?.querySelector('[data-job-action-status]');
+    const status = document.querySelector(`.book-card[data-book-id="${CSS.escape(String(bookId))}"] [data-job-action-status]`);
+    const showError = message => {
+        closeActionPanel();
+        if (status) status.textContent = message || 'Could not update transcription. Try again.';
+    };
     btn.disabled = true;
     try {
         const response = await fetch(endpoint + encodeURIComponent(bookId), {
@@ -427,9 +431,9 @@ async function updateTranscriptionJob(endpoint, bookId, btn) {
         });
         const data = await response.json();
         if (data.success) window.location.reload();
-        else if (status) status.textContent = data.error || 'Could not update transcription. Try again.';
+        else showError(data.error);
     } catch {
-        if (status) status.textContent = 'Could not update transcription. Try again.';
+        showError();
     } finally {
         btn.disabled = false;
     }
