@@ -3,6 +3,7 @@
   "/api/book/",
   "/api/bookfusion/add-to-dashboard",
   "/api/bookfusion/sync-highlights",
+  "/api/cancel-transcription/",
   "/api/detected/dismiss-group",
   "/api/dnf/",
   "/api/grimmory/link/",
@@ -51,5 +52,6 @@
   "/api/sync-now/",
   "/api/sync-reading-dates",
   "/api/test-connection/",
+  "/api/transcription/test",
   "/link-hardcover/"
 ]

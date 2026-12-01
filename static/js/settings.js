@@ -617,3 +617,29 @@ function libbyDisconnect(btn) {
 document.addEventListener('DOMContentLoaded', function() {
     if (document.getElementById('libby_connect_result')) libbyRequest(null, '/api/libby/status');
 });
+
+
+async function testTranscription(btn) {
+    var status = document.getElementById('transcription_test_result');
+    var values = {};
+    ['TRANSCRIPTION_PROVIDER', 'WHISPER_CPP_URL', 'WHISPER_MODEL', 'WHISPER_DEVICE',
+        'WHISPER_COMPUTE_TYPE', 'DEEPGRAM_API_KEY', 'DEEPGRAM_MODEL'].forEach(function(key) {
+        var field = btn.form.elements.namedItem(key);
+        if (field) values[key] = field.value;
+    });
+    btn.disabled = true;
+    status.textContent = values.TRANSCRIPTION_PROVIDER === 'local'
+        ? 'Processing sample. The local model may download on first use.'
+        : 'Sending sample to the selected backend.';
+    try {
+        var response = await fetch('/api/transcription/test', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values)
+        });
+        var result = await response.json();
+        status.textContent = result.detail;
+    } catch {
+        status.textContent = 'Could not check the backend. Try again.';
+    } finally {
+        btn.disabled = false;
+    }
+}

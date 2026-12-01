@@ -2,16 +2,22 @@ import logging
 import os
 import threading
 import time
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from src.db.models import Job
+from src.db.models import Book, BookAlignment, Job
 from src.services.storyteller_submission_service import StorytellerDeferral
 from src.sync_clients.abs_sync_client import TRANSCRIPT_DB_MANAGED
 from src.utils.epub_resolver import get_local_epub
 from src.utils.logging_utils import sanitize_log_data
+from src.utils.transcriber import TranscriptionInterrupted
 
 logger = logging.getLogger(__name__)
+
+
+class JobStopped(Exception):
+    pass
 
 
 class BackgroundJobService:
@@ -46,7 +52,8 @@ class BackgroundJobService:
         self.books_dir = books_dir
 
         self._job_thread = None
-        self._job_lock = threading.Lock()
+        self._job_lock = threading.RLock()
+        self._running_book_id = None
 
     def prune_hardcover_sync_logs(self):
         """Delete Hardcover sync log entries older than the configured retention period."""
@@ -100,7 +107,8 @@ class BackgroundJobService:
                         book_id=book.id,
                         last_attempt=time.time(),
                         retry_count=existing_job.retry_count if existing_job else 0,
-                        last_error="Interrupted by restart",
+                        last_error="Interrupted by restart. Retry to continue from the last completed audio chunk.",
+                        phase="Restarted",
                     )
                     self.database_service.save_job(job)
 
@@ -165,93 +173,121 @@ class BackgroundJobService:
                 retry_count=existing_job.retry_count if existing_job else 0,
                 last_error=None,
                 progress=0.0,
+                phase="Preparing ebook",
             )
-            self.database_service.save_job(job)
+            attempt = self.database_service.save_job(job)
+            self._running_book_id = target_book.id
 
             self._job_thread = threading.Thread(
-                target=self._run_background_job, args=(target_book, job_idx, total_jobs), daemon=True
+                target=self._run_background_job, args=(target_book, job_idx, total_jobs, attempt), daemon=True
             )
             self._job_thread.start()
 
-    def _run_background_job(self, book, job_idx=1, job_total=1):
-        """Threaded worker that handles transcription without blocking the main loop."""
+    def stop_job(self, book_id, *, deleting=False):
+        with self._job_lock:
+            book = self.database_service.get_book_by_id(book_id)
+            if book is None:
+                return False
+            if deleting:
+                self.database_service.delete_book(book_id)
+            elif book.status in ("pending", "processing", "failed_retry_later", "failed_permanent"):
+                with self.database_service.get_session() as session:
+                    if book.status == "processing":
+                        session.query(BookAlignment).filter_by(book_id=book_id).delete()
+                    session.query(Book).filter_by(id=book_id).update({"status": "transcription_cancelled"})
+            else:
+                return False
+            if self._running_book_id != book_id:
+                self.transcriber.discard_audio_checkpoint(f"book-{book_id}")
+            return True
+
+    def retry_job(self, book_id):
+        with self._job_lock:
+            book = self.database_service.get_book_by_id(book_id)
+            if book is None or book.status not in ("failed_retry_later", "failed_permanent", "transcription_cancelled"):
+                return False
+            if self._running_book_id == book_id:
+                return False
+            self.database_service.delete_jobs_for_book(book_id)
+            book.status = "pending"
+            self.database_service.save_book(book)
+            return True
+
+    @contextmanager
+    def _current_attempt(self, book_id, attempt):
+        with self._job_lock:
+            if attempt is not None:
+                book = self.database_service.get_book_by_id(book_id)
+                job = self.database_service.get_latest_job(book_id)
+                if book is None or book.status != "processing" or job is None or job.id != attempt.id:
+                    raise JobStopped()
+            yield
+
+    def _run_background_job(self, book, job_idx=1, job_total=1, attempt=None):
         abs_id = book.abs_id
         book_title = book.title or "Unknown"
         max_retries = int(os.getenv("JOB_MAX_RETRIES", 5))
+        cache_key = f"book-{book.id}"
+
+        def commit_guard():
+            return self._current_attempt(book.id, attempt)
+
+        def check_current():
+            with commit_guard():
+                pass
+
+        def update_progress(local_pct, phase, description=None):
+            phase_map = {1: (0.0, 0.1), 2: (0.1, 0.8), 3: (0.9, 0.1)}
+            base, span = phase_map[phase]
+            changes = {"progress": None if local_pct is None else base + local_pct * span}
+            if description:
+                changes["phase"] = description
+            with commit_guard():
+                self.database_service.update_latest_job(book.id, **changes)
 
         logger.info(f"[{job_idx}/{job_total}] Processing '{sanitize_log_data(book_title)}'")
-
-        def update_progress(local_pct, phase):
-            """Map local phase progress to global 0-100% (Phase 1: 0-10%, Phase 2: 10-90%, Phase 3: 90-100%)."""
-            phase_map = {1: (0.0, 0.1), 2: (0.1, 0.8), 3: (0.9, 0.1)}
-            base, span = phase_map.get(phase, (0.0, 0.0))
-            self.database_service.update_latest_job(book.id, progress=base + (local_pct * span))
-
         try:
-            epub_path, item_details = self._phase_acquire_epub(book, update_progress)
+            epub_path, item_details = self._phase_acquire_epub(book, update_progress, commit_guard=commit_guard)
+            update_progress(None, 2, "Preparing audiobook")
             raw_transcript, transcript_source, book_text, chapters = self._phase_transcription(
-                book, abs_id, book_title, epub_path, item_details, update_progress
+                book, abs_id, book_title, epub_path, item_details, update_progress,
+                check_current=check_current, commit_guard=commit_guard,
             )
+            update_progress(None, 3, "Aligning audiobook and ebook")
             self._phase_alignment(
-                book,
-                abs_id,
-                book_title,
-                epub_path,
-                raw_transcript,
-                transcript_source,
-                book_text,
-                chapters,
-                update_progress,
+                book, abs_id, book_title, epub_path, raw_transcript, transcript_source, book_text, chapters,
+                update_progress, commit_guard=commit_guard,
             )
+            self.transcriber.discard_audio_checkpoint(cache_key)
+        except JobStopped:
+            pass
+        except Exception as exc:
+            logger.warning("Processing interrupted for book %s (%s)", book.id, type(exc).__name__)
+            deferred = isinstance(exc, StorytellerDeferral)
+            try:
+                with commit_guard():
+                    job = self.database_service.get_latest_job(book.id)
+                    retry_count = ((job.retry_count or 0) if job else 0) + (0 if deferred else 1)
+                    error = str(exc) if deferred or isinstance(exc, TranscriptionInterrupted) else (
+                        "PageKeeper could not prepare or align this book. Check the sources and retry."
+                    )
+                    self.database_service.save_job(Job(
+                        abs_id=abs_id, book_id=book.id, last_attempt=time.time(), retry_count=retry_count,
+                        last_error=error, progress=job.progress if job else 0.0, phase="Interrupted",
+                    ))
+                    book.status = "failed_permanent" if retry_count >= max_retries else "failed_retry_later"
+                    self.database_service.save_book(book)
+            except JobStopped:
+                pass
+        finally:
+            with self._job_lock:
+                if attempt is not None:
+                    current = self.database_service.get_book_by_id(book.id)
+                    if current is None or current.status == "transcription_cancelled":
+                        self.transcriber.discard_audio_checkpoint(cache_key)
+                    self._running_book_id = None
 
-        except StorytellerDeferral as e:
-            logger.info(f"{sanitize_log_data(book_title)}: {e}")
-            job = self.database_service.get_latest_job(book.id)
-            self.database_service.save_job(
-                Job(
-                    abs_id=abs_id,
-                    book_id=book.id,
-                    last_attempt=time.time(),
-                    retry_count=job.retry_count if job else 0,
-                    last_error=str(e),
-                    progress=job.progress if job else 0.0,
-                )
-            )
-            book.status = "failed_retry_later"
-            self.database_service.save_book(book)
-
-        except Exception as e:
-            logger.error(f"{sanitize_log_data(book_title)}: {e}")
-            job = self.database_service.get_latest_job(book.id)
-            new_retry_count = (job.retry_count if job else 0) + 1
-            self.database_service.save_job(
-                Job(
-                    abs_id=abs_id,
-                    book_id=book.id,
-                    last_attempt=time.time(),
-                    retry_count=new_retry_count,
-                    last_error=str(e),
-                    progress=job.progress if job else 0.0,
-                )
-            )
-            if new_retry_count >= max_retries:
-                book.status = "failed_permanent"
-                logger.warning(f"{sanitize_log_data(book_title)}: Max retries exceeded")
-                if self.data_dir:
-                    import shutil
-
-                    audio_cache_dir = Path(self.data_dir) / "audio_cache" / abs_id
-                    if audio_cache_dir.exists():
-                        try:
-                            shutil.rmtree(audio_cache_dir)
-                            logger.info(f"Cleaned up audio cache for {sanitize_log_data(book_title)}")
-                        except Exception as cleanup_err:
-                            logger.warning(f"Failed to clean audio cache: {cleanup_err}")
-            else:
-                book.status = "failed_retry_later"
-            self.database_service.save_book(book)
-
-    def _phase_acquire_epub(self, book, update_progress):
+    def _phase_acquire_epub(self, book, update_progress, commit_guard=nullcontext):
         """Phase 1 (0-10%): Locate or download the EPUB file."""
         abs_id = book.abs_id
         ebook_filename = book.ebook_filename
@@ -286,17 +322,21 @@ class BackgroundJobService:
                     book.kosync_doc_id = computed_hash
                     if not book.original_ebook_filename:
                         book.original_ebook_filename = book.ebook_filename
-                    self.database_service.save_book(book)
                     from src.services.kosync_service import ensure_kosync_document
 
-                    ensure_kosync_document(book, self.database_service)
+                    with commit_guard():
+                        self.database_service.save_book(book)
+                        ensure_kosync_document(book, self.database_service)
                     logger.info(f"Locked KOSync ID: {computed_hash}")
+        except JobStopped:
+            raise
         except Exception as e:
             logger.warning(f"Failed to eager-lock KOSync ID: {e}")
 
         return epub_path, item_details
 
-    def _phase_transcription(self, book, abs_id, book_title, epub_path, item_details, update_progress):
+    def _phase_transcription(self, book, abs_id, book_title, epub_path, item_details, update_progress,
+                             check_current=None, commit_guard=nullcontext):
         """Phase 2 (10-90%): Generate transcript via Storyteller, SMIL, or Whisper."""
         raw_transcript = None
         transcript_source = None
@@ -306,7 +346,7 @@ class BackgroundJobService:
 
         # Priority 1: Storyteller wordTimeline
         storyteller_force = os.getenv("STORYTELLER_FORCE_MODE", "false").lower() == "true"
-        transcript_source = self._try_storyteller_alignment(book, abs_id, book_text, update_progress)
+        transcript_source = self._try_storyteller_alignment(book, abs_id, book_text, update_progress, commit_guard=commit_guard)
 
         if transcript_source == "STORYTELLER_PENDING":
             raise StorytellerDeferral("Storyteller processing not yet complete, deferring until ready")
@@ -339,6 +379,8 @@ class BackgroundJobService:
                         full_book_text=book_text,
                         progress_callback=lambda p: update_progress(p, 2),
                     )
+                except JobStopped:
+                    raise
                 except Exception as e:
                     raw_transcript = None
                     transcript_source = None
@@ -351,19 +393,18 @@ class BackgroundJobService:
                 logger.info("SMIL extraction skipped/failed, falling back to Whisper transcription")
                 audio_source_id = getattr(book, "grimmory_audio_source_id", None)
                 if abs_id:
-                    transcription_id = abs_id
                     audio_files = self.abs_client.get_audio_files(abs_id)
                 elif audio_source_id:
-                    transcription_id = audio_source_id
                     audio_files = self.grimmory_client.get_audio_files(audio_source_id)
                 else:
-                    transcription_id = f"book-{book.id}"
                     audio_files = []
                 raw_transcript = self.transcriber.process_audio(
-                    transcription_id,
+                    f"book-{book.id}",
                     audio_files,
                     full_book_text=book_text,
                     progress_callback=lambda p: update_progress(p, 2),
+                    phase_callback=lambda phase, pct: update_progress(pct, 2, phase),
+                    check_current=check_current,
                 )
                 if raw_transcript:
                     transcript_source = "WHISPER"
@@ -383,10 +424,11 @@ class BackgroundJobService:
         book_text,
         chapters,
         update_progress,
+        commit_guard=nullcontext,
     ):
         """Phase 3 (90-100%): Align transcript to book text and finalize."""
         if transcript_source == "STORYTELLER_NATIVE":
-            update_progress(0.5, 3)
+            update_progress(None, 3)
             success = True
         else:
             if not raw_transcript:
@@ -395,34 +437,29 @@ class BackgroundJobService:
                 raise Exception("Cannot align transcript: alignment_service not available")
 
             logger.info(f"Aligning transcript ({transcript_source}) using Anchored Alignment...")
-            update_progress(0.1, 3)
+            update_progress(None, 3)
             success = self.alignment_service.align_and_store(
-                book.id, raw_transcript, book_text, chapters, source=transcript_source.lower()
+                book.id, raw_transcript, book_text, chapters, source=transcript_source.lower(), commit_guard=commit_guard
             )
-            update_progress(0.5, 3)
+            update_progress(None, 3)
 
         if not success:
             raise Exception("Alignment failed to generate valid map.")
 
-        update_progress(1.0, 3)
-
-        book.transcript_file = TRANSCRIPT_DB_MANAGED
-        book.ebook_filename = epub_path.name
-        book.status = "active"
-        self.database_service.save_book(book)
-
-        job = self.database_service.get_latest_job(book.id)
-        if job:
-            job.retry_count = 0
-            job.last_error = None
-            job.progress = 1.0
-            self.database_service.save_job(job)
-        else:
-            logger.warning(f"Job record not found for completed book: {abs_id}")
+        with commit_guard():
+            update_progress(1.0, 3)
+            current = self.database_service.get_book_by_id(book.id)
+            if current is not None and current.id == book.id:
+                book = current
+            book.transcript_file = TRANSCRIPT_DB_MANAGED
+            book.ebook_filename = epub_path.name
+            book.status = "active"
+            self.database_service.save_book(book)
+            self.database_service.update_latest_job(book.id, retry_count=0, last_error=None, progress=1.0, phase="Ready")
 
         logger.info(f"Completed: {sanitize_log_data(book_title)}")
 
-    def _try_storyteller_alignment(self, book, abs_id, book_text, update_progress) -> str | None:
+    def _try_storyteller_alignment(self, book, abs_id, book_text, update_progress, commit_guard=nullcontext) -> str | None:
         """Attempt Storyteller word-timeline alignment.
 
         Returns "STORYTELLER_NATIVE" on success, "STORYTELLER_PENDING" if a
@@ -442,7 +479,9 @@ class BackgroundJobService:
                     if submission and submission.status not in ("ready", "failed"):
                         if self.storyteller_submission_service:
                             self.storyteller_submission_service._update_submission_status(submission, "ready")
-                    return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress)
+                    return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress, commit_guard=commit_guard)
+            except JobStopped:
+                raise
             except Exception as e:
                 logger.debug(f"Direct Storyteller alignment check failed for '{sanitize_log_data(book.title)}': {e}")
 
@@ -456,7 +495,8 @@ class BackgroundJobService:
                     updated_sub = self.database_service.get_storyteller_submission_by_book_id(book.id)
                     if updated_sub and updated_sub.storyteller_uuid and not book.storyteller_uuid:
                         book.storyteller_uuid = updated_sub.storyteller_uuid
-                        self.database_service.save_book(book)
+                        with commit_guard():
+                            self.database_service.save_book(book)
                     logger.info(f"Storyteller processing complete for '{sanitize_log_data(book.title)}'")
                 else:
                     logger.info(f"Storyteller processing not yet complete for '{sanitize_log_data(book.title)}'")
@@ -474,12 +514,12 @@ class BackgroundJobService:
             st_chapters = self.storyteller_client.get_word_timeline_chapters(book.storyteller_uuid)
             if not st_chapters:
                 return None
-            return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress)
+            return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress, commit_guard=commit_guard)
         except Exception as e:
             logger.warning(f"Storyteller wordTimeline failed for '{sanitize_log_data(book.title)}': {e}")
         return None
 
-    def _do_storyteller_alignment(self, book, abs_id, st_chapters, book_text, update_progress) -> str | None:
+    def _do_storyteller_alignment(self, book, abs_id, st_chapters, book_text, update_progress, commit_guard=nullcontext) -> str | None:
         """Run Storyteller alignment once chapters are available."""
         if not self.alignment_service:
             logger.warning(
@@ -490,7 +530,7 @@ class BackgroundJobService:
             f"Using Storyteller wordTimeline for '{sanitize_log_data(book.title)}' ({len(st_chapters)} chapters)"
         )
         update_progress(0.5, 2)
-        success = self.alignment_service.align_storyteller_and_store(book.id, st_chapters, book_text)
+        success = self.alignment_service.align_storyteller_and_store(book.id, st_chapters, book_text, commit_guard=commit_guard)
         if success:
             update_progress(1.0, 2)
             return "STORYTELLER_NATIVE"

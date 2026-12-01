@@ -2,6 +2,9 @@
 
 import logging
 import os
+import tempfile
+import wave
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests as http_requests
@@ -253,6 +256,59 @@ def _render_settings(*, message=None, is_error=False, form_values=None, timezone
     )
 
 
+_TRANSCRIPTION_SETTINGS = {
+    "TRANSCRIPTION_PROVIDER", "WHISPER_CPP_URL", "WHISPER_MODEL", "WHISPER_DEVICE",
+    "WHISPER_COMPUTE_TYPE", "DEEPGRAM_API_KEY", "DEEPGRAM_MODEL",
+}
+
+
+def _transcription_settings(values):
+    settings = dict(os.environ)
+    for key in _TRANSCRIPTION_SETTINGS:
+        if key in values and (key != "DEEPGRAM_API_KEY" or values[key].strip()):
+            settings[key] = str(values[key]).strip()
+    return settings
+
+
+def _validate_transcription(settings):
+    provider = settings.get("TRANSCRIPTION_PROVIDER", "local")
+    if provider == "whispercpp" and not _origin(settings.get("WHISPER_CPP_URL", "")):
+        return "Enter the Whisper server's full HTTP or HTTPS transcription endpoint."
+    if provider == "deepgram" and not settings.get("DEEPGRAM_API_KEY"):
+        return "Enter a Deepgram API key."
+    if provider not in {"whispercpp", "deepgram", "local"}:
+        return "Choose a supported transcription backend."
+    return None
+
+
+@settings_bp.route("/api/transcription/test", methods=["POST"])
+def test_transcription():
+    if not dashboard_admin_allowed():
+        return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
+    from src.utils.transcription_providers import LocalWhisperProvider, get_transcription_provider
+
+    values = request.get_json(silent=True)
+    if not isinstance(values, dict) or any(not isinstance(value, str) for value in values.values()):
+        return jsonify({"success": False, "detail": "Invalid transcription settings."}), 400
+    settings = _transcription_settings(values)
+    error = _validate_transcription(settings)
+    if error:
+        return jsonify({"success": False, "detail": error}), 400
+    try:
+        backend = get_transcription_provider(settings)
+        with tempfile.TemporaryDirectory() as directory:
+            sample = Path(directory) / "pagekeeper-test.wav"
+            with wave.open(str(sample), "wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                wav.writeframes(bytes(16000 * 2))
+            backend.transcribe(sample)
+        name = backend.backend_description() if isinstance(backend, LocalWhisperProvider) else backend.get_name()
+    except Exception as exc:
+        logger.warning("Transcription test failed (%s)", type(exc).__name__)
+        return jsonify({"success": False, "detail": "The sample failed. Check the selected backend and try again."}), 502
+    return jsonify({"success": True, "detail": f"Sample processed by {name}."})
+
+
 @settings_bp.route("/settings", methods=["GET", "POST"])
 def settings():
     """
@@ -303,6 +359,11 @@ def settings():
                 timezone_error=error,
                 status=400,
             )
+
+        if _TRANSCRIPTION_SETTINGS.intersection(request.form):
+            transcription_error = _validate_transcription(_transcription_settings(request.form))
+            if transcription_error:
+                return _render_settings(message=transcription_error, is_error=True, form_values=request.form, status=400)
 
         current_settings = database_service.get_all_settings()
 
@@ -400,6 +461,19 @@ def libby_connect():
         return jsonify({"success": False, "detail": "Could not save the connection. Try again."}), 503
     if not result.get("success"):
         return jsonify({"success": False, "detail": result.get("detail", "Pairing failed.")}), 400
+    return jsonify({"success": True, **_libby_status(poller)})
+
+
+def _libby_status(poller):
+    client = poller.libby_client
+    return {
+        **poller.status(),
+        "last_shelf_success": poller.last_shelf_success or client.db.get_setting("LIBBY_LAST_SHELF_SUCCESS"),
+        "last_position_success": poller.last_position_success or client.db.get_setting("LIBBY_LAST_POSITION_SUCCESS"),
+        "enabled": client.is_configured(),
+        "has_setup_code": bool(client.sync_token),
+        "has_browser_access": bool(client.identity_token),
+    }
 
 
 @settings_bp.route("/api/libby/status", methods=["GET", "POST"])
@@ -471,19 +545,6 @@ def test_connection(service):
     tester = testers.get(service)
     if not tester:
         return jsonify({"success": False, "detail": "Unknown service"}), 400
-    return jsonify({"success": True, **_libby_status(poller)})
-
-
-def _libby_status(poller):
-    client = poller.libby_client
-    return {
-        **poller.status(),
-        "last_shelf_success": poller.last_shelf_success or client.db.get_setting("LIBBY_LAST_SHELF_SUCCESS"),
-        "last_position_success": poller.last_position_success or client.db.get_setting("LIBBY_LAST_POSITION_SUCCESS"),
-        "enabled": client.is_configured(),
-        "has_setup_code": bool(client.sync_token),
-        "has_browser_access": bool(client.identity_token),
-    }
     try:
         success, detail = tester()
     except Exception as e:

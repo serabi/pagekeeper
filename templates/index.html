@@ -78,7 +78,7 @@
             <button class="btn btn-secondary" type="submit">Apply</button>
         </form>
 
-        {% set processing_books = mappings|selectattr('status', 'in', ['pending', 'processing', 'failed_retry_later'])|list %}
+        {% set processing_books = mappings|selectattr('status', 'in', ['pending', 'processing', 'failed_retry_later', 'failed_permanent', 'transcription_cancelled'])|list %}
         {% if processing_books %}
         <div class="book-section" id="processing-section">
         <div class="section-header">
@@ -113,7 +113,7 @@
         </div>
         {% endif %}
 
-        {% set shelf_books = mappings|rejectattr('status', 'in', ['pending', 'processing', 'failed_retry_later'])|list %}
+        {% set shelf_books = mappings|rejectattr('status', 'in', ['pending', 'processing', 'failed_retry_later', 'failed_permanent', 'transcription_cancelled'])|list %}
         {% if shelf_books %}
         <section class="book-section" aria-labelledby="dashboard-shelf-heading">
             <div class="section-header">

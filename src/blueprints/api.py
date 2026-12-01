@@ -212,14 +212,15 @@ def api_status():
 def api_processing_status():
     """Return status and progress for all non-active (processing/pending/failed) books."""
     database_service = get_database_service()
-    processing_books = database_service.get_books_by_statuses(("pending", "processing", "failed_retry_later"))
+    processing_books = database_service.get_books_by_statuses(("pending", "processing", "failed_retry_later", "failed_permanent", "transcription_cancelled"))
     jobs_by_book = database_service.get_latest_jobs_bulk([b.id for b in processing_books])
     result = {}
     for book in processing_books:
         job = jobs_by_book.get(book.id)
         result[str(book.id)] = {
             "status": book.status,
-            "job_progress": round((job.progress or 0.0) * 100, 1) if job else 0.0,
+            "job_progress": round(job.progress * 100, 1) if job and job.progress is not None else None,
+            "job_phase": job.phase if job else None,
             "retry_count": (job.retry_count or 0) if job else 0,
         }
     return jsonify(result)

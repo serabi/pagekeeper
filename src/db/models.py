@@ -492,6 +492,7 @@ class Job(Base):
     retry_count = Column(Integer, default=0)
     last_error = Column(Text)
     progress = Column(Float, default=0.0)
+    phase = Column(String(255))
 
     # Relationship
     book = relationship("Book", back_populates="jobs", foreign_keys=[book_id])
@@ -504,7 +505,9 @@ class Job(Base):
         last_error: str = None,
         progress: float = 0.0,
         book_id: int = None,
+        phase: str = None,
     ):
+        self.phase = phase
         self.abs_id = abs_id or ""
         self.book_id = book_id
         self.last_attempt = last_attempt

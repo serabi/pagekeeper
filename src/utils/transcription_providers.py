@@ -50,10 +50,11 @@ class TranscriptionProvider(ABC):
 class LocalWhisperProvider(TranscriptionProvider):
     """Local Whisper transcription using faster-whisper."""
 
-    def __init__(self):
-        self.model_size = os.environ.get("WHISPER_MODEL", "base")
-        self.whisper_device = os.environ.get("WHISPER_DEVICE", "auto").lower()
-        self.whisper_compute_type = os.environ.get("WHISPER_COMPUTE_TYPE", "auto").lower()
+    def __init__(self, settings=None):
+        settings = os.environ if settings is None else settings
+        self.model_size = settings.get("WHISPER_MODEL", "base")
+        self.whisper_device = settings.get("WHISPER_DEVICE", "auto").lower()
+        self.whisper_compute_type = settings.get("WHISPER_COMPUTE_TYPE", "auto").lower()
         self._model = None
 
     def get_name(self) -> str:
@@ -66,22 +67,23 @@ class LocalWhisperProvider(TranscriptionProvider):
 
         if device == "auto":
             try:
-                import torch
+                import ctranslate2
 
-                if torch.cuda.is_available():
-                    device = "cuda"
-                    logger.info(f"CUDA available: {torch.cuda.get_device_name(0)}")
-                else:
-                    device = "cpu"
-                    logger.info("CUDA not available, using CPU")
-            except ImportError:
+                device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
+            except (ImportError, RuntimeError):
                 device = "cpu"
-                logger.info("PyTorch not installed, using CPU")
 
         if compute_type == "auto":
             compute_type = "float16" if device == "cuda" else "int8"
 
         return device, compute_type
+
+    def prepare(self):
+        self._get_model()
+
+    def backend_description(self):
+        device, compute = self._get_device_config()
+        return f"{self.get_name()} on {device.upper()} ({compute})"
 
     def _get_model(self):
         """Lazy-load the Whisper model."""
@@ -116,9 +118,10 @@ class LocalWhisperProvider(TranscriptionProvider):
 class DeepgramProvider(TranscriptionProvider):
     """Cloud transcription using Deepgram API."""
 
-    def __init__(self):
-        self.api_key = os.environ.get("DEEPGRAM_API_KEY", "")
-        self.model = os.environ.get("DEEPGRAM_MODEL", "nova-2")
+    def __init__(self, settings=None):
+        settings = os.environ if settings is None else settings
+        self.api_key = settings.get("DEEPGRAM_API_KEY", "")
+        self.model = settings.get("DEEPGRAM_MODEL", "nova-2")
 
     def get_name(self) -> str:
         return f"Deepgram ({self.model})"
@@ -189,12 +192,13 @@ class DeepgramProvider(TranscriptionProvider):
 class WhisperCppServerProvider(TranscriptionProvider):
     """Transcription via whisper.cpp HTTP server (ggml-org)."""
 
-    def __init__(self):
-        url = os.environ.get("WHISPER_CPP_URL", "").strip()
+    def __init__(self, settings=None):
+        settings = os.environ if settings is None else settings
+        url = settings.get("WHISPER_CPP_URL", "").strip()
         if not url:
             raise ValueError("WHISPER_CPP_URL is not configured. Set it in Settings → Advanced Options.")
         self.server_url = url
-        self.model = os.environ.get("WHISPER_MODEL", "small")
+        self.model = settings.get("WHISPER_MODEL", "small")
 
     def get_name(self) -> str:
         return f"Whisper.cpp (server) - {self.model}"
@@ -214,28 +218,25 @@ class WhisperCppServerProvider(TranscriptionProvider):
         result = response.json()
 
         segments_out = []
-        for seg in result.get("segments", []):
+        if not isinstance(result, dict) or not isinstance(result.get("segments"), list):
+            raise ValueError("Whisper server did not return a valid transcript.")
+        for seg in result["segments"]:
             segments_out.append({"start": float(seg["start"]), "end": float(seg["end"]), "text": seg["text"].strip()})
 
         logger.info(f"whisper.cpp transcription complete: {len(segments_out)} segments")
         return segments_out
 
 
-def get_transcription_provider() -> TranscriptionProvider:
-    """Factory function to get the configured transcription provider."""
-    provider_name = os.environ.get("TRANSCRIPTION_PROVIDER", "local").lower()
-
+def get_transcription_provider(settings=None) -> TranscriptionProvider:
+    """Select the configured backend or fail without processing audio."""
+    settings = os.environ if settings is None else settings
+    provider_name = settings.get("TRANSCRIPTION_PROVIDER", "local").lower()
     if provider_name == "deepgram":
-        api_key = os.environ.get("DEEPGRAM_API_KEY", "")
-        if not api_key:
-            logger.warning("Deepgram selected but no API key configured, falling back to local")
-            return LocalWhisperProvider()
-        return DeepgramProvider()
-    elif provider_name == "whispercpp":
-        url = os.environ.get("WHISPER_CPP_URL", "").strip()
-        if not url:
-            logger.warning("Whisper.cpp selected but no URL configured, falling back to local")
-            return LocalWhisperProvider()
-        return WhisperCppServerProvider()
-    else:
-        return LocalWhisperProvider()
+        if not settings.get("DEEPGRAM_API_KEY", "").strip():
+            raise ValueError("Enter a Deepgram API key in Settings.")
+        return DeepgramProvider(settings)
+    if provider_name == "whispercpp":
+        return WhisperCppServerProvider(settings)
+    if provider_name == "local":
+        return LocalWhisperProvider(settings)
+    raise ValueError("Select a supported transcription backend in Settings.")
