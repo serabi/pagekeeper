@@ -781,10 +781,11 @@ def _test_bookfusion_upload() -> tuple[bool, str]:
 
 
 def _test_libby() -> tuple[bool, str]:
-    client = get_container().libby_client()
+    poller = get_container().libby_sync_client()
+    client = poller.libby_client
     if not client.active_sync_token:
         return False, "Not paired — connect with a setup code first"
-    if client.check_connection():
+    if poller.check_connection():
         state = client.get_sync_state() or {}
         cards = len(state.get("cards") or [])
         return True, f"Connected ({cards} card(s))"

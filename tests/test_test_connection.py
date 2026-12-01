@@ -13,6 +13,7 @@ from src.blueprints.settings_bp import (
     _test_conn_error,
     _test_hardcover,
     _test_kosync,
+    _test_libby,
     _test_storyteller,
     _test_telegram,
 )
@@ -166,3 +167,19 @@ class TestHardcoverConnection(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLibbyConnection(unittest.TestCase):
+    @patch("src.blueprints.settings_bp.get_container")
+    def test_cooldown_skips_shelf_request(self, mock_container):
+        from src.sync_clients.libby_sync_client import LibbySyncClient
+
+        libby = MagicMock(active_sync_token="tok")
+        poller = LibbySyncClient(libby, ebook_parser=MagicMock())
+        poller._retry_after_until = float("inf")
+        mock_container.return_value.libby_sync_client.return_value = poller
+
+        ok, _ = _test_libby()
+
+        assert not ok
+        libby.check_connection.assert_not_called()
