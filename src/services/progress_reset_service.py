@@ -40,23 +40,27 @@ class ProgressResetService:
 
         with self._pending_clears_lock:
             self._pending_clears.add(book.id)
-        if not self._sync_lock.acquire(blocking=False):
-            return {"book_id": book_id, "book_title": book.title, "deferred": True}
+            if not self._sync_lock.acquire(blocking=False):
+                return {"book_id": book_id, "book_title": book.title, "deferred": True}
 
         try:
             return self._clear_under_lock(book.id, book_id)
         finally:
-            self._sync_lock.release()
+            self.finish_sync_cycle()
 
-    def process_deferred_clears(self):
-        """Drain queued requests while the sync cycle still holds the lock."""
-        with self._pending_clears_lock:
-            pending = tuple(self._pending_clears)
-        for book_id in pending:
-            try:
-                self._clear_under_lock(book_id, book_id)
-            except Exception:
-                logger.exception("Deferred clear failed for book %s", book_id)
+    def finish_sync_cycle(self):
+        """Drain queued requests and release the sync lock atomically with enqueueing."""
+        while True:
+            with self._pending_clears_lock:
+                pending = tuple(self._pending_clears)
+                if not pending:
+                    self._sync_lock.release()
+                    return
+            for book_id in pending:
+                try:
+                    self._clear_under_lock(book_id, book_id)
+                except Exception:
+                    logger.exception("Deferred clear failed for book %s", book_id)
 
     def _clear_under_lock(self, book_id, requested_ref):
         try:

@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 class HardcoverSyncClient(SyncClient):
     """Push-only SyncClient for Hardcover — receives progress, never sources it."""
 
+    accepts_unaligned_progress = True
+
     def __init__(
         self,
         hardcover_client: HardcoverClient,
