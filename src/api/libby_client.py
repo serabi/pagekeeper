@@ -20,7 +20,8 @@ DEWEY_VERSION = "22.1.0"
 # Chips are bound to the User-Agent they were created with and reader
 # endpoints are gated to tokens minted by real dewey sessions — clone-code
 # chips never get reader access no matter what they present (verified live
-# Aug 2026). We pair by importing the user's browser-session token.
+# Aug 2026). Setup-code pairing reads the shelf; positions need the optional
+# browser-session identity token.
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/133.0.0.0 Safari/537.36"
@@ -66,7 +67,7 @@ class LibbyClient:
 
     Sentry calls use Bearer auth; passport-session hosts authenticate via
     the per-session hash in the URL plus a one-time message handshake, and
-    must NOT receive an Authorization header. See docs/LIBBY.md.
+    must NOT receive an Authorization header. See LIBBY.md.
     """
 
     def __init__(self, database_service=None, env_prefix="LIBBY"):
