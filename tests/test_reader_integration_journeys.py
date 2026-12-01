@@ -283,6 +283,35 @@ def test_whisper_cancel_and_delete_block_late_results(flask_app, db, tmp_path, a
     assert not worker.transcriber._job_cache(f"book-{book.id}").exists()
 
 
+def test_whisper_realign_waits_for_guarded_publish(flask_app, db, tmp_path, audio_pipeline):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    provider.transcribe.return_value = [{"start": 0.25, "end": 1, "text": "First middle audio part"}]
+    book = db.save_book(Book(abs_id="fixture-audio", title="Fixture Book", status="pending", ebook_filename="fixture.epub"))
+    worker, alignment = configure_worker(flask_app, db, tmp_path, make_transcriber, audio)
+    alignment._generate_alignment_map = Mock(return_value=[{"char": 0, "ts": 0.25}, {"char": 30, "ts": 8.25}])
+    flask_app.config["container"].alignment_service = lambda: alignment
+    entered, release = threading.Event(), threading.Event()
+    save = alignment._save_alignment
+
+    def paused_save(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        save(*args, **kwargs)
+
+    alignment._save_alignment = paused_save
+    worker.check_pending_jobs()
+    assert entered.wait(10)
+    request = threading.Thread(target=flask_app.test_client().post, args=(f"/api/realign/{book.id}",))
+    request.start()
+    request.join(0.5)
+    release.set()
+    request.join(10)
+    finish(worker)
+
+    assert not alignment.has_alignment(book.id)
+    assert db.get_book_by_id(book.id).status == "pending"
+
+
 def test_whisper_settings_sample_uses_draft_and_rejects_incomplete_save(flask_app, monkeypatch):
     import wave
 
