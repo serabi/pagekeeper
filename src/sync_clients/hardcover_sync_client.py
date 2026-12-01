@@ -228,6 +228,13 @@ class HardcoverSyncClient(SyncClient):
             else:
                 return SyncResult(None, False)
 
+        live_read = None
+        if request.from_libby:
+            checked = self._libby_read(ub, edition_id, total_pages, "pages")
+            if checked is None:
+                return SyncResult(None, False)
+            live_read, edition_id, total_pages = checked
+
         if total_pages <= 0:
             page_num = 0
         elif percentage <= 0:
@@ -235,11 +242,9 @@ class HardcoverSyncClient(SyncClient):
         else:
             page_num = max(1, min(int(total_pages * percentage), total_pages))
 
-        live_read = None
         if request.from_libby:
             page_num = min(page_num, total_pages - 1)
-            live_read = self._libby_read(ub, edition_id, "progress_pages", page_num)
-            if live_read is None:
+            if page_num <= (live_read.get("progress_pages") or 0):
                 return SyncResult(None, False)
         is_finished = percentage > PROGRESS_COMPLETE_THRESHOLD or (total_pages > 0 and page_num == total_pages)
         if is_finished and total_pages > 0:
@@ -289,16 +294,24 @@ class HardcoverSyncClient(SyncClient):
             logger.error(f"Failed to update Hardcover progress: {e}")
             return SyncResult(None, False)
 
-    def _libby_read(self, ub, edition_id, unit, target):
-        """Return the live read when a Libby write would move it forward in the same units, else None."""
+    def _libby_read(self, ub, edition_id, size, size_key):
+        """Return the live read with the edition id and size a Libby write must use, or None if unverifiable."""
         read = self.hardcover_client.get_latest_read(ub["id"])
         if read is None or read.get("finished_at"):
             return None
-        other_unit = "progress_seconds" if unit == "progress_pages" else "progress_pages"
-        current = read.get(unit)
-        if read.get(other_unit) or (current and read.get("edition_id") != (int(edition_id) if edition_id else None)):
+        unit = "progress_pages" if size_key == "pages" else "progress_seconds"
+        other_unit = "progress_seconds" if size_key == "pages" else "progress_pages"
+        if read.get(other_unit):
             return None
-        return read if target > (current or 0) else None
+        if not read.get(unit):
+            return read, edition_id, size
+        live_edition = read.get("edition_id")
+        if not live_edition:
+            return None
+        if edition_id and live_edition == int(edition_id):
+            return read, edition_id, size
+        live_size = (read.get("edition") or {}).get(size_key)
+        return (read, live_edition, live_size) if live_size and live_size > 0 else None
 
     def _update_audiobook_progress(
         self, book, hardcover_details, ub, percentage, audio_seconds, edition_id=None, from_libby=False
@@ -307,8 +320,11 @@ class HardcoverSyncClient(SyncClient):
         edition_id = edition_id or hardcover_details.hardcover_edition_id
         live_read = None
         if from_libby:
-            live_read = self._libby_read(ub, edition_id, "progress_seconds", int(audio_seconds * percentage))
-            if live_read is None:
+            checked = self._libby_read(ub, edition_id, audio_seconds, "audio_seconds")
+            if checked is None:
+                return SyncResult(None, False)
+            live_read, edition_id, audio_seconds = checked
+            if int(audio_seconds * percentage) <= (live_read.get("progress_seconds") or 0):
                 return SyncResult(None, False)
         is_finished = percentage > PROGRESS_COMPLETE_THRESHOLD
         current_status = ub.get("status_id") or hardcover_details.hardcover_status_id or HC_WANT_TO_READ
