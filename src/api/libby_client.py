@@ -468,12 +468,19 @@ class LibbyClient:
             )
         return loans
 
-    def get_holds(self) -> list[dict]:
-        """Return holds from the last sync state (TBR review queue feed)."""
+    def get_holds(self) -> list[dict] | None:
+        """Return holds from the last sync state (TBR review queue feed), or None when unreadable."""
         state = self.get_sync_state()
         if not state:
-            return []
-        return [h for h in state.get("holds") or [] if isinstance(h, dict)]
+            return None
+        holds = state.get("holds") or []
+        if not isinstance(holds, list) or not all(
+            isinstance(h, dict) and h.get("cardId") is not None and h.get("id") is not None and h.get("title")
+            for h in holds
+        ):
+            logger.warning("Libby: /chip/sync returned an unexpected holds shape")
+            return None
+        return holds
 
     @staticmethod
     def _media_type_path(media_type: str | None) -> str:

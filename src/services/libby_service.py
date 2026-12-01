@@ -128,11 +128,11 @@ class LibbyService:
 
     def sync_hold_suggestions(self):
         holds = self.libby.get_holds()
+        if holds is None:
+            return
         live = set()
         with self.db.get_session() as session:
             for hold in holds:
-                if hold.get("cardId") is None or hold.get("id") is None or not hold.get("title"):
-                    continue
                 source_id = f"hold:{hold['cardId']}:{hold['id']}"
                 live.add(source_id)
                 self._queue_suggestion(session, "libby_hold", source_id, hold["title"], hold.get("firstCreatorName"))
