@@ -5,8 +5,10 @@ import re
 import threading
 import time
 import traceback
+from collections import Counter
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 
 from src.api.grimmory_client import GRIMMORY_AUDIO_BOOK_TYPES
@@ -86,7 +88,9 @@ class SuggestionService:
     def _suggestions_disabled(self) -> bool:
         return os.environ.get("SUGGESTIONS_ENABLED", "true").lower() != "true"
 
-    def _normalize_title(self, title: str | None) -> str:
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _normalize_title(title: str | None) -> str:
         if not title:
             return ""
         title = clean_book_title(title)
@@ -95,14 +99,40 @@ class SuggestionService:
         title = re.sub(r"[^\w\s]", " ", title.lower())
         return " ".join(title.split())
 
-    def _normalize_author(self, author: str | None) -> str:
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _normalize_author(author: str | None) -> str:
         if not author:
             return ""
         author = re.sub(r"[^\w\s,]", " ", author.lower())
         return " ".join(author.split())
 
-    def _extract_title_numbers(self, normalized_title: str) -> set[str]:
-        return {token for token in normalized_title.split() if token.isdigit()}
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _title_characters(title: str) -> Counter:
+        return Counter(title)
+
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _extract_title_numbers(normalized_title: str) -> frozenset[str]:
+        return frozenset(token for token in normalized_title.split() if token.isdigit())
+
+    def _can_reach_candidate_cutoff(self, source_title, source_author, title, author, priority):
+        if not source_title or not title:
+            return priority >= _MIN_CANDIDATE_SCORE
+        if source_title in title or title in source_title:
+            return True
+
+        # SequenceMatcher cannot match more than the shared character count.
+        source_characters = self._title_characters(source_title)
+        candidate_characters = self._title_characters(title)
+        shared = sum(min(count, candidate_characters[char]) for char, count in source_characters.items())
+        ceiling = 2 * shared / (len(source_title) + len(title))
+        if source_author and author:
+            ceiling = ceiling * _TITLE_WEIGHT + _AUTHOR_WEIGHT
+        if self._extract_title_numbers(source_title) != self._extract_title_numbers(title):
+            ceiling -= _SERIES_NUMBER_PENALTY
+        return max(0.0, ceiling) + priority + 1e-12 >= _MIN_CANDIDATE_SCORE
 
     def _compute_match_score(
         self, source_title: str, source_author: str, candidate_title: str, candidate_author: str
@@ -450,19 +480,24 @@ class SuggestionService:
         source_media_format: str | None = None,
     ) -> list[dict]:
         ranked = []
+        normalized_source_title = self._normalize_title(source_title)
+        normalized_source_author = self._normalize_author(source_author)
         for candidate in candidates:
             candidate_format = candidate.get("media_format")
             if source_media_format and (
                 candidate_format not in {"audiobook", "ebook"} or candidate_format == source_media_format
             ):
                 continue
-            score, evidence = self._compute_match_score(
-                source_title,
-                source_author,
-                candidate.get("title") or candidate.get("filename") or "",
-                candidate.get("author") or "",
-            )
-            score += self.SOURCE_PRIORITY.get(candidate.get("source_family", ""), 0.0)
+            title = candidate.get("title") or candidate.get("filename") or ""
+            author = candidate.get("author") or ""
+            priority = self.SOURCE_PRIORITY.get(candidate.get("source_family", ""), 0.0)
+            if not self._can_reach_candidate_cutoff(
+                normalized_source_title, normalized_source_author,
+                self._normalize_title(title), self._normalize_author(author), priority,
+            ):
+                continue
+            score, evidence = self._compute_match_score(source_title, source_author, title, author)
+            score += priority
             if score < _MIN_CANDIDATE_SCORE:
                 continue
 

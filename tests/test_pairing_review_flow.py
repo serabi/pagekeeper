@@ -57,6 +57,18 @@ def review_setup(mock_container, monkeypatch):
         "src.blueprints.matching_bp.get_kosync_id_for_ebook",
         lambda filename, *args, **kwargs: "hash-exact" if filename in {"exact.epub", "same.epub"} else None,
     )
+    grimmory = Mock()
+    grimmory.book_file_source_id.side_effect = lambda book: book["source_id"]
+
+    def find_grimmory_file(filename, source_id=None):
+        if source_id not in ("2:44:441", "default:44:441"):
+            return None, None
+        return {
+            "id": "44", "bookFileId": "441", "source_id": source_id,
+            "fileName": "exact.epub", "title": "Exact Book",
+        }, grimmory
+
+    monkeypatch.setattr("src.blueprints.matching_bp.find_in_grimmory", find_grimmory_file)
     return db
 
 

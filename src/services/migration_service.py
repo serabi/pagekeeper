@@ -85,18 +85,22 @@ class MigrationService:
             return
 
         try:
-            books = json.loads(cache_file.read_text(encoding="utf-8")).get("books", {})
+            books = json.loads(cache_file.read_text(encoding="utf-8"))["books"]
             archive = cache_file.with_suffix(".json.bak")
             if archive.exists():
                 raise FileExistsError(f"Legacy cache archive already exists: {archive}")
             with self.database_service.get_session() as session:
                 for filename, info in books.items():
-                    filename = filename.lower()
-                    if session.query(GrimmoryBook).filter_by(filename=filename).first():
+                    if not isinstance(info, dict):
+                        raise ValueError(f"Invalid legacy cache entry: {filename}")
+                    if session.query(GrimmoryBook).filter_by(
+                        server_id="default", filename=filename.lower()
+                    ).first():
                         continue
                     session.add(GrimmoryBook(
-                        filename=filename, title=info.get("title"),
+                        filename=filename.lower(), title=info.get("title"),
                         authors=info.get("authors"), raw_metadata=json.dumps(info),
+                        server_id="default",
                     ))
                 session.flush()
             cache_file.rename(archive)

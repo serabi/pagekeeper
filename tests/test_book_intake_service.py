@@ -587,7 +587,9 @@ def test_map_audiobook_ebook_persists_and_resolves_qualified_grimmory_identity()
     )
 
     assert result.error is None
-    service.find_in_grimmory.assert_called_once_with("same.epub", "2:22")
+    service.find_in_grimmory.assert_has_calls([
+        call("same.epub", "2:22"), call("same.epub", "2:same.epub"),
+    ])
     service.get_kosync_id_for_ebook.assert_called_once_with("same.epub", "22", bl_client=bl_client)
     assert (doc.source, doc.grimmory_id) == ("grimmory", "2:22")
     db.resolve_detected_book.assert_any_call("2:same.epub", source="grimmory")
