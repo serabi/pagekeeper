@@ -256,8 +256,11 @@ class LibbySyncClient(SyncClient):
     ) -> ServiceState | None:
         if not self.is_configured():
             return None
-        context = bulk_context if bulk_context is not None else self.fetch_bulk_state()
         keys = self.libby_service.loan_keys(book.id) if self.libby_service is not None else [book.libby_psn_key]
+        if not any(keys):
+            return None
+        # Targeted syncs read the last poll instead of polling Libby inside the state-fetch timeout.
+        context = bulk_context if bulk_context is not None else self._positions
         positions = [(context or {}).get(key) for key in keys]
         data = next((position for position in positions if position and position.get("pct") is not None), None)
         if data is None:

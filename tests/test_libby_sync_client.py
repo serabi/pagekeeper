@@ -161,18 +161,16 @@ class TestServiceState:
         book = Book(title="Linked", libby_psn_key="a-b")
         assert client.get_service_state(book, None, bulk_context={"other-c": {}}) is None
 
-    def test_targeted_fetch_without_bulk_context(self, client, mock_libby):
-        mock_libby.get_active_loans.return_value = [make_loan("65497484-8209392")]
-        mock_libby.get_legacy_position.return_value = {
-            "position": {"percentageOfBook": 0.7706},
-            "statistics": {"readingTime": 43491},
-        }
+    def test_targeted_sync_reads_cached_positions_without_polling(self, client, mock_libby):
+        client._positions = {"65497484-8209392": {"pct": 0.7706, "reading_time": 43491}}
         book = Book(title="Lost Metal", libby_psn_key="65497484-8209392")
 
         service_state = client.get_service_state(book, None)
 
         assert service_state is not None
         assert service_state.current["pct"] == 0.7706
+        assert client.get_service_state(Book(title="No loan"), None) is None
+        mock_libby.get_active_loans.assert_not_called()
 
 
 class TestReadOnly:
