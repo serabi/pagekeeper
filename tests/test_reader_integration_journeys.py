@@ -108,7 +108,10 @@ def test_libby_pair_match_progress_return_and_reconnect(flask_app, db, monkeypat
                      if "Unmatched Fixture" in control.find_parent("li").text)
         assert match and "Ebook Fixture" in match.find_parent("form").text
         action = match.find_parent("form")["action"]
-        assert web.post(action, data={"action": "match", "book_id": ebook.id}).status_code == 302
+        assert web.post(
+            action, data={"action": "match", "book_id": ebook.id},
+            headers={"Origin": "http://localhost", "Sec-Fetch-Site": "same-origin"},
+        ).status_code == 302
         assert b"Change match" in web.get("/suggestions").data
         hold = inbox.select_one('button[value=add]').find_parent("form")
         assert web.post(hold["action"], data={"action": "add"}).status_code == 302
@@ -206,6 +209,24 @@ def test_libby_disconnect_forgets_credentials_when_remote_revocation_fails(flask
         assert db.get_setting(key) == ""
     revoke.assert_called_once()
     assert revoke.call_args.kwargs["headers"]["Authorization"] == "Bearer setup-chip"
+
+
+@pytest.mark.parametrize("headers", [
+    {"Origin": "http://other.example"},
+    {"Origin": "null"},
+    {"Sec-Fetch-Site": "cross-site"},
+    {"Sec-Fetch-Site": "same-site"},
+])
+@pytest.mark.parametrize(("route", "form"), [
+    ("/api/cancel-transcription/1", {}),
+    ("/suggestions/libby/1", {"action": "dismiss_hold"}),
+])
+def test_reader_post_rejects_cross_site_request(flask_app, route, form, headers):
+    web = flask_app.test_client()
+    with web.session_transaction() as session:
+        session["is_admin"] = True
+
+    assert web.post(route, data=form, headers=headers).status_code == 403
 
 
 def configure_worker(flask_app, db, tmp_path, make_transcriber, audio):
