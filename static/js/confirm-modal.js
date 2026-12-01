@@ -229,6 +229,7 @@ var PKModal = (function () {
     document.addEventListener('keydown', function (e) {
         if (!_modal || _modal.style.display === 'none') return;
         if (e.key === 'Escape') {
+            e.preventDefault();
             close();
         } else if (e.key === 'Tab') {
             var focusable = _focusableElements();

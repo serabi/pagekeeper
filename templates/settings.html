@@ -687,30 +687,44 @@
                     </div>
 
                     <div class="sub-section">
-                        <label for="libby_setup_code">Libby setup code</label>
-                        <input type="text" id="libby_setup_code" inputmode="numeric" maxlength="8"
-                            autocomplete="off" aria-describedby="libby_code_help">
-                        <p id="libby_code_help" class="help-text">In Libby, open Copy To Another Device and enter the eight-digit Sonos setup code here. This imports your current loans and offers holds for review.</p>
-                        <button type="button" class="btn btn-primary" id="libby_connect_button" onclick="libbyConnect(this)">Connect shelf</button>
-                        <button type="button" class="btn" onclick="libbyRequest(this, '/api/libby/status')">Refresh shelf</button>
-                        <a href="{{ url_for('matching.suggestions') }}">Review loans and holds</a>
-                        <a href="{{ url_for('matching.suggestions', unlinked='1') }}">Review previously unlinked loans</a>
+                        <div class="sub-section-body">
+                            <div class="form-group full-width">
+                                <label for="libby_setup_code">Libby setup code</label>
+                                <input type="text" id="libby_setup_code" inputmode="numeric" maxlength="8"
+                                    autocomplete="off" aria-describedby="libby_code_help">
+                                <p id="libby_code_help" class="help-text">In Libby, open Copy To Another Device and enter the eight-digit Sonos setup code here. This imports your current loans and offers holds for review.</p>
+                                <div class="input-row">
+                                    <button type="button" class="btn btn-primary" id="libby_connect_button" onclick="libbyConnect(this)">Connect shelf</button>
+                                    <button type="button" class="btn" onclick="libbyRequest(this, '/api/libby/status')">Refresh shelf</button>
+                                </div>
+                            </div>
+                            <div class="input-row full-width">
+                                <a href="{{ url_for('matching.suggestions') }}">Review loans and holds</a>
+                                <a href="{{ url_for('matching.suggestions', unlinked='1') }}">Review previously unlinked loans</a>
+                            </div>
 
-                        <details>
-                            <summary>Optional reading progress access</summary>
-                            <p>PageKeeper reads ebook and audiobook percentages and can send them to compatible configured services. It never writes reading positions to Libby.</p>
-                            <label for="libby_identity_token">Browser access token</label>
-                            <input type="password" id="libby_identity_token" autocomplete="off" aria-describedby="libby_token_help">
-                            <p id="libby_token_help" class="help-text">Copy the <code>dewey:sentry.identity</code> value from local storage in your signed-in libbyapp.com browser. Keep this token private.</p>
-                            <button type="button" class="btn" id="libby_token_button" onclick="libbyConnectToken(this)">Save browser access</button>
-                            <button type="button" class="btn" onclick="libbyRequest(this, '/api/libby/positions/remove')">Remove browser access</button>
-                        </details>
-                        <div class="help-text" id="libby_connect_result" role="status" aria-live="polite" aria-atomic="true"></div>
-                        <div class="form-group">
-                            <label for="libby_poll_mins">Poll interval in minutes</label>
-                            <input id="libby_poll_mins" type="number" name="LIBBY_POLL_MINS" min="10" value="{{ get_val('LIBBY_POLL_MINS', '60') }}">
+                            <details class="full-width">
+                                <summary>Optional reading progress access</summary>
+                                <p>PageKeeper reads ebook and audiobook percentages and can send them to compatible configured services. It never writes reading positions to Libby.</p>
+                                <div class="form-group">
+                                    <label for="libby_identity_token">Browser access token</label>
+                                    <input type="password" id="libby_identity_token" autocomplete="off" aria-describedby="libby_token_help">
+                                    <p id="libby_token_help" class="help-text">Copy the <code>dewey:sentry.identity</code> value from local storage in your signed-in libbyapp.com browser. Keep this token private.</p>
+                                    <div class="input-row">
+                                        <button type="button" class="btn" id="libby_token_button" onclick="libbyConnectToken(this)">Save browser access</button>
+                                        <button type="button" class="btn" onclick="libbyRemovePositions(this)">Remove browser access</button>
+                                    </div>
+                                </div>
+                            </details>
+                            <div class="help-text full-width" id="libby_connect_result" role="status" aria-live="polite" aria-atomic="true"></div>
+                            <div class="form-group">
+                                <label for="libby_poll_mins">Poll interval in minutes</label>
+                                <input id="libby_poll_mins" type="number" name="LIBBY_POLL_MINS" min="10" value="{{ get_val('LIBBY_POLL_MINS', '60') }}">
+                            </div>
+                            <div class="input-row full-width">
+                                <button type="button" class="btn btn-danger" onclick="libbyDisconnect(this)">Disconnect Libby</button>
+                            </div>
                         </div>
-                        <button type="button" class="btn btn-danger" onclick="libbyDisconnect(this)">Disconnect Libby</button>
                     </div>
                 </div>
 
