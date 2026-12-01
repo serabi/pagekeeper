@@ -42,6 +42,9 @@ class HardcoverRepository(BaseRepository):
             ],
         )
 
+    def get_hardcover_details_for_books(self, book_ids):
+        return self._get_all(HardcoverDetails, HardcoverDetails.book_id.in_(book_ids)) if book_ids else []
+
     def get_all_hardcover_details(self):
         return self._get_all(HardcoverDetails)
 

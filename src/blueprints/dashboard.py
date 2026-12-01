@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Blueprint, render_template
+from flask import Blueprint, render_template, request
 
 from src.blueprints.helpers import (
     find_grimmory_metadata,
@@ -37,7 +37,29 @@ def index():
     container = get_container()
     database_service = get_database_service()
 
-    books = database_service.get_all_books()
+    filters = {
+        "all": "All Books", "currently_reading": "Currently Reading", "finished": "Finished",
+        "paused": "Paused", "dnf": "Did Not Finish", "audiobook": "Audiobooks", "ebook_only": "Ebooks Only",
+    }
+    sorts = {"title": "Title", "progress": "Progress", "status": "Status",
+             "last_sync": "Last Synced", "finished_date": "Finished Date"}
+    search = request.args.get("q", "").strip()[:200]
+    filter_name = request.args.get("show", "all")
+    if filter_name not in filters:
+        filter_name = "all"
+    sort = request.args.get("sort", "title")
+    if sort not in sorts:
+        sort = "title"
+    direction = request.args.get("direction")
+    if direction not in ("asc", "desc"):
+        direction = "asc" if sort in ("title", "status") else "desc"
+    page = max(1, request.args.get("page", 1, type=int))
+    page_size = 36
+    books, total_books, page = database_service.get_dashboard_page(
+        page=page, page_size=page_size, search=search, filter_name=filter_name, sort=sort, direction=direction,
+    )
+    book_ids = [book.id for book in books]
+    filenames = {name for book in books for name in (book.ebook_filename, book.original_ebook_filename) if name}
 
     # Fire date sync in a background thread so it doesn't block page render.
     # Results will be visible on the next dashboard load.
@@ -81,16 +103,16 @@ def index():
         logger.warning(f"Could not fetch ABS metadata for dashboard enrichment: {e}")
 
     # Fetch all states at once to avoid N+1 queries
-    states_by_book = database_service.get_states_by_book()
+    states_by_book = database_service.get_states_by_book(book_ids)
 
     # Fetch all hardcover details at once
-    all_hardcover = database_service.get_all_hardcover_details()
+    all_hardcover = database_service.get_hardcover_details_for_books(book_ids)
     hardcover_by_book = {h.book_id: h for h in all_hardcover}
 
     # Fetch Grimmory metadata for ebook-only title/author enrichment
     enabled_bl_ids = get_enabled_grimmory_server_ids()
-    grimmory_by_filename = database_service.get_grimmory_by_filename(enabled_server_ids=enabled_bl_ids)
-    grimmory_by_filename_all = database_service.get_grimmory_by_filename()  # unfiltered fallback
+    grimmory_by_filename = database_service.get_grimmory_by_filename(enabled_server_ids=enabled_bl_ids, filenames=filenames)
+    grimmory_by_filename_all = database_service.get_grimmory_by_filename(filenames=filenames)  # unfiltered fallback
 
     integrations = {}
     sync_clients = container.sync_clients()
@@ -111,8 +133,8 @@ def index():
     bf_linked_ids = set()
     bf_highlight_counts = {}
     try:
-        bf_linked_ids = database_service.get_bookfusion_linked_book_ids()
-        bf_highlight_counts = database_service.get_bookfusion_highlight_counts_by_book_id()
+        bf_linked_ids = database_service.get_bookfusion_linked_book_ids(book_ids)
+        bf_highlight_counts = database_service.get_bookfusion_highlight_counts_by_book_id(book_ids)
     except Exception as e:
         logger.warning(f"Could not fetch BookFusion link data: {e}")
 
@@ -120,7 +142,7 @@ def index():
     st_submissions_by_book = {}
     if integrations.get("storyteller"):
         try:
-            st_submissions_by_book = database_service.get_all_storyteller_submissions_latest()
+            st_submissions_by_book = database_service.get_all_storyteller_submissions_latest(book_ids)
         except Exception as e:
             logger.warning(f"Could not fetch Storyteller submissions: {e}")
 
@@ -129,9 +151,7 @@ def index():
     jobs_by_book = database_service.get_latest_jobs_bulk(job_status_book_ids)
 
     mappings = []
-    books_needing_title_save = []
-    total_duration = 0
-    total_listened = 0
+    source_metadata_updates = []
 
     for book in books:
         states = states_by_book.get(book.id, [])
@@ -160,35 +180,21 @@ def index():
             abs_subtitle = _abs_meta.get("subtitle", "") or book.subtitle or ""
             abs_author = _abs_meta.get("author", "") or book.author or ""
 
-        # Enrich title from Grimmory if stored title looks like a filename
+        expected_metadata = {field: getattr(book, field) for field in ("title", "author", "subtitle")}
         enriched_title = book.title
         if bl_meta_enrichment and bl_meta_enrichment.title:
-            stems = set()
-            for fn in (book.ebook_filename, book.original_ebook_filename):
-                if fn:
-                    stems.add(Path(fn).stem)
-            if book.title in stems or book.title in (
-                book.ebook_filename,
-                book.original_ebook_filename,
-            ):
+            filenames = {name for name in (book.ebook_filename, book.original_ebook_filename) if name}
+            if book.title in filenames | {Path(name).stem for name in filenames}:
                 enriched_title = bl_meta_enrichment.title
-                # Persist the improved title so it sticks (batched after loop)
-                book.title = bl_meta_enrichment.title
-                books_needing_title_save.append(book)
 
-        # Opportunistic refresh: cache author/subtitle from live ABS data
-        if book_type != "ebook-only" and book.abs_id in abs_metadata_by_id:
-            _live = abs_metadata_by_id[book.abs_id]
-            _live_author = _live.get("author", "")
-            _live_subtitle = _live.get("subtitle", "")
-            if _live_author and _live_author != book.author:
-                book.author = _live_author
-                if book not in books_needing_title_save:
-                    books_needing_title_save.append(book)
-            if _live_subtitle and _live_subtitle != book.subtitle:
-                book.subtitle = _live_subtitle
-                if book not in books_needing_title_save:
-                    books_needing_title_save.append(book)
+        changes = {
+            field: value for field, value in (
+                ("title", enriched_title), ("author", abs_author if book_type != "ebook-only" else None),
+                ("subtitle", abs_subtitle),
+            ) if value and value != expected_metadata[field]
+        }
+        if changes:
+            source_metadata_updates.append((book.id, expected_metadata, changes))
 
         display_title = book.title_override or enriched_title
         display_author = book.author_override or abs_author
@@ -347,25 +353,10 @@ def index():
         mapping["cover_url"] = covers["cover_url"]
         mapping["placeholder_logo"] = covers["placeholder_logo"]
 
-        duration = mapping.get("duration", 0)
-        progress_pct = mapping.get("unified_progress", 0)
-
-        if duration > 0:
-            total_duration += duration
-            total_listened += (progress_pct / 100.0) * duration
-
         mappings.append(mapping)
 
-    # Batch-save books that had their titles enriched from Grimmory
-    for book in books_needing_title_save:
-        database_service.save_book(book)
-
-    if total_duration > 0:
-        overall_progress = round((total_listened / total_duration) * 100, 1)
-    elif mappings:
-        overall_progress = round(sum(m["unified_progress"] for m in mappings) / len(mappings), 1)
-    else:
-        overall_progress = 0
+    for book_id, expected, changes in source_metadata_updates:
+        database_service.update_source_metadata(book_id, expected=expected, changes=changes)
 
     grimmory_label = os.environ.get("GRIMMORY_LABEL", "Grimmory") or "Grimmory"
 
@@ -420,7 +411,11 @@ def index():
         "index.html",
         mappings=mappings,
         integrations=integrations,
-        progress=overall_progress,
+        dashboard_filters=filters,
+        dashboard_sorts=sorts,
+        dashboard_args={"q": search, "show": filter_name, "sort": sort, "direction": direction},
+        dashboard_page=page,
+        dashboard_pages=max(1, (total_books + page_size - 1) // page_size),
         app_version=APP_VERSION,
         grimmory_label=grimmory_label,
         kosync_unlinked_count=kosync_unlinked_count,

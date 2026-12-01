@@ -140,10 +140,17 @@ def readyz():
 def api_status():
     """Return status of all books from database service"""
     database_service = get_database_service()
-    books = database_service.get_all_books()
-
-    # Bulk-fetch all states to avoid N+1 queries (one per book)
-    all_states = database_service.get_all_states()
+    ids = request.args.get("ids")
+    if ids is None:
+        books = database_service.get_all_books()
+        all_states = database_service.get_all_states()
+    else:
+        parts = ids.split(",") if ids else []
+        if len(parts) > 100 or any(not part.isascii() or not part.isdecimal() or len(part) > 18 for part in parts):
+            return json_error("Invalid visible book IDs", 400)
+        book_ids = {int(part) for part in parts}
+        books = database_service.get_books_by_ids(book_ids)
+        all_states = database_service.get_states_for_books(book_ids)
     states_by_book = {}
     for state in all_states:
         states_by_book.setdefault(state.book_id, []).append(state)
@@ -205,8 +212,7 @@ def api_status():
 def api_processing_status():
     """Return status and progress for all non-active (processing/pending/failed) books."""
     database_service = get_database_service()
-    books = database_service.get_all_books()
-    processing_books = [b for b in books if b.status in ("pending", "processing", "failed_retry_later")]
+    processing_books = database_service.get_books_by_statuses(("pending", "processing", "failed_retry_later"))
     jobs_by_book = database_service.get_latest_jobs_bulk([b.id for b in processing_books])
     result = {}
     for book in processing_books:

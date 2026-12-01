@@ -215,33 +215,25 @@ class BookFusionRepository(BaseRepository):
                 return result
             return None
 
-    def get_bookfusion_linked_book_ids(self):
+    def get_bookfusion_linked_book_ids(self, owner_ids=None):
         with self.get_session() as session:
-            book_ids = {
-                r[0]
-                for r in session.query(BookfusionBook.matched_book_id)
-                .filter(BookfusionBook.matched_book_id.isnot(None))
-                .all()
-            }
-            highlight_ids = {
-                r[0]
-                for r in session.query(BookfusionHighlight.matched_book_id)
-                .filter(BookfusionHighlight.matched_book_id.isnot(None))
-                .distinct()
-                .all()
-            }
-            return book_ids | highlight_ids
+            matches = set()
+            for model in (BookfusionBook, BookfusionHighlight):
+                owner = model.matched_book_id
+                query = session.query(owner).filter(owner.isnot(None))
+                if owner_ids is not None:
+                    query = query.filter(owner.in_(owner_ids))
+                matches.update(row[0] for row in query.distinct())
+            return matches
 
-    def get_bookfusion_highlight_counts_by_book_id(self):
+    def get_bookfusion_highlight_counts_by_book_id(self, owner_ids=None):
         """Return highlight counts keyed by book_id."""
         with self.get_session() as session:
-            rows = (
-                session.query(BookfusionHighlight.matched_book_id, func.count(BookfusionHighlight.id))
-                .filter(BookfusionHighlight.matched_book_id.isnot(None))
-                .group_by(BookfusionHighlight.matched_book_id)
-                .all()
-            )
-            return {book_id: count for book_id, count in rows}
+            owner = BookfusionHighlight.matched_book_id
+            query = session.query(owner, func.count(BookfusionHighlight.id)).filter(owner.isnot(None))
+            if owner_ids is not None:
+                query = query.filter(owner.in_(owner_ids))
+            return dict(query.group_by(owner).all())
 
     def auto_link_by_title(self, book):
         """Auto-link unmatched BookFusion highlights to a book by title similarity."""

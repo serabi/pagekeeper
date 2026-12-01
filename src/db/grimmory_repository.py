@@ -3,6 +3,7 @@
 import json
 import logging
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .base_repository import BaseRepository
@@ -32,6 +33,12 @@ class GrimmoryRepository(BaseRepository):
             GrimmoryBook.remote_book_id == str(book_id),
             GrimmoryBook.remote_file_id == str(file_id),
         )
+
+    def get_grimmory_books_for_filenames(self, filenames):
+        names = {filename.lower() for filename in filenames if filename}
+        if not names:
+            return []
+        return self._get_all(GrimmoryBook, func.lower(GrimmoryBook.filename).in_(names))
 
     def get_all_grimmory_books(self, server_id=None):
         if server_id is None:
