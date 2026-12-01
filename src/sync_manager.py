@@ -11,6 +11,7 @@ from src.db.models import State
 from src.services.alignment_service import AlignmentService, normalize_for_cross_format_comparison
 from src.services.background_job_service import BackgroundJobService
 from src.services.cache_cleanup_service import CacheCleanupService
+from src.services.hardcover_service import PROGRESS_COMPLETE_THRESHOLD
 from src.services.library_service import LibraryService
 from src.services.migration_service import MigrationService
 from src.services.progress_reset_service import ProgressResetService
@@ -41,6 +42,9 @@ if not hasattr(root_logger, "_configured") or not root_logger._configured:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 logger = logging.getLogger(__name__)
+
+# Libby may move progress forward but never far enough to mark a book finished anywhere.
+LIBBY_PROGRESS_CEILING = PROGRESS_COMPLETE_THRESHOLD - 0.001
 
 
 class SyncManager:
@@ -652,6 +656,8 @@ class SyncManager:
         leader, leader_pct = self._determine_leader(config, book, abs_id, title_snip)
         if not leader:
             return
+        if leader == "Libby":
+            leader_pct = min(leader_pct, LIBBY_PROGRESS_CEILING)
 
         # Ensure epub is available locally (download from Grimmory if needed)
         if book.ebook_filename and hasattr(self, "books_dir"):

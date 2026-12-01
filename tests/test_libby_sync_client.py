@@ -43,6 +43,10 @@ def test_reading_counter_formats(raw, expected):
     assert LibbySyncClient._extract_position({"statistics": {"readingTime": raw}}) == (None, expected)
 
 
+def test_boolean_position_is_not_progress():
+    assert LibbySyncClient._extract_position({"position": {"percentageOfBook": True}}) == (None, None)
+
+
 class TestBulkFetch:
     def test_fetch_builds_positions_from_legacy_store(self, client, mock_libby):
         mock_libby.is_configured.return_value = True

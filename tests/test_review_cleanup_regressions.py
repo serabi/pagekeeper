@@ -176,6 +176,28 @@ def test_stale_libby_position_never_lowers_other_services(db):
     }
 
 
+def test_libby_led_sync_never_finishes_a_book(db):
+    book = db.save_book(Book(abs_id="libby-end", title="End", libby_psn_key="card-title", status="active"))
+    db.save_state(State(book_id=book.id, abs_id=book.abs_id, client_name="libby", percentage=0.9))
+    libby_api = Mock()
+    libby_api.is_configured.return_value = True
+    hardcover = Mock(accepts_unaligned_progress=True)
+    hardcover.get_supported_sync_types.return_value = {"audiobook", "ebook"}
+    hardcover.get_service_state.return_value = None
+    hardcover.update_progress.side_effect = lambda _, request: SyncResult(request.locator_result.percentage, True)
+    manager = SyncManager.__new__(SyncManager)
+    manager.database_service = db
+    manager.alignment_service = None
+    manager.ebook_parser = Mock()
+    manager.sync_delta_between_clients = 0.01
+    manager.sync_clients = {"Libby": LibbySyncClient(libby_api, Mock()), "Hardcover": hardcover}
+
+    manager._sync_single_book(book, {"Libby": {"card-title": {"pct": 0.996}}})
+
+    assert 0.9 < hardcover.update_progress.call_args.args[1].locator_result.percentage < 0.99
+    assert ReadingDateService(db, None, None)._is_finished_by_state(book.id) is False
+
+
 def test_legacy_import_resumes_without_overwriting_live_book(db, tmp_path):
     saved = db.save_book(Book(abs_id="already-imported", title="Renamed after import"))
     db.save_state(State(book_id=saved.id, abs_id=saved.abs_id, client_name="abs", percentage=0.8))

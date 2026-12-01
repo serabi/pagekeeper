@@ -220,6 +220,8 @@ class LibbySyncClient(SyncClient):
         except (TypeError, ValueError, OverflowError):
             reading_time = None
         pct = pos.get("percentageOfBook") if isinstance(pos, dict) else None
+        if isinstance(pct, bool):
+            pct = None
         try:
             pct = float(pct)
         except (ValueError, TypeError):

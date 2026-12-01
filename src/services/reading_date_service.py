@@ -269,9 +269,9 @@ class ReadingDateService:
         return stats
 
     def _max_state_progress(self, book_id):
-        """Return the maximum percentage across all sync clients for a book."""
+        """Return the maximum percentage across sync clients that can finish a book (not Libby)."""
         states = self.database_service.get_states_for_book(book_id)
-        percentages = [s.percentage for s in states if s.percentage is not None]
+        percentages = [s.percentage for s in states if s.percentage is not None and s.client_name != "libby"]
         return max(percentages) if percentages else 0.0
 
     def _is_finished_by_state(self, book_id):
