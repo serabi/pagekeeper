@@ -197,6 +197,15 @@ class TestSyncState:
         ):
             assert client.get_sync_state(force=True) is None
 
+    @pytest.mark.parametrize("cards", [[None], [{}], ["c1"]])
+    def test_get_sync_state_rejects_malformed_cards(self, client, cards):
+        body = {"result": "synchronized", "cards": cards, "loans": []}
+        with (
+            patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok"}),
+            patch.object(client.session, "request", return_value=make_response(200, body)),
+        ):
+            assert client.get_active_loans(force=True) is None
+
     def test_get_sync_state_without_token_returns_none(self, client):
         with patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": ""}):
             assert client.get_sync_state(force=True) is None
