@@ -268,6 +268,8 @@ class AudioTranscriber:
             try:
                 while process.poll() is None:
                     check_current()
+                    # A small compressed file can decode to far more audio than its size suggests.
+                    self._ensure_space(Path(arguments[-1]).parent)
                     if time.monotonic() >= deadline:
                         raise subprocess.TimeoutExpired(command, timeout)
                     try:
