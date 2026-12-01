@@ -111,7 +111,9 @@ class HardcoverSyncClient(SyncClient):
 
     # ── HC Status Transitions During Progress Push ────────────────────
 
-    def _handle_status_transition(self, book, hardcover_details, current_status, percentage, is_finished):
+    def _handle_status_transition(
+        self, book, hardcover_details, current_status, percentage, is_finished, edition_id=None
+    ):
         """Handle Hardcover-side status transitions based on progress."""
         new_status = current_status
 
@@ -121,7 +123,7 @@ class HardcoverSyncClient(SyncClient):
             new_status = HC_CURRENTLY_READING
 
         if new_status != current_status:
-            edition_id = self.select_edition_id(book, hardcover_details)
+            edition_id = edition_id or self.select_edition_id(book, hardcover_details)
             try:
                 self.hardcover_client.update_status(
                     int(hardcover_details.hardcover_book_id),
@@ -252,7 +254,12 @@ class HardcoverSyncClient(SyncClient):
         current_status = ub.get("status_id") or hardcover_details.hardcover_status_id or HC_WANT_TO_READ
 
         current_status = self._handle_status_transition(
-            book, hardcover_details, current_status, percentage, is_finished
+            book,
+            hardcover_details,
+            current_status,
+            percentage,
+            is_finished,
+            edition_id if request.from_libby else None,
         )
 
         try:
@@ -308,9 +315,9 @@ class HardcoverSyncClient(SyncClient):
         live_edition = read.get("edition_id")
         if not live_edition:
             return None
-        if edition_id and live_edition == int(edition_id):
-            return read, edition_id, size
         live_size = (read.get("edition") or {}).get(size_key)
+        if edition_id and live_edition == int(edition_id):
+            return read, edition_id, live_size if live_size and live_size > 0 else size
         return (read, live_edition, live_size) if live_size and live_size > 0 else None
 
     def _update_audiobook_progress(
@@ -330,7 +337,7 @@ class HardcoverSyncClient(SyncClient):
         current_status = ub.get("status_id") or hardcover_details.hardcover_status_id or HC_WANT_TO_READ
 
         current_status = self._handle_status_transition(
-            book, hardcover_details, current_status, percentage, is_finished
+            book, hardcover_details, current_status, percentage, is_finished, edition_id if from_libby else None
         )
 
         try:
