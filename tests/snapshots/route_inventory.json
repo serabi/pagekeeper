@@ -272,6 +272,23 @@
     "kind": "api"
   },
   {
+    "rule": "/api/libby/positions/remove",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "settings_page.libby_remove_positions",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/libby/status",
+    "methods": [
+      "GET",
+      "POST"
+    ],
+    "endpoint": "settings_page.libby_status",
+    "kind": "api"
+  },
+  {
     "rule": "/api/libby/tbr/dismiss",
     "methods": [
       "POST"
@@ -897,6 +914,14 @@
       "GET"
     ],
     "endpoint": "matching.suggestions",
+    "kind": "page"
+  },
+  {
+    "rule": "/suggestions/libby/<int:suggestion_id>",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "matching.review_libby_suggestion",
     "kind": "page"
   },
   {

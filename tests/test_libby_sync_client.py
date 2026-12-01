@@ -1,4 +1,5 @@
 import os
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,7 +11,9 @@ from src.sync_clients.libby_sync_client import LibbySyncClient
 
 @pytest.fixture
 def mock_libby():
-    return MagicMock(spec=LibbyClient)
+    client = MagicMock(spec=LibbyClient)
+    client.retry_after_seconds = 0
+    return client
 
 
 @pytest.fixture
@@ -109,15 +112,15 @@ class TestBulkFetch:
         mock_libby.poll_mins = 60
         mock_libby.get_active_loans.return_value = None  # sync failed
 
-        for _ in range(5):
-            client.fetch_bulk_state()
+        start = time.time()
+        for cycle in range(5):
+            with patch("src.sync_clients.libby_sync_client.time.time", return_value=start + cycle * 1800):
+                client.fetch_bulk_state()
 
         assert client.auto_disabled is True
         assert client.is_configured() is False
 
     def test_auto_disable_recovers_after_cooldown(self, client, mock_libby):
-        import time
-
         mock_libby.poll_mins = 60
         mock_libby.get_active_loans.return_value = None
         mock_libby.is_configured.return_value = True

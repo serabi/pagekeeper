@@ -232,7 +232,7 @@ def api_processing_status():
 def get_suggestions():
     database_service = get_database_service()
     suggestions = database_service.get_all_actionable_suggestions()
-    return jsonify([serialize_suggestion(s) for s in suggestions if s.matches])
+    return jsonify([serialize_suggestion(s) for s in suggestions if s.source not in {"libby_loan", "libby_hold"} and s.matches])
 
 
 @api_bp.route("/api/suggestions/rescan", methods=["POST"])
@@ -261,7 +261,7 @@ def libby_tbr_merge():
     service = getattr(container, "libby_service", None)
     if service is None:
         return jsonify({"success": False, "detail": "Libby service unavailable"}), 400
-    merged = service.merge_tbr_items(ids)
+    merged = service().merge_tbr_items(ids)
     return jsonify({"success": True, "merged": merged})
 
 
@@ -274,7 +274,7 @@ def libby_tbr_dismiss():
     service = getattr(container, "libby_service", None)
     if service is None:
         return jsonify({"success": False, "detail": "Libby service unavailable"}), 400
-    dismissed = service.dismiss_tbr_items(ids)
+    dismissed = service().dismiss_tbr_items(ids)
     return jsonify({"success": True, "dismissed": dismissed})
 
 

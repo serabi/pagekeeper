@@ -157,7 +157,7 @@ class SyncManager:
     def _setup_sync_clients(self, clients: dict[str, SyncClient]):
         self.sync_clients = {}
         for name, client in clients.items():
-            if client.is_configured():
+            if name == "Libby" or client.is_configured():
                 self.sync_clients[name] = client
                 logger.info(f"Sync client enabled: '{name}'")
             else:
@@ -483,8 +483,8 @@ class SyncManager:
             for client_name, client in self.sync_clients.items():
                 try:
                     bulk_data = client.fetch_bulk_state()
-                    if bulk_data:
-                        bulk_states_per_client[client_name] = bulk_data
+                    if bulk_data or client_name == "Libby":
+                        bulk_states_per_client[client_name] = bulk_data or {}
                         logger.debug(f"Pre-fetched bulk state for {client_name}")
                 except Exception as e:
                     logger.warning(f"Failed to pre-fetch bulk state for {client_name}: {sanitize_exception(e)}")
@@ -519,7 +519,7 @@ class SyncManager:
             name: client for name, client in self.sync_clients.items() if sync_type in client.get_supported_sync_types()
         }
         if is_audio_only:
-            audio_only_clients = {"ABS", "Hardcover"}
+            audio_only_clients = {"ABS", "Hardcover", "Libby"}
             source_id = getattr(book, "grimmory_audio_source_id", None)
             source_parts = str(source_id).split(":") if source_id else []
             if len(source_parts) == 3:
@@ -682,7 +682,7 @@ class SyncManager:
         # Update all other clients and store results
         results: dict[str, SyncResult] = {}
         for client_name, client_state in config.items():
-            if client_name == leader:
+            if client_name in (leader, "Libby"):
                 continue
             if client_name == "ABS" and hasattr(book, "sync_mode") and book.sync_mode == "ebook_only":
                 continue
@@ -699,7 +699,7 @@ class SyncManager:
 
         # Push to push-only clients (configured but didn't report state)
         for client_name, client in active_clients.items():
-            if client_name in config or client_name == leader:
+            if client_name in config or client_name in (leader, "Libby"):
                 continue
             if not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True:
                 continue

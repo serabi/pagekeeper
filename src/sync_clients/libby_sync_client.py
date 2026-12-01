@@ -1,6 +1,9 @@
 import logging
+import math
 import os
+import threading
 import time
+from datetime import UTC, datetime
 
 from src.api.libby_client import LibbyClient
 from src.db.models import Book, State
@@ -39,7 +42,13 @@ class LibbySyncClient(SyncClient):
         self._positions: dict[str, dict] = {}
         # psn_key -> passport response (re-issued near expiry)
         self._passport_cache: dict[str, tuple[dict, float]] = {}
-        self._last_fetch = 0.0
+        self._lock = threading.RLock()
+        self._last_fetch = None
+        self.shelf_status = "Shelf status has not been checked since PageKeeper started."
+        self.position_status = "No reading progress refresh attempted."
+        self.last_shelf_success = None
+        self.last_position_success = None
+        self.loan_count = None
         self._consecutive_failures = 0
         self._disabled_until = 0.0
         self._retry_after_until = 0.0
@@ -70,53 +79,97 @@ class LibbySyncClient(SyncClient):
 
     # ── Bulk fetch ─────────────────────────────────────────────────
 
-    def fetch_bulk_state(self) -> dict | None:
-        """Refresh positions for all active loans (throttled).
+    def status(self):
+        return {
+            "shelf": self.shelf_status,
+            "positions": self.position_status,
+            "last_shelf_success": self.last_shelf_success,
+            "loan_count": self.loan_count,
+            "last_position_success": self.last_position_success,
+        }
 
-        Returns {psn_key: {"pct": float, "reading_time": int|None}} or the
-        cached copy when the poll interval hasn't elapsed."""
+    def refresh_connection(self, change):
+        with self._lock:
+            result = change()
+            if not result.get("success"):
+                return result
+            self._last_fetch = None
+            self._positions.clear()
+            self._passport_cache.clear()
+            self._disabled_until = 0
+            self._retry_after_until = 0
+            self._consecutive_failures = 0
+            self.shelf_status = "Shelf connection is off."
+            self.position_status = "Reading progress access is off."
+            self.fetch_bulk_state()
+            return result
+
+    def fetch_bulk_state(self) -> dict | None:
+        """Poll one shelf snapshot per interval, including empty shelves."""
+        with self._lock:
+            return self._fetch_bulk_state()
+
+    def _fetch_bulk_state(self):
         now = time.time()
         if not self.is_configured():
             return None
         if now < self._retry_after_until:
-            logger.debug("Libby: honoring Retry-After; skipping cycle")
-            return dict(self._positions) or None
-
-        poll_secs = self._poll_secs()
-        if self._positions and now - self._last_fetch < max(poll_secs, MIN_FETCH_GAP):
+            return None
+        if self._last_fetch is not None and now - self._last_fetch < max(self._poll_secs(), MIN_FETCH_GAP):
             return dict(self._positions)
 
-        try:
-            loans = self.libby_client.get_active_loans()
-        except Exception as e:
-            loans = None
-            logger.warning("Libby: loan fetch failed: %s", e)
-
+        loans = self.libby_client.get_active_loans(force=True)
         if loans is None:
+            self.shelf_status = "Shelf refresh failed. Existing loans are kept. Check the setup code connection."
+            self.position_status = "Reading progress refresh paused until shelf access recovers."
             self._register_failure()
-            return dict(self._positions) or None
+            return None
 
-        fresh: dict[str, dict] = {}
-        for loan in loans:
-            pct, reading_time = self._read_loan_position(loan)
-            if pct is not None:
-                fresh[loan["psn_key"]] = {"pct": pct, "reading_time": reading_time}
+        fresh = {}
+        self._passport_cache = {loan["psn_key"]: self._passport_cache[loan["psn_key"]] for loan in loans
+                                if loan["psn_key"] in self._passport_cache}
+        can_read = self.libby_client.can_read_positions
+        if can_read:
+            for loan in loans:
+                pct, seconds = self._read_loan_position(loan)
+                if pct is not None or seconds is not None:
+                    fresh[loan["psn_key"]] = {"pct": pct, "reading_time": seconds}
 
-        self._positions = fresh
         self._last_fetch = time.time()
         self._consecutive_failures = 0
-        logger.info("Libby: refreshed %d position(s) from %d active loan(s)", len(fresh), len(loans))
+        self._positions = fresh
+        self.loan_count = len(loans)
+        if not can_read:
+            self.position_status = "Reading progress access is off. Add optional browser access to import it."
+        elif any(position["pct"] is not None for position in fresh.values()):
+            self.last_position_success = datetime.now(UTC).isoformat(timespec="seconds")
+            self.position_status = "Reading progress fetched. PageKeeper can send percentages to compatible services."
+        elif loans:
+            self.position_status = "No reading positions received. If you have read a loan, check or replace browser access."
+        else:
+            self.position_status = "No current loans to check for reading progress."
 
         if self.libby_service is not None:
             try:
-                self.libby_service.refresh(dict(self._positions))
-            except Exception as e:
-                logger.warning("Libby: post-refresh service pass failed: %s", e)
-
-        return dict(self._positions)
+                self.libby_service.refresh(loans, fresh)
+            except Exception:
+                logger.exception("Libby shelf processing failed")
+                self.shelf_status = "Shelf received, but PageKeeper could not update the inbox. Refresh again to retry."
+                return dict(fresh)
+        self.last_shelf_success = datetime.now(UTC).isoformat(timespec="seconds")
+        self.shelf_status = f"Shelf refreshed. {len(loans)} active loan(s)."
+        if self.libby_service is not None:
+            values = {"LIBBY_LAST_SHELF_SUCCESS": self.last_shelf_success}
+            if any(position["pct"] is not None for position in fresh.values()):
+                values["LIBBY_LAST_POSITION_SUCCESS"] = self.last_position_success
+            self.libby_service.db.set_settings(values)
+        return dict(fresh)
 
     def _register_failure(self):
         self._consecutive_failures += 1
+        retry_after = self.libby_client.retry_after_seconds
+        retry_after = retry_after if isinstance(retry_after, (int, float)) else 0
+        self._retry_after_until = time.time() + max(retry_after, MIN_FETCH_GAP * 2 ** (self._consecutive_failures - 1))
         if self._consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
             self._disabled_until = time.time() + AUTO_DISABLE_COOLDOWN_SECS
             self._consecutive_failures = 0
@@ -143,22 +196,27 @@ class LibbySyncClient(SyncClient):
 
         passport = self._get_cached_passport(loan)
         if not passport:
-            return None, None
+            return None, reading_time
         possession = self.libby_client.get_possession(passport["urls"]["possession"])
-        return self._extract_position(possession)
+        pct, possession_reading_time = self._extract_position(possession)
+        return pct, possession_reading_time if possession_reading_time is not None else reading_time
 
     @staticmethod
     def _extract_position(data: dict | None) -> tuple[float | None, int | None]:
         """Pull percentageOfBook + readingTime out of either store's payload."""
-        if not data:
+        if not isinstance(data, dict):
             return None, None
         pos = data.get("position")
         stats = data.get("statistics") or {}
-        reading_time = stats.get("readingTime")
+        reading_time = stats.get("readingTime") if isinstance(stats, dict) else None
         pct = pos.get("percentageOfBook") if isinstance(pos, dict) else None
-        if pct is None:
-            return None, None
-        return float(pct), reading_time
+        try:
+            pct = float(pct)
+        except (ValueError, TypeError):
+            pct = None
+        if pct is not None and (not math.isfinite(pct) or not 0 <= pct <= 1):
+            pct = None
+        return pct, reading_time
 
     def _get_cached_passport(self, loan: dict) -> dict | None:
         psn_key = loan["psn_key"]
@@ -173,7 +231,7 @@ class LibbySyncClient(SyncClient):
         if not self.libby_client.can_read_positions:
             return None
         passport = self.libby_client.get_passport(loan["card_id"], loan["title_id"], loan.get("media_type") or "book")
-        if passport and passport.get("urls"):
+        if isinstance(passport, dict) and isinstance(passport.get("urls"), dict) and passport["urls"].get("possession"):
             self._passport_cache[psn_key] = (passport, time.time())
             return passport
         logger.debug("Libby: no passport for %s", sanitize_log_data(psn_key))
@@ -184,17 +242,13 @@ class LibbySyncClient(SyncClient):
     def get_service_state(
         self, book: Book, prev_state: State | None, title_snip: str = "", bulk_context: dict = None
     ) -> ServiceState | None:
-        psn_key = getattr(book, "libby_psn_key", None)
-        if not psn_key:
+        if not self.is_configured():
             return None
-
-        data = (bulk_context or {}).get(psn_key)
+        context = bulk_context if bulk_context is not None else self.fetch_bulk_state()
+        keys = self.libby_service.loan_keys(book.id) if self.libby_service is not None else [book.libby_psn_key]
+        positions = [(context or {}).get(key) for key in keys]
+        data = next((position for position in positions if position and position.get("pct") is not None), None)
         if data is None:
-            if bulk_context is not None:
-                return None  # bulk provided but this book has no Libby loan
-            data = self._targeted_position(book)
-
-        if not data or data.get("pct") is None:
             return None
 
         pct = data["pct"]
@@ -220,24 +274,3 @@ class LibbySyncClient(SyncClient):
         """Read-only: Libby offers no patron write path we exercise."""
         logger.debug("Libby: read-only client; ignoring progress push for '%s'", sanitize_log_data(book.title))
         return SyncResult(None, False, {})
-
-    # ── Targeted (non-bulk) path ───────────────────────────────────
-
-    def _targeted_position(self, book: Book) -> dict | None:
-        """Fetch a single loan's position for manual per-book syncs.
-        Throttled to MIN_FETCH_GAP to stay rate-safe."""
-        now = time.time()
-        if now < self._last_fetch + MIN_FETCH_GAP:
-            return self._positions.get(book.libby_psn_key)
-
-        loans = {loan["psn_key"]: loan for loan in self.libby_client.get_active_loans()}
-        loan = loans.get(book.libby_psn_key)
-        if not loan:
-            return None
-        pct, reading_time = self._read_loan_position(loan)
-        self._last_fetch = now
-        if pct is None:
-            return None
-        entry = {"pct": pct, "reading_time": reading_time}
-        self._positions[book.libby_psn_key] = entry
-        return entry

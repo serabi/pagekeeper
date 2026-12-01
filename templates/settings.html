@@ -686,85 +686,30 @@
                         <p>Sync reading progress from your Libby (OverDrive) loans, for both ebooks and audiobooks.</p>
                     </div>
 
-                    {% set libby_paired = get_val('LIBBY_IDENTITY_TOKEN') != '' or get_val('LIBBY_SYNC_TOKEN') != '' %}
-                    {% set libby_enabled = get_bool('LIBBY_ENABLED') or (libby_paired and get_val('LIBBY_ENABLED') == '') %}
                     <div class="sub-section">
-                        {{ service_header('accent-dot-libby', 'Libby (OverDrive)', 'LIBBY_ENABLED', libby_enabled, 'libby_body', 'libby') }}
-                        <div id="libby_body" class="sub-section-body {% if not libby_enabled %}collapsed{% endif %}">
-                            {% if not libby_paired %}
-                            <div class="help-text">
-                                Pair Libby with <strong>either</strong> option below.
-                                <strong>Option A (Setup Code)</strong> tracks your library
-                                (loans, holds, &amp; your TBR list). With this method, Libby doesn't allow for
-                                accessing your reading or listening progress.
-                                <strong>Option B (Browser Token)</strong> does everything A does plus
-                                reading/listening progress, but its token expires (~a week).
-                                Pairing both keeps your loans, holds, and TBR syncing even when B expires.
-                            </div>
-                            <div class="form-group full-width">
-                                <label>Option A: Setup Code (loans, holds &amp; TBR tracking)</label>
-                                <input type="text" id="libby_setup_code" inputmode="numeric" maxlength="8"
-                                    placeholder="8-digit code" autocomplete="off">
-                                <div class="help-text">
-                                    In Libby, go to <em>Copy To Another Device</em> and copy the 8-digit code
-                                    shown for Sonos speakers, then paste it here within a few minutes.
-                                </div>
-                            </div>
-                            <div class="form-group full-width">
-                                <button type="button" class="btn btn-primary" onclick="libbyConnect(this)">Connect with Code</button>
-                            </div>
-                            <div class="form-group full-width">
-                                <label>Option B: Browser Token (adds reading-progress sync)</label>
-                                <input type="password" id="libby_identity_token" autocomplete="off"
-                                    placeholder="Paste your Libby identity token">
-                                <div class="help-text settings-help-inline">
-                                    On a desktop browser where you use Libby, open <code>libbyapp.com</code>, press
-                                    <code>F12</code> (DevTools) → Console, and run:
-                                    <code>copy(JSON.parse(localStorage.getItem('dewey:sentry.identity')).value ?? localStorage.getItem('dewey:sentry.identity'))</code>,
-                                    then paste the copied token here. Tokens expire (~a week); PageKeeper will
-                                    flag when reconnection is needed. This token has full read access to your
-                                    Libby account, including positions.
-                                </div>
-                            </div>
-                            <div class="form-group full-width">
-                                <button type="button" class="btn btn-primary" onclick="libbyConnectToken(this)">Connect with Token</button>
-                                <div class="help-text" id="libby_connect_result"></div>
-                            </div>
-                            {% else %}
-                            <div class="form-group full-width">
-                                <div class="help-text settings-help-inline">
-                                    PageKeeper is paired with your Libby account.
-                                    {% if get_val('LIBBY_IDENTITY_TOKEN') != '' %}
-                                    Progress sync is active via browser token.
-                                    {% else %}
-                                    Loans &amp; TBR tracking only; add a browser token to enable progress sync.
-                                    {% endif %}
-                                    Positions are read-only; nothing is ever written back to Libby.
-                                </div>
-                                <button type="button" class="btn btn-danger" onclick="libbyDisconnect(this)">Disconnect</button>
-                                <div class="help-text" id="libby_connect_result"></div>
-                            </div>
-                            {% if get_val('LIBBY_IDENTITY_TOKEN') == '' %}
-                            <div class="form-group full-width">
-                                <label>Add Browser Token (enables progress sync)</label>
-                                <input type="password" id="libby_identity_token" autocomplete="off"
-                                    placeholder="Paste your Libby identity token">
-                                <div class="help-text settings-help-inline">
-                                    Run in your browser console on <code>libbyapp.com</code>:
-                                    <code>copy(JSON.parse(localStorage.getItem('dewey:sentry.identity')).value ?? localStorage.getItem('dewey:sentry.identity'))</code>
-                                </div>
-                            </div>
-                            <div class="form-group full-width">
-                                <button type="button" class="btn btn-primary" onclick="libbyConnectToken(this)">Add Token</button>
-                            </div>
-                            {% endif %}
-                            {% endif %}
-                            <div class="form-group">
-                                <label>Poll Interval (minutes)</label>
-                                <input type="number" name="LIBBY_POLL_MINS" min="10" value="{{ get_val('LIBBY_POLL_MINS', '60') }}">
-                                <div class="help-text">Minimum 10. Libby is polled at most this often; lower values increase request volume.</div>
-                            </div>
+                        <label for="libby_setup_code">Libby setup code</label>
+                        <input type="text" id="libby_setup_code" inputmode="numeric" maxlength="8"
+                            autocomplete="off" aria-describedby="libby_code_help">
+                        <p id="libby_code_help" class="help-text">In Libby, open Copy To Another Device and enter the eight-digit Sonos setup code here. This imports your current loans and offers holds for review.</p>
+                        <button type="button" class="btn btn-primary" id="libby_connect_button" onclick="libbyConnect(this)">Connect shelf</button>
+                        <button type="button" class="btn" onclick="libbyRequest(this, '/api/libby/status')">Refresh shelf</button>
+                        <a href="{{ url_for('matching.suggestions') }}">Review loans and holds</a>
+
+                        <details>
+                            <summary>Optional reading progress access</summary>
+                            <p>PageKeeper reads ebook and audiobook percentages and can send them to compatible configured services. It never writes reading positions to Libby.</p>
+                            <label for="libby_identity_token">Browser access token</label>
+                            <input type="password" id="libby_identity_token" autocomplete="off" aria-describedby="libby_token_help">
+                            <p id="libby_token_help" class="help-text">Copy the <code>dewey:sentry.identity</code> value from local storage in your signed-in libbyapp.com browser. Keep this token private.</p>
+                            <button type="button" class="btn" id="libby_token_button" onclick="libbyConnectToken(this)">Save browser access</button>
+                            <button type="button" class="btn" onclick="libbyRequest(this, '/api/libby/positions/remove')">Remove browser access</button>
+                        </details>
+                        <div class="help-text" id="libby_connect_result" role="status" aria-live="polite" aria-atomic="true"></div>
+                        <div class="form-group">
+                            <label for="libby_poll_mins">Poll interval in minutes</label>
+                            <input id="libby_poll_mins" type="number" name="LIBBY_POLL_MINS" min="10" value="{{ get_val('LIBBY_POLL_MINS', '60') }}">
                         </div>
+                        <button type="button" class="btn btn-danger" onclick="libbyDisconnect(this)">Disconnect Libby</button>
                     </div>
                 </div>
 

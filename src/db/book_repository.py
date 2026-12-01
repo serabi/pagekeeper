@@ -17,6 +17,7 @@ from .models import (
     HardcoverSyncLog,
     Job,
     KosyncDocument,
+    LibbyLoan,
     ReadingJournal,
     State,
     StorytellerSubmission,
@@ -401,6 +402,7 @@ class BookRepository(BaseRepository):
                         synchronize_session=False,
                     )
 
+                    session.query(LibbyLoan).filter_by(book_id=target_book_id).update({"book_id": canonical_book_id})
                     session.delete(target_book)
                     session.flush()
 

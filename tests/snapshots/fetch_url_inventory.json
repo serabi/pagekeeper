@@ -17,6 +17,8 @@
   "/api/kosync/test",
   "/api/libby/connect",
   "/api/libby/disconnect",
+  "/api/libby/positions/remove",
+  "/api/libby/status",
   "/api/logs",
   "/api/logs/hardcover",
   "/api/logs/live",
