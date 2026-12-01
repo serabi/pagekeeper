@@ -96,8 +96,8 @@ function getServiceTestPayload(service) {
     if (service === 'kosync') {
         return {
             server: getInputValue('kosync_external_url'),
-            user: getInputValue('KOSYNC_SERVER_USER') || getInputValue('KOSYNC_USER'),
-            key: getInputValue('kosync_server_key_input') || getInputValue('KOSYNC_KEY')
+            user: getInputValue('KOSYNC_SERVER_USER'),
+            key: getInputValue('kosync_server_key_input')
         };
     }
     return {};

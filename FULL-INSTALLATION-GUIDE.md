@@ -41,7 +41,7 @@ This guide walks you through installing, configuring, and running PageKeeper fro
 - A machine on your local network (Linux, macOS, or Windows with WSL2)
 - (Optional) An NVIDIA GPU with [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for Whisper acceleration (**note:** I do not currently have access to an NVIDIA GPU, so I cannot test this feature thoroughly. If you test it and run into bugs, please let me know!)
 
-> **Security note:** PageKeeper's dashboard currently has no built-in authentication. Do not expose port 4477 to the internet. See [Split-Port Mode](#6-split-port-mode-exposing-kosync) if you need to expose the KoSync API.
+> **Security note:** PageKeeper's dashboard currently has no built-in authentication. Do not expose port 4477 to the internet. See [Split-Port Mode](#6-split-port-mode-exposing-kosync) if you need to expose the KoSync API. Settings writes, connection tests, and logs are available on a direct private-network dashboard. If you put that dashboard behind a reverse proxy, restrict access at the proxy and set `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true` to enable those routes for proxied dashboard users.
 
 ---
 

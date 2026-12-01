@@ -1,10 +1,13 @@
 import logging
 import os
+import re
+import traceback
 import time
 from datetime import datetime
 from functools import wraps
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 
 import requests
 
@@ -182,18 +185,49 @@ def reconcile_telegram_logging():
     return telegram_log_handler
 
 
-# Backwards-compatible alias for the centralized secret-key list.
-_SECRET_ENV_VARS = SECRET_SETTING_KEYS
+_SENSITIVE_QUERY = re.compile(
+    r"([?&](?:[^=&#\s]*(?:token|key|auth|password|signature)[^=&#\s]*|sig)=)[^&#\s\"'<>]+",
+    re.IGNORECASE,
+)
+_URL_USERINFO = re.compile(r"(https?://)[^/\s@]+@", re.IGNORECASE)
+_TELEGRAM_BOT_URL = re.compile(r"(api\.telegram\.org/bot)[^/\s]+", re.IGNORECASE)
+_SECRET_ENV_VARS = SECRET_SETTING_KEYS | {"INTERNAL_SERVICE_TOKEN", "FLASK_SECRET_KEY", "PAGEKEEPER_SETTINGS_ENCRYPTION_KEY"}
+
+
+def redact_log_secrets(message: str) -> str:
+    """Redact URL credentials and known secret values, including URL encodings."""
+    message = _SENSITIVE_QUERY.sub(r"\1***", message)
+    message = _URL_USERINFO.sub(r"\1***@", message)
+    message = _TELEGRAM_BOT_URL.sub(r"\1***", message)
+    secrets = set()
+    for key in _SECRET_ENV_VARS:
+        value = os.environ.get(key)
+        if value:
+            secrets.update((value, quote(value, safe=""), quote_plus(value)))
+    for secret in sorted(secrets, key=len, reverse=True):
+        message = message.replace(secret, "***")
+    return message
+
+
+def install_log_redaction():
+    previous_factory = logging.getLogRecordFactory()
+
+    def redacting_factory(*args, **kwargs):
+        record = previous_factory(*args, **kwargs)
+        record.msg = redact_log_secrets(record.getMessage())
+        record.args = ()
+        if record.exc_info:
+            record.exc_text = redact_log_secrets("".join(traceback.format_exception(*record.exc_info)).rstrip())
+            record.exc_info = None
+        if record.stack_info:
+            record.stack_info = redact_log_secrets(record.stack_info)
+        return record
+
+    logging.setLogRecordFactory(redacting_factory)
 
 
 def sanitize_exception(exc: Exception) -> str:
-    """Return exception message with secret env-var values redacted."""
-    msg = f"{type(exc).__name__}: {exc}"
-    for var in _SECRET_ENV_VARS:
-        val = os.environ.get(var)
-        if val:
-            msg = msg.replace(val, "***")
-    return msg
+    return redact_log_secrets(f"{type(exc).__name__}: {exc}")
 
 
 def sanitize_log_data(data):
@@ -204,6 +238,7 @@ def sanitize_log_data(data):
         s = str(data)
     except Exception:
         return "[unrepresentable]"
+    s = redact_log_secrets(s)
     if len(s) <= 100:
         return s
     return f"{s[:50]}... [truncated] ...{s[-50:]}"
@@ -228,6 +263,7 @@ def time_execution(func):
 
 
 # Global instances - initialize when module is imported (BEFORE main.py)
+install_log_redaction()
 LOG_PATH = setup_file_logging()  # Setup file logging first
 setup_console_logging()  # Setup console logging second
 memory_log_handler = setup_memory_logging()  # Then memory logging
