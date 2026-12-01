@@ -7,6 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
 from .base_repository import BaseRepository
+from .kosync_repository import KoSyncRepository
 from .models import (
     Book,
     BookAlignment,
@@ -268,7 +269,13 @@ class BookRepository(BaseRepository):
             overrides,
         )
 
-    def _migrate_book_data(self, lookup_filters, old_abs_id, new_abs_id, overrides):
+    def attach_audiobook_to_book(self, book_id, expected_abs_id, new_abs_id, overrides):
+        return self._migrate_book_data(
+            [Book.id == book_id, Book.abs_id == expected_abs_id],
+            expected_abs_id, new_abs_id, overrides, preserve_source=True,
+        )
+
+    def _migrate_book_data(self, lookup_filters, old_abs_id, new_abs_id, overrides, *, preserve_source=False):
         with self.get_session() as session:
             try:
                 book = session.query(Book).filter(*lookup_filters).first()
@@ -287,6 +294,8 @@ class BookRepository(BaseRepository):
                 if target_book and target_book_id != canonical_book_id:
                     for attr in _BOOK_MERGE_METADATA_ATTRS:
                         value = getattr(target_book, attr)
+                        if preserve_source and getattr(book, attr) is not None:
+                            continue
                         if attr in _BOOK_MERGE_PRESERVE_IF_EMPTY and not value:
                             continue
                         setattr(book, attr, value)
@@ -378,6 +387,9 @@ class BookRepository(BaseRepository):
                     {KosyncDocument.linked_book_id: canonical_book_id, KosyncDocument.linked_abs_id: new_abs_id},
                     synchronize_session=False,
                 )
+
+                if preserve_source and book.kosync_doc_id:
+                    KoSyncRepository.ensure_book_kosync_document_in_session(session, book)
 
                 logger.info(f"Migrated book identity from '{old_abs_id}' to '{new_abs_id}'")
                 session.flush()

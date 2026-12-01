@@ -177,27 +177,13 @@ class BookIntakeService:
         if not book:
             return IntakeResult(error="Book not found", status_code=404)
 
-        new_book = Book(
-            abs_id=abs_id,
-            title=title,
-            ebook_filename=book.ebook_filename,
-            kosync_doc_id=book.kosync_doc_id,
-            status=book.status or "not_started",
-            duration=duration,
-            sync_mode="audiobook",
-            author=author,
-            subtitle=subtitle,
-            **self._copy_book_merge_metadata(
-                book,
-                {
-                    "storyteller_uuid": book.storyteller_uuid,
-                    "original_ebook_filename": book.original_ebook_filename,
-                },
-            ),
-        )
-        self.database_service.save_book(new_book)
-        ensure_kosync_document(new_book, self.database_service)
-        self._migrate_source_identity(book.abs_id or source_book_id, abs_id)
+        overrides = {"duration": duration, "sync_mode": "audiobook"}
+        overrides.update({key: value for key, value in {
+            "title": title, "author": author, "subtitle": subtitle,
+        }.items() if value is not None})
+        new_book = self.database_service.attach_audiobook_to_book(book.id, book.abs_id, abs_id, overrides)
+        if new_book is None:
+            return IntakeResult(error="The source book changed. Reload it and try again.", status_code=409)
         self.abs_service.add_to_collection(abs_id, self.collection_name)
         self.attempt_hardcover_automatch(self.container, new_book)
         self.database_service.resolve_suggestion(abs_id)
@@ -705,14 +691,6 @@ class BookIntakeService:
                 self.database_service.update_storyteller_submission_status(submission.id, "failed")
         except Exception as e:
             logger.debug("Failed to mark Storyteller submission as failed: %s", e)
-
-    def _migrate_source_identity(self, source_id, target_abs_id):
-        try:
-            self.database_service.migrate_book_data(source_id, target_abs_id)
-            logger.info("Successfully merged %s into %s", source_id, target_abs_id)
-        except Exception as e:
-            logger.error("Failed to merge book data: %s", e)
-            raise
 
     def _add_to_grimmory_shelf(self, bl_client, ebook_filename):
         if not bl_client:

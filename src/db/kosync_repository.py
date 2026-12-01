@@ -2,11 +2,41 @@
 
 from datetime import UTC, datetime
 
+from sqlalchemy import func, or_
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
 from .base_repository import BaseRepository
 from .models import Book, KosyncDocument
 
 
 class KoSyncRepository(BaseRepository):
+    def ensure_kosync_document(self, book):
+        if not book or not book.kosync_doc_id or not book.id:
+            return
+        with self.get_session() as session:
+            self.ensure_book_kosync_document_in_session(session, book)
+
+    @staticmethod
+    def ensure_book_kosync_document_in_session(session, book):
+        stmt = sqlite_insert(KosyncDocument).values(
+            document_hash=book.kosync_doc_id,
+            linked_book_id=book.id,
+            linked_abs_id=book.abs_id,
+            filename=book.ebook_filename,
+        )
+        session.execute(stmt.on_conflict_do_update(
+            index_elements=[KosyncDocument.document_hash],
+            set_={
+                "linked_book_id": book.id,
+                "linked_abs_id": book.abs_id,
+                "filename": func.coalesce(func.nullif(KosyncDocument.filename, ""), book.ebook_filename),
+            },
+            where=or_(
+                KosyncDocument.linked_book_id.is_(None),
+                KosyncDocument.linked_book_id == book.id,
+            ),
+        ))
+
     def get_kosync_document(self, document_hash):
         return self._get_one(KosyncDocument, KosyncDocument.document_hash == document_hash)
 
