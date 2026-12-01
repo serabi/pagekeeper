@@ -2,7 +2,7 @@ import io
 import shutil
 import wave
 from contextlib import contextmanager
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -76,3 +76,16 @@ def test_low_space_stops_before_download(audio_pipeline, monkeypatch):
         make_transcriber().process_audio("book-42", audio)
     assert not downloads
     provider.transcribe.assert_not_called()
+
+
+def test_cancel_during_decode_stops_owned_process(audio_pipeline, monkeypatch, tmp_path):
+    make_transcriber, _, _, _ = audio_pipeline
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.poll.return_value = None
+    monkeypatch.setattr("src.utils.transcriber.subprocess.Popen", lambda *args, **kwargs: process)
+
+    with pytest.raises(TranscriptionInterrupted, match="Cancelled"):
+        make_transcriber()._prepare_chunk(tmp_path / "source", tmp_path / "output", 0, 1,
+                                          Mock(side_effect=TranscriptionInterrupted("Cancelled")))
+    process.kill.assert_called_once()
