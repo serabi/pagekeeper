@@ -170,6 +170,7 @@ class TestSuggestionLogic(unittest.TestCase):
         libby = Mock()
         libby.fetch_bulk_state.return_value = {"card-loan": {"pct": 0.3}}
         libby.get_service_state.return_value = Mock(current={"pct": 0.3})
+        self.mock_db.get_state.return_value = None
         self.manager.sync_clients = {"Libby": libby}
         self.manager.check_for_suggestions = Mock()
         self.mock_db.get_books_by_status.side_effect = lambda status: [book] if status == "not_started" else []
