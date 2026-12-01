@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from src.utils.logging_utils import sanitize_log_data, time_execution
+from src.utils.logging_utils import sanitize_exception, sanitize_log_data, time_execution
 from src.utils.polisher import Polisher
 from src.utils.transcription_providers import get_transcription_provider
 
@@ -421,7 +421,7 @@ class AudioTranscriber:
                     except TranscriptionInterrupted:
                         raise
                     except Exception as exc:
-                        logger.warning("Transcription interrupted at %s (%s)", label, type(exc).__name__)
+                        logger.warning("Transcription interrupted at %s (%s)", label, sanitize_exception(exc))
                         raise TranscriptionInterrupted(f"Transcription interrupted. Retry from {label}.") from None
                     finally:
                         output.unlink(missing_ok=True)

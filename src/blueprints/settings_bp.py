@@ -13,7 +13,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 from src.api.kosync_auth import _is_private_ip
 from src.blueprints.helpers import get_container, get_database_service
 from src.utils.config_loader import PAIRING_ONLY_SETTINGS, load_settings, validate_timezone
-from src.utils.logging_utils import redact_log_secrets
+from src.utils.logging_utils import redact_log_secrets, sanitize_exception
 from src.utils.secret_settings import SECRET_SETTING_KEYS
 from src.version import APP_VERSION, get_update_status
 
@@ -304,7 +304,7 @@ def test_transcription():
             backend.transcribe(sample)
         name = backend.backend_description() if isinstance(backend, LocalWhisperProvider) else backend.get_name()
     except Exception as exc:
-        logger.warning("Transcription test failed (%s)", type(exc).__name__)
+        logger.warning("Transcription test failed (%s)", sanitize_exception(exc))
         return jsonify({"success": False, "detail": "The sample failed. Check the selected backend and try again."}), 502
     return jsonify({"success": True, "detail": f"Sample processed by {name}."})
 
