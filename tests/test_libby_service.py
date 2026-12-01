@@ -55,7 +55,7 @@ def test_same_title_editions_and_two_cards_persist(libby_service):
     assert reread.loan_keys(first.id) == [manual_key]
 
 
-def test_different_author_and_hold_decisions_stay_resolved(libby_service):
+def test_different_author_and_hold_decisions_stay_resolved(libby_service, tmp_path):
     db = libby_service.db
     book = db.save_book(Book(title="The Namesake", author="A Different Author"))
     shelf = [loan("a", "no-isbn")]
@@ -71,12 +71,17 @@ def test_different_author_and_hold_decisions_stay_resolved(libby_service):
     assert libby_service.merge_tbr_items([ids["First Hold"]]) == 1
     assert libby_service.merge_tbr_items([ids["First Hold"]]) == 0
     assert libby_service.dismiss_tbr_items([ids["Second Hold"]]) == 1
-    restarted = LibbyService(db, libby_service.libby, libby_service.thunder)
-    for _ in range(2):
-        restarted.refresh(shelf)
-    assert restarted.review_items()[0] == []
-    assert [item[0] for item in restarted.review_items(include_unlinked=True)[0]] == [ids["The Namesake"]]
-    assert [item.title for item in db.get_tbr_items()] == ["First Hold"]
+    db.db_manager.close()
+    db = DatabaseService(str(tmp_path / "libby.db"))
+    try:
+        restarted = LibbyService(db, libby_service.libby, libby_service.thunder)
+        for _ in range(2):
+            restarted.refresh(shelf)
+        assert restarted.review_items()[0] == []
+        assert [item[0] for item in restarted.review_items(include_unlinked=True)[0]] == [ids["The Namesake"]]
+        assert [item.title for item in db.get_tbr_items()] == ["First Hold"]
+    finally:
+        db.db_manager.close()
 
 
 def test_journal_accumulates_across_restarts_and_ends_once(libby_service):
