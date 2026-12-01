@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import time
 from collections import OrderedDict
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -299,7 +300,7 @@ class AudioTranscriber:
 
     @time_execution
     def process_audio(self, abs_id, audio_urls, full_book_text=None, progress_callback=None,
-                      phase_callback=None, check_current=None) -> list:
+                      phase_callback=None, check_current=None, commit_guard=nullcontext) -> list:
         """Checkpoint each successful chunk and hold the transcript until alignment commits."""
         if not audio_urls:
             raise TranscriptionInterrupted("No audio parts are available. Check the audio source and retry.")
@@ -386,7 +387,8 @@ class AudioTranscriber:
                         raise TranscriptionInterrupted(f"Audio part {index + 1} could not be decoded. Check the source and retry.")
                     part["duration"] = duration
                     chunks = part["chunks"] = [{"duration": planned} for planned in self._plan(duration)]
-                self._write_manifest(path, manifest)
+                with commit_guard():
+                    self._write_manifest(path, manifest)
             offset = 0.0
             for chunk_index, chunk in enumerate(chunks):
                 check_current()
@@ -419,8 +421,8 @@ class AudioTranscriber:
                         raise TranscriptionInterrupted(f"Transcription interrupted. Retry from {label}.") from None
                     finally:
                         output.unlink(missing_ok=True)
-                    check_current()
-                    self._write_manifest(path, manifest)
+                    with commit_guard():
+                        self._write_manifest(path, manifest)
                 transcript.extend(
                     {"start": segment["start"] + cumulative + offset,
                      "end": segment["end"] + cumulative + offset, "text": segment["text"]}
