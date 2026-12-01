@@ -278,10 +278,10 @@ class BackgroundJobService:
         finally:
             with self._job_lock:
                 if attempt is not None:
+                    self._running_book_id = None
                     current = self.database_service.get_book_by_id(book.id)
                     if current is None or current.status in ("transcription_cancelled", "active"):
                         self.transcriber.discard_audio_checkpoint(cache_key)
-                    self._running_book_id = None
 
     def _phase_acquire_epub(self, book, update_progress, commit_guard=nullcontext):
         """Phase 1 (0-10%): Locate or download the EPUB file."""
