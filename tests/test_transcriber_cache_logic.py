@@ -94,6 +94,20 @@ def test_cancel_during_decode_stops_owned_process(audio_pipeline, monkeypatch, t
     process.kill.assert_called_once()
 
 
+def test_chunk_times_reach_ffmpeg_as_plain_decimals(audio_pipeline, monkeypatch, tmp_path):
+    make_transcriber, _, _, _ = audio_pipeline
+    transcriber = make_transcriber()
+    run = Mock()
+    monkeypatch.setattr(transcriber, "_run_ffmpeg", run)
+    monkeypatch.setattr(transcriber, "get_audio_duration", lambda path: 1.0)
+
+    transcriber._prepare_chunk(tmp_path / "source", tmp_path / "output", 1e-05, 6.3e-05, Mock())
+
+    arguments = run.call_args.args[0]
+    assert arguments[:4] == ["-ss", "0.000010", "-i", str(tmp_path / "source")]
+    assert arguments[4:6] == ["-t", "0.000063"]
+
+
 def test_chunks_follow_decoded_length_not_estimate(audio_pipeline, monkeypatch, tmp_path):
     make_transcriber, _, provider, _ = audio_pipeline
     # Noise then a tone with no Xing header: ffprobe estimates about 9 s for 12 s of audio.

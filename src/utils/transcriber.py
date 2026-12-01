@@ -299,7 +299,7 @@ class AudioTranscriber:
     def _prepare_chunk(self, source, output, start, duration, check_current):
         self._ensure_space(source.parent, math.ceil(duration * 32000))
         self._run_ffmpeg(
-            ["-ss", str(start), "-i", str(source), "-t", str(duration), *self.PCM, str(output)], check_current
+            ["-ss", f"{start:.6f}", "-i", str(source), "-t", f"{duration:.6f}", *self.PCM, str(output)], check_current
         )
         # A short chunk would leave a hole and shift every later timestamp.
         if self.get_audio_duration(output) < duration - 0.05:
