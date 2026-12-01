@@ -47,6 +47,12 @@ def test_same_title_editions_and_two_cards_persist(libby_service):
     assert restarted.review_loan(linked[0], first.id)
     assert len(restarted.loan_keys(first.id)) == 2
     assert len(restarted.loan_keys(second.id)) == 1
+    manual_key = next(key for key in restarted.loan_keys(first.id) if key != "c-ambiguous")
+    restarted.refresh([])
+    assert restarted.loan_keys(first.id) == []
+    reread = LibbyService(db, libby_service.libby, libby_service.thunder)
+    reread.refresh([loan(manual_key.split("-")[0], "isbn")])
+    assert reread.loan_keys(first.id) == [manual_key]
 
 
 def test_different_author_and_hold_decisions_stay_resolved(libby_service):
