@@ -39,6 +39,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
 
         self.mock_hardcover_client.is_configured.return_value = True
         self.mock_hardcover_client.update_progress.return_value = {"success": True, "read_id": 101}
+        self.mock_hardcover_client.get_latest_read.return_value = {}
 
         self.hardcover_service = HardcoverService(
             hardcover_client=self.mock_hardcover_client,
@@ -711,6 +712,18 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.mock_hardcover_client.update_status.assert_not_called()
         _, kwargs = self.mock_hardcover_client.update_progress.call_args
         self.assertFalse(kwargs["is_finished"])
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_skips_when_live_hardcover_read_is_ahead(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        self.mock_hardcover_client.get_latest_read.return_value = {"id": 5, "progress_pages": 90}
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        result = self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertFalse(result.success)
+        self.mock_hardcover_client.update_progress.assert_not_called()
+        self.mock_hardcover_client.update_status.assert_not_called()
 
     def test_backfill_ignores_libby_progress(self):
         self._link_page_edition(pages=300)
