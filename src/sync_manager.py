@@ -466,6 +466,25 @@ class SyncManager:
                 continue
             status_machine.promote_not_started(book, pct, container=self.container, source_label="Discovery")
 
+    def _promote_libby_loans(self, libby_positions):
+        """Promote not_started books whose matched Libby loan shows real progress."""
+        with self._pending_clears_lock:
+            pending = set(self._pending_clears)
+        status_machine = StatusMachine(self.database_service)
+        promoted = []
+        for book in self.database_service.get_books_by_status("not_started"):
+            if book.id in pending:
+                continue
+            state = self.sync_clients["Libby"].get_service_state(book, None, bulk_context=libby_positions)
+            if not state:
+                continue
+            result = status_machine.promote_not_started(
+                book, state.current["pct"], container=self.container, source_label="Libby"
+            )
+            if result and result.get("success"):
+                promoted.append(book)
+        return promoted
+
     def _prepare_sync_books(self, target_book_id):
         """Fetch active books, pre-fetch bulk states, and trigger suggestions."""
         active_books = []
@@ -492,6 +511,9 @@ class SyncManager:
                         logger.debug(f"Pre-fetched bulk state for {client_name}")
                 except Exception as e:
                     logger.warning(f"Failed to pre-fetch bulk state for {client_name}: {sanitize_exception(e)}")
+
+            if "Libby" in bulk_states_per_client:
+                active_books += self._promote_libby_loans(bulk_states_per_client["Libby"])
 
             # Check for suggestions (runs even with no active books)
             self.check_for_suggestions(bulk_states_per_client.get("ABS", {}), active_books)

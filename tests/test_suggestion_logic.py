@@ -165,6 +165,20 @@ class TestSuggestionLogic(unittest.TestCase):
         self.assertEqual(book.status, "not_started")
         self.mock_grimmory.get_progress.assert_not_called()
 
+    def test_matched_libby_loan_promotes_not_started_book(self):
+        book = MagicMock(id=11, title="Libby Loan", status="not_started", ebook_filename=None)
+        libby = Mock()
+        libby.fetch_bulk_state.return_value = {"card-loan": {"pct": 0.3}}
+        libby.get_service_state.return_value = Mock(current={"pct": 0.3})
+        self.manager.sync_clients = {"Libby": libby}
+        self.manager.check_for_suggestions = Mock()
+        self.mock_db.get_books_by_status.side_effect = lambda status: [book] if status == "not_started" else []
+
+        active_books, _ = self.manager._prepare_sync_books(None)
+
+        self.assertEqual(book.status, "active")
+        self.assertEqual(active_books, [book])
+
     def test_suggestion_ignored_when_hidden(self):
         """Test that suggestions are NOT created if they were previously hidden."""
         # Setup
