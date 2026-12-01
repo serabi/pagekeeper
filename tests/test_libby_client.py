@@ -191,6 +191,11 @@ class TestSyncState:
         call_kwargs = mock_request.call_args.kwargs
         assert call_kwargs["headers"]["Authorization"] == "Bearer tok"
 
+    @pytest.mark.parametrize("holds", [[{"cardId": "c1", "id": "h1"}], ["junk"], {"cardId": "c1"}])
+    def test_malformed_holds_are_unreadable(self, client, holds):
+        with patch.object(client, "get_sync_state", return_value={"loans": [], "cards": [], "holds": holds}):
+            assert client.get_holds() is None
+
     def test_get_sync_state_failure_returns_none(self, client):
         with (
             patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok"}),

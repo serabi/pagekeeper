@@ -123,3 +123,14 @@ def test_title_and_author_without_isbn_waits_for_review(libby_service):
     assert libby_service.loan_keys(book.id) == []
     items, _ = libby_service.review_items()
     assert [(item[2], item[-1]) for item in items] == [("The Namesake", None)]
+
+
+def test_unreadable_hold_list_keeps_the_inbox(libby_service):
+    hold = {"cardId": "a", "id": "hold-1", "title": "Kept Hold"}
+    libby_service.libby.get_holds.return_value = [hold]
+    libby_service.refresh([])
+
+    libby_service.libby.get_holds.return_value = None
+    libby_service.refresh([])
+
+    assert [item[2] for item in libby_service.review_items()[0]] == ["Kept Hold"]
