@@ -155,3 +155,11 @@ class TestDeepgramProvider(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_whisper_cpp_url_without_scheme_defaults_to_http():
+    from utils.transcription_providers import WhisperCppServerProvider
+
+    provider = WhisperCppServerProvider({"WHISPER_CPP_URL": "whisper.local:8080/inference"})
+
+    assert provider.server_url == "http://whisper.local:8080/inference"

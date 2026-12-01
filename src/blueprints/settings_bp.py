@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 settings_bp = Blueprint("settings_page", __name__)
 
 URL_SETTING_KEYS = {
+    "WHISPER_CPP_URL",
     "ABS_SERVER",
     "GRIMMORY_SERVER",
     "GRIMMORY_2_SERVER",
