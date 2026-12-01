@@ -100,7 +100,8 @@ def dashboard_admin_allowed():
     if request.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}:
         return False
     trusted_proxy = os.environ.get("PAGEKEEPER_TRUST_DASHBOARD_PROXY", "").lower() == "true"
-    forwarded = any(name in request.headers for name in ("Forwarded", "X-Forwarded-For", "X-Real-IP"))
+    forwarded = any(name.lower().startswith("x-forwarded-") for name in request.headers.keys())
+    forwarded = forwarded or "Forwarded" in request.headers or "X-Real-IP" in request.headers
     origin = request.headers.get("Origin")
     expected_origin = request.host_url.rstrip("/")
     if trusted_proxy and request.headers.get("X-Forwarded-Proto") == "https":
@@ -159,12 +160,16 @@ def _request_payload() -> dict:
 
 
 def _origin(url):
-    parsed = urlsplit(_normalize_url_value(url))
-    if not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+    try:
+        parsed = urlsplit(_normalize_url_value(url))
+        if not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+            return None
+        if parsed.scheme not in {"http", "https"}:
+            return None
+        default_port = 443 if parsed.scheme == "https" else 80
+        return parsed.scheme, parsed.hostname, parsed.port if parsed.port is not None else default_port
+    except ValueError:
         return None
-    if parsed.scheme not in {"http", "https"}:
-        return None
-    return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
 
 
 def _request_value(key: str, env_key: str, *, secret: bool = False, normalize_url: bool = False,
@@ -274,11 +279,8 @@ def settings():
             if url_key not in request.form:
                 continue
             posted_url = request.form[url_key].strip()
-            try:
-                posted_origin = _origin(posted_url)
-                old_origin = _origin(os.environ.get(url_key, ""))
-            except ValueError:
-                posted_origin = old_origin = None
+            posted_origin = _origin(posted_url)
+            old_origin = _origin(os.environ.get(url_key, ""))
             if posted_url and not posted_origin:
                 return _render_settings(message="Enter a valid HTTP or HTTPS service URL.", is_error=True, status=400)
             if posted_origin and posted_origin != old_origin:
