@@ -582,7 +582,7 @@ function showLibbyStatus(data) {
         ? 'Last successful shelf refresh: ' + new Date(data.last_shelf_success).toLocaleString() + '.'
         : 'No successful shelf refresh recorded.';
     result.textContent = data.success
-        ? [data.enabled ? data.shelf : 'Shelf connection is off. Connect with a setup code.',
+        ? [data.detail, data.enabled ? data.shelf : 'Shelf connection is off. Connect with a setup code.',
             data.positions, last, data.last_position_success
                 ? 'Last successful progress refresh: ' + new Date(data.last_position_success).toLocaleString() + '.'
                 : ''].filter(Boolean).join(' ')
@@ -614,7 +614,7 @@ async function libbyRequest(btn, url, data, input) {
 function libbyDisconnect(btn) {
     PKModal.confirm({
         title: 'Disconnect Libby',
-        message: 'PageKeeper will revoke its setup-code connection and forget optional browser access on this server.',
+        message: 'PageKeeper will forget the saved credentials and ask Libby to revoke its setup-code connection.',
         confirmLabel: 'Disconnect',
         confirmClass: 'btn btn-danger',
         onConfirm: function() { libbyRequest(btn, '/api/libby/disconnect'); }
