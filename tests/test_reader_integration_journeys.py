@@ -379,6 +379,40 @@ def test_whisper_cancel_cannot_ack_after_rerun_publishes(flask_app, db, tmp_path
     assert db.get_book_by_id(book.id).status == "active"
 
 
+def test_storyteller_cancel_before_publish_keeps_earlier_map(flask_app, db, tmp_path, audio_pipeline, monkeypatch):
+    monkeypatch.setenv("STORYTELLER_ASSETS_DIR", str(tmp_path))
+    make_transcriber, audio, _, _ = audio_pipeline
+    book = db.save_book(Book(
+        abs_id="fixture-audio", title="Fixture Book", status="pending", ebook_filename="fixture.epub", storyteller_uuid="st-1",
+    ))
+    worker, alignment = configure_worker(flask_app, db, tmp_path, make_transcriber, audio)
+    worker.storyteller_client = Mock()
+    worker.storyteller_client.get_word_timeline_chapters.return_value = [
+        {"words": [{"startTime": 0.25, "word": "First"}, {"startTime": 8.25, "word": "part"}]}
+    ]
+    earlier = [{"char": 0, "ts": 0.0}, {"char": 30, "ts": 9.0}]
+    alignment._save_alignment(book.id, earlier)
+    alignment._generate_alignment_map = Mock(return_value=[{"char": 0, "ts": 0.25}, {"char": 30, "ts": 8.25}])
+    paused, release = threading.Event(), threading.Event()
+    align = worker._phase_alignment
+
+    def paused_before_publish(*args, **kwargs):
+        paused.set()
+        assert release.wait(10)
+        align(*args, **kwargs)
+
+    worker._phase_alignment = paused_before_publish
+    worker.check_pending_jobs()
+    assert paused.wait(10)
+    response = flask_app.test_client().post(f"/api/cancel-transcription/{book.id}")
+    release.set()
+    finish(worker)
+
+    assert response.status_code == 200
+    assert alignment._get_alignment(book.id) == earlier
+    assert db.get_book_by_id(book.id).status == "active"
+
+
 def test_whisper_settings_sample_uses_draft_and_rejects_incomplete_save(flask_app, monkeypatch):
     import wave
 

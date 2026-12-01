@@ -220,8 +220,8 @@ class AlignmentService:
         return True
 
     @time_execution
-    def align_storyteller_and_store(self, book_id: int, storyteller_chapters: list[dict], ebook_text: str, commit_guard=nullcontext) -> bool:
-        """Align using Storyteller's native word-level timing data.
+    def build_storyteller_alignment(self, book_id: int, storyteller_chapters: list[dict], ebook_text: str) -> list[dict] | None:
+        """Build an alignment map from Storyteller's native word-level timing data.
 
         Converts wordTimeline entries into segments compatible with the existing
         alignment pipeline, then runs the standard N-gram anchoring algorithm.
@@ -278,7 +278,7 @@ class AlignmentService:
 
         if not segments:
             logger.error(f"AlignmentService: No segments produced from wordTimeline for book {book_id}")
-            return False
+            return None
 
         logger.info(f"   Built {len(segments)} segments from wordTimeline data")
 
@@ -295,9 +295,7 @@ class AlignmentService:
             ]
             logger.warning(f"   N-gram anchoring failed, using linear fallback for book {book_id}")
 
-        with commit_guard():
-            self._save_alignment(book_id, alignment_map, source="storyteller")
-        return True
+        return alignment_map
 
     def get_time_for_text(self, book_id: int, char_offset_hint: int = None) -> float | None:
         """Look up a timestamp from the alignment map using a character offset."""

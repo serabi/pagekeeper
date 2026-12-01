@@ -121,21 +121,21 @@ class TestWordTimelineChapterLoading(unittest.TestCase):
 
 
 class TestStorytellerAlignment(unittest.TestCase):
-    """Test the align_storyteller_and_store method."""
+    """Test the build_storyteller_alignment method."""
 
     def setUp(self):
         self.mock_db = MagicMock()
         self.polisher = Polisher()
         self.service = AlignmentService(self.mock_db, self.polisher)
 
-    def test_empty_chapters_returns_false(self):
-        result = self.service.align_storyteller_and_store(1, [], "Some ebook text here")
-        self.assertFalse(result)
+    def test_empty_chapters_returns_none(self):
+        result = self.service.build_storyteller_alignment(1, [], "Some ebook text here")
+        self.assertIsNone(result)
 
-    def test_empty_words_returns_false(self):
+    def test_empty_words_returns_none(self):
         chapters = [{"words": []}]
-        result = self.service.align_storyteller_and_store(1, chapters, "Some text")
-        self.assertFalse(result)
+        result = self.service.build_storyteller_alignment(1, chapters, "Some text")
+        self.assertIsNone(result)
 
     def test_builds_segments_and_aligns(self):
         """Basic test that word timeline data produces an alignment."""
@@ -147,11 +147,9 @@ class TestStorytellerAlignment(unittest.TestCase):
 
         chapters = [{"words": words}]
 
-        result = self.service.align_storyteller_and_store(42, chapters, text)
+        result = self.service.build_storyteller_alignment(42, chapters, text)
         self.assertTrue(result)
-
-        # Verify _save_alignment was called
-        self.mock_db.get_session.assert_called()
+        self.mock_db.get_session.assert_not_called()
 
     def test_linear_fallback_on_no_anchors(self):
         """When N-gram anchoring fails, a linear fallback map should be created."""
@@ -163,8 +161,8 @@ class TestStorytellerAlignment(unittest.TestCase):
         # Ebook text has completely different content
         ebook_text = "Completely different content that shares no words with the transcript"
 
-        result = self.service.align_storyteller_and_store(99, chapters, ebook_text)
-        self.assertTrue(result)
+        result = self.service.build_storyteller_alignment(99, chapters, ebook_text)
+        self.assertEqual(result, [{"char": 0, "ts": 0.0}, {"char": len(ebook_text), "ts": 1.0}])
 
 
 class TestAlignmentValidation(unittest.TestCase):
