@@ -557,9 +557,11 @@ class LibbyClient:
         message = passport.get("message")
         if web_url and message:
             try:
-                self.session.head(f"{web_url}?{message}", headers={"Accept": "*/*"}, timeout=REQUEST_TIMEOUT)
+                handshake = self.session.head(f"{web_url}?{message}", headers={"Accept": "*/*"}, timeout=REQUEST_TIMEOUT)
             except requests.RequestException as e:
                 logger.warning("Libby: reader-session cookie handshake failed: %s", type(e).__name__)
+            else:
+                self._note_reader_failure(handshake)
         else:
             logger.warning("Libby: passport missing web url or message for cookie handshake")
         return passport
@@ -602,8 +604,7 @@ class LibbyClient:
             logger.error("Libby: possession request failed: %s", type(e).__name__)
             return None
         if response.status_code != 200:
-            if response.status_code == 429:
-                self._note_reader_failure(response)
+            self._note_reader_failure(response)
             logger.debug("Libby: possession returned HTTP %s", response.status_code)
             return None
         try:
