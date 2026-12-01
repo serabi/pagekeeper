@@ -256,7 +256,12 @@ def rescan_suggestions_status():
 def _libby_hold_ids():
     payload = request.get_json(silent=True)
     ids = payload.get("ids", []) if isinstance(payload, dict) else None
-    return [int(i) for i in ids if str(i).isdigit()] if isinstance(ids, list) else None
+    if not isinstance(ids, list):
+        return None
+    try:
+        return [int(i) for i in ids if str(i).isdigit()]
+    except ValueError:
+        return None
 
 
 @api_bp.route("/api/libby/tbr/merge", methods=["POST"])
