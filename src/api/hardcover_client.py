@@ -776,6 +776,24 @@ class HardcoverClient(JsonHttpClientBase):
             return read["id"] if read else None
         return None
 
+    def get_latest_read(self, user_book_id: int) -> dict | None:
+        """Return the newest read, {} when the book has none, or None when the lookup fails."""
+        read_query = """
+        query ($userBookId: Int!) {
+            user_book_reads(where: { user_book_id: { _eq: $userBookId }}, order_by: {id: desc}, limit: 1) {
+                id
+                started_at
+                finished_at
+                progress_pages
+                progress_seconds
+            }
+        }
+        """
+        result = self.query(read_query, {"userBookId": user_book_id})
+        if not result or not isinstance(result.get("user_book_reads"), list):
+            return None
+        return result["user_book_reads"][0] if result["user_book_reads"] else {}
+
     def update_progress(
         self,
         user_book_id: int,
