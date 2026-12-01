@@ -107,10 +107,7 @@ class BackgroundJobService:
                         last_error="Interrupted by restart. Retry to continue from the last completed audio chunk.",
                         phase="Restarted",
                     )
-                    # Write the job first: a failure here must not strand the book without one.
-                    self.database_service.save_job(job)
-                    book.status = "failed_retry_later"
-                    self.database_service.save_book(book)
+                    self.database_service.save_job(job, book_status="failed_retry_later")
 
         except Exception as e:
             logger.error(f"Error cleaning up stale jobs: {e}")
@@ -172,10 +169,8 @@ class BackgroundJobService:
                 progress=0.0,
                 phase="Preparing ebook",
             )
-            attempt = self.database_service.save_job(job)
-            # Mark processing only after the job exists, so a failed insert leaves the book queued.
+            attempt = self.database_service.save_job(job, book_status="processing")
             target_book.status = "processing"
-            self.database_service.save_book(target_book)
             self._running_book_id = target_book.id
 
             self._job_thread = threading.Thread(

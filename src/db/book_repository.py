@@ -703,8 +703,17 @@ class BookRepository(BaseRepository):
     def get_all_jobs(self):
         return self._get_all(Job)
 
-    def save_job(self, job):
-        return self._save_new(job)
+    def save_job(self, job, book_status=None):
+        """Insert a job, moving its book to ``book_status`` in the same transaction."""
+        if book_status is None:
+            return self._save_new(job)
+        with self.get_session() as session:
+            session.add(job)
+            session.query(Book).filter(Book.id == job.book_id).update({"status": book_status})
+            session.flush()
+            session.refresh(job)
+            session.expunge(job)
+            return job
 
     def update_latest_job(self, book_id, **kwargs):
         def mutate(job):
