@@ -215,8 +215,8 @@ class AlignmentService:
             return False
 
         # 4. Store to Database
-        with commit_guard():
-            self._save_alignment(book_id, alignment_map, source=source)
+        with commit_guard() as session:
+            self._save_alignment(book_id, alignment_map, source=source, session=session)
         return True
 
     @time_execution
@@ -625,13 +625,13 @@ class AlignmentService:
                 book.status = "pending"
             logger.info(f"Re-alignment queued for book {book_id}")
 
-    def _save_alignment(self, book_id: int, alignment_map: list[dict], source: str = None):
-        """Upsert alignment to SQLite."""
+    def _save_alignment(self, book_id: int, alignment_map: list[dict], source: str = None, session=None):
+        """Upsert alignment to SQLite, inside the caller's transaction when one is given."""
         if not alignment_map:
             logger.warning(f"Refusing to save empty alignment map for book {book_id}")
             return
 
-        with self.database_service.get_session() as session:
+        with nullcontext(session) if session is not None else self.database_service.get_session() as session:
             json_blob = json.dumps(alignment_map)
 
             # Check exist

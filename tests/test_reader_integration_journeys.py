@@ -313,6 +313,40 @@ def test_whisper_realign_waits_for_guarded_publish(flask_app, db, tmp_path, audi
     assert db.get_book_by_id(book.id).status == "pending"
 
 
+def test_whisper_cancel_cannot_ack_after_rerun_publishes(flask_app, db, tmp_path, audio_pipeline):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    provider.transcribe.return_value = [{"start": 0.25, "end": 1, "text": "First middle audio part"}]
+    book = db.save_book(Book(abs_id="fixture-audio", title="Fixture Book", status="pending", ebook_filename="fixture.epub"))
+    worker, alignment = configure_worker(flask_app, db, tmp_path, make_transcriber, audio)
+    earlier, replacement = [{"char": 0, "ts": 0.0}, {"char": 30, "ts": 9.0}], [{"char": 0, "ts": 0.25}, {"char": 30, "ts": 8.25}]
+    alignment._save_alignment(book.id, earlier)
+    alignment._generate_alignment_map = Mock(return_value=replacement)
+    saved, release = threading.Event(), threading.Event()
+    save = alignment._save_alignment
+
+    def paused_after_save(*args, **kwargs):
+        save(*args, **kwargs)
+        saved.set()
+        assert release.wait(10)
+
+    alignment._save_alignment = paused_after_save
+    worker.check_pending_jobs()
+    assert saved.wait(10)
+    responses = []
+    request = threading.Thread(
+        target=lambda: responses.append(flask_app.test_client().post(f"/api/cancel-transcription/{book.id}"))
+    )
+    request.start()
+    request.join(0.5)
+    release.set()
+    request.join(10)
+    finish(worker)
+
+    cancelled = responses[0].status_code == 200
+    assert alignment._get_alignment(book.id) == (earlier if cancelled else replacement)
+    assert db.get_book_by_id(book.id).status == "active"
+
+
 def test_whisper_settings_sample_uses_draft_and_rejects_incomplete_save(flask_app, monkeypatch):
     import wave
 
