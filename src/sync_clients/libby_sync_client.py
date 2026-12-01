@@ -104,24 +104,27 @@ class LibbySyncClient(SyncClient):
             self.fetch_bulk_state()
             return result
 
-    def fetch_bulk_state(self) -> dict | None:
+    def fetch_bulk_state(self, *, force=False) -> dict | None:
         """Poll one shelf snapshot per interval, including empty shelves."""
         with self._lock:
-            return self._fetch_bulk_state()
+            return self._fetch_bulk_state(force)
 
-    def _fetch_bulk_state(self):
+    def _fetch_bulk_state(self, force):
         now = time.time()
         if not self.is_configured():
             return None
         if now < self._retry_after_until:
             return None
-        if self._last_fetch is not None and now - self._last_fetch < max(self._poll_secs(), MIN_FETCH_GAP):
+        if not force and self._last_fetch is not None and now - self._last_fetch < max(self._poll_secs(), MIN_FETCH_GAP):
             return dict(self._positions)
 
+        self.libby_client.position_access_rejected = False
         loans = self.libby_client.get_active_loans(force=True)
         if loans is None:
             self.shelf_status = "Shelf refresh failed. Existing loans are kept. Check the setup code connection."
             self.position_status = "Reading progress refresh paused until shelf access recovers."
+            if self.libby_client.position_access_rejected is True:
+                self.position_status = "Libby rejected reading progress access. Replace browser access and refresh the shelf."
             self._register_failure()
             return None
 
@@ -144,6 +147,8 @@ class LibbySyncClient(SyncClient):
         elif any(position["pct"] is not None for position in fresh.values()):
             self.last_position_success = datetime.now(UTC).isoformat(timespec="seconds")
             self.position_status = "Reading progress fetched. PageKeeper can send percentages to compatible services."
+        elif self.libby_client.position_access_rejected:
+            self.position_status = "Libby rejected reading progress access. Replace browser access and refresh the shelf."
         elif loans:
             self.position_status = "No reading positions received. If you have read a loan, check or replace browser access."
         else:
@@ -209,6 +214,11 @@ class LibbySyncClient(SyncClient):
         pos = data.get("position")
         stats = data.get("statistics") or {}
         reading_time = stats.get("readingTime") if isinstance(stats, dict) else None
+        try:
+            seconds = float(reading_time) if not isinstance(reading_time, bool) else None
+            reading_time = int(seconds) if seconds is not None and math.isfinite(seconds) and seconds >= 0 else None
+        except (TypeError, ValueError, OverflowError):
+            reading_time = None
         pct = pos.get("percentageOfBook") if isinstance(pos, dict) else None
         try:
             pct = float(pct)

@@ -38,6 +38,11 @@ def make_loan(psn="55881092-12503377", fmt="audiobook"):
     }
 
 
+@pytest.mark.parametrize(("raw", "expected"), [("360.5", 360), (120.0, 120), (-1, None), (True, None), ("inf", None)])
+def test_reading_counter_formats(raw, expected):
+    assert LibbySyncClient._extract_position({"statistics": {"readingTime": raw}}) == (None, expected)
+
+
 class TestBulkFetch:
     def test_fetch_builds_positions_from_legacy_store(self, client, mock_libby):
         mock_libby.is_configured.return_value = True

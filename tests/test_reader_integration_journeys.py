@@ -95,6 +95,10 @@ def test_libby_pair_match_progress_return_and_reconnect(flask_app, db, monkeypat
         assert "progress access is off" in paired["positions"]
         assert db.get_setting("LIBBY_ENABLED") == "true"
         assert client.check_connection()
+        before = len(upstream)
+        assert web.post("/api/libby/status").get_json()["loan_count"] == 2
+        assert len(upstream) == before + 1
+        assert web.get("/api/libby/status", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
 
         # Parse the actual review controls, then submit the form's route.
         inbox = BeautifulSoup(web.get("/suggestions").data, "html.parser")

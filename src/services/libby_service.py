@@ -148,11 +148,16 @@ class LibbyService:
                 source_id = f"hold:{hold['cardId']}:{hold['id']}"
                 self._queue_suggestion(session, "libby_hold", source_id, hold["title"], hold.get("firstCreatorName"))
 
-    def review_items(self):
+    def review_items(self, *, include_unlinked=False):
         with self.db.get_session() as session:
+            visible = PendingSuggestion.status.in_(("pending", "matched"))
+            if include_unlinked:
+                active_loans = session.query(LibbyLoan.psn_key).filter_by(active=True)
+                visible |= ((PendingSuggestion.source == "libby_loan") & (PendingSuggestion.status == "dismissed")
+                            & PendingSuggestion.source_id.in_(active_loans))
             items = session.query(PendingSuggestion).filter(
                 PendingSuggestion.source.in_(("libby_loan", "libby_hold")),
-                PendingSuggestion.status.in_(("pending", "matched")),
+                visible,
             ).all()
             links = {key: book_id for key, book_id in session.query(LibbyLoan.psn_key, LibbyLoan.book_id)}
             books = session.query(Book).order_by(Book.title, Book.author, Book.id).all()

@@ -70,6 +70,7 @@ class LibbyClient:
     """
 
     def __init__(self, database_service=None, env_prefix="LIBBY"):
+        self.position_access_rejected = False
         self.db = database_service
         self.env_prefix = env_prefix
         self.session = requests.Session()
@@ -381,6 +382,8 @@ class LibbyClient:
         if response is None:
             return None
         if response.status_code != 200:
+            if response.status_code in (401, 403) and not self.sync_token and self.identity_token:
+                self.position_access_rejected = True
             self.retry_after_seconds = self._retry_after(response.headers.get("Retry-After", ""))
             logger.error("Libby: /chip/sync returned HTTP %s", response.status_code)
             return None
@@ -524,6 +527,8 @@ class LibbyClient:
         if response is None:
             return None
         if response.status_code != 200:
+            if response.status_code in (401, 403):
+                self.position_access_rejected = True
             logger.error(
                 "Libby: passport request for %s returned HTTP %s",
                 sanitize_log_data(psn_key),
@@ -560,6 +565,8 @@ class LibbyClient:
         if response is None:
             return None
         if response.status_code != 200:
+            if response.status_code in (401, 403):
+                self.position_access_rejected = True
             logger.debug(
                 "Libby: legacy position store for %s returned HTTP %s",
                 sanitize_log_data(f"{card_id}-{title_id}"),

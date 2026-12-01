@@ -75,6 +75,7 @@ def test_different_author_and_hold_decisions_stay_resolved(libby_service):
     for _ in range(2):
         restarted.refresh(shelf)
     assert restarted.review_items()[0] == []
+    assert [item[0] for item in restarted.review_items(include_unlinked=True)[0]] == [ids["The Namesake"]]
     assert [item.title for item in db.get_tbr_items()] == ["First Hold"]
 
 

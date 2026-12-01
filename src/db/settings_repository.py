@@ -72,7 +72,8 @@ class SettingsRepository(BaseRepository):
     def set_settings(self, values):
         with self.get_session() as session:
             for key, value in values.items():
-                self._write_setting(session, key, self._encrypt_for_storage(key, value))
+                str_value = str(value) if value is not None else None
+                self._write_setting(session, key, self._encrypt_for_storage(key, str_value))
 
     def get_all_settings(self):
         """Get all settings as a dictionary.

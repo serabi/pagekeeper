@@ -985,7 +985,7 @@ def suggestions():
         total_detected = database_service.get_detected_book_count()
         libby_items, libby_books = [], {}
         if hasattr(container, "libby_client") and container.libby_client().is_configured() is True:
-            libby_items, libby_books = container.libby_service().review_items()
+            libby_items, libby_books = container.libby_service().review_items(include_unlinked=request.args.get("unlinked") == "1")
         return render_template(
             "suggestions.html",
             library_view=False,
