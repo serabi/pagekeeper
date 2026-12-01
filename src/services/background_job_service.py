@@ -10,7 +10,7 @@ from src.db.models import Book, BookAlignment, Job
 from src.services.storyteller_submission_service import StorytellerDeferral
 from src.sync_clients.abs_sync_client import TRANSCRIPT_DB_MANAGED
 from src.utils.epub_resolver import get_local_epub
-from src.utils.logging_utils import sanitize_log_data
+from src.utils.logging_utils import sanitize_exception, sanitize_log_data
 from src.utils.transcriber import TranscriptionInterrupted
 
 logger = logging.getLogger(__name__)
@@ -261,7 +261,7 @@ class BackgroundJobService:
         except JobStopped:
             pass
         except Exception as exc:
-            logger.warning("Processing interrupted for book %s (%s)", book.id, type(exc).__name__)
+            logger.warning("Processing interrupted for book %s (%s)", book.id, sanitize_exception(exc))
             deferred = isinstance(exc, StorytellerDeferral)
             try:
                 with commit_guard():
