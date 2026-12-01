@@ -235,9 +235,11 @@ class HardcoverSyncClient(SyncClient):
         else:
             page_num = max(1, min(int(total_pages * percentage), total_pages))
 
+        live_read = None
         if request.from_libby:
             page_num = min(page_num, total_pages - 1)
-            if self._libby_read(ub, edition_id, "progress_pages", page_num) is None:
+            live_read = self._libby_read(ub, edition_id, "progress_pages", page_num)
+            if live_read is None:
                 return SyncResult(None, False)
         is_finished = percentage > PROGRESS_COMPLETE_THRESHOLD or (total_pages > 0 and page_num == total_pages)
         if is_finished and total_pages > 0:
@@ -257,6 +259,7 @@ class HardcoverSyncClient(SyncClient):
                 current_percentage=percentage,
                 started_at=book.started_at,
                 finished_at=book.finished_at,
+                existing_read=live_read,
             )
 
             if not result or not result.get("success"):
@@ -303,8 +306,11 @@ class HardcoverSyncClient(SyncClient):
         """Update Hardcover progress using progress_seconds for audiobook editions."""
         edition_id = edition_id or hardcover_details.hardcover_edition_id
         progress_seconds = int(audio_seconds * percentage)
-        if from_libby and self._libby_read(ub, edition_id, "progress_seconds", progress_seconds) is None:
-            return SyncResult(None, False)
+        live_read = None
+        if from_libby:
+            live_read = self._libby_read(ub, edition_id, "progress_seconds", progress_seconds)
+            if live_read is None:
+                return SyncResult(None, False)
         is_finished = percentage > PROGRESS_COMPLETE_THRESHOLD
         current_status = ub.get("status_id") or hardcover_details.hardcover_status_id or HC_WANT_TO_READ
 
@@ -322,6 +328,7 @@ class HardcoverSyncClient(SyncClient):
                 audio_seconds=audio_seconds,
                 started_at=book.started_at,
                 finished_at=book.finished_at,
+                existing_read=live_read,
             )
 
             if not result or not result.get("success"):
