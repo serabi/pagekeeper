@@ -1,6 +1,7 @@
 """Synthetic integration regressions for the codebase review."""
 
 import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from threading import Event, Lock
@@ -10,7 +11,8 @@ from unittest.mock import Mock
 import pytest
 from flask import Flask
 
-from src.blueprints import api, tbr_bp
+from src.api.kosync_server import kosync_sync_bp
+from src.blueprints import api, logs, tbr_bp
 from src.db.database_service import DatabaseMigrator, DatabaseService
 from src.db.models import Book, BookAlignment, GrimmoryBook, HardcoverDetails, State
 from src.services.migration_service import MigrationService
@@ -26,6 +28,67 @@ def db(tmp_path):
     database = DatabaseService(tmp_path / "synthetic.db")
     yield database
     database.db_manager.close()
+
+
+def test_log_records_are_redacted_before_handlers_and_on_historical_read(monkeypatch, tmp_path):
+    fixture_secret = "synthetic fixture secret"
+    monkeypatch.setenv("ABS_KEY", fixture_secret)
+    records = []
+
+    class Collector(logging.Handler):
+        def emit(self, record):
+            records.append((record.getMessage(), record.exc_text))
+
+    fake_logger = logging.getLogger("pagekeeper.regression.redaction")
+    collector = Collector()
+    fake_logger.addHandler(collector)
+    try:
+        raise ValueError("synthetic exception with " + fixture_secret)
+    except ValueError:
+        fake_logger.exception("Fixture endpoint https://reader.invalid/?api_key=%s", "temporary-fixture-value")
+    finally:
+        fake_logger.removeHandler(collector)
+
+    [(message, exception_text)] = records
+    assert "api_key=***" in message
+    assert "temporary-fixture-value" not in message
+    assert fixture_secret not in exception_text
+
+    history = tmp_path / "synthetic.log"
+    history.write_text("Historical fixture: https://reader.invalid/?token=historical-fixture-value\n")
+    monkeypatch.setattr(logs, "LOG_PATH", history)
+    app = Flask(__name__)
+    app.secret_key = "synthetic-session-key"
+    app.register_blueprint(logs.logs_bp)
+    response = app.test_client().get("/api/logs")
+    assert response.status_code == 200
+    assert "historical-fixture-value" not in response.get_data(as_text=True)
+    assert "token=***" in response.get_data(as_text=True)
+
+
+def test_loopback_requests_use_the_kosync_rate_limiter():
+    app = Flask(__name__)
+    app.register_blueprint(kosync_sync_bp)
+    limiter = Mock()
+    limiter.check.return_value = False
+    app.config["rate_limiter"] = limiter
+    web = app.test_client()
+
+    assert web.get("/users/auth").status_code == 429
+    assert web.get("/syncs/progress/synthetic-document").status_code == 429
+    assert [call.args[0] for call in limiter.check.call_args_list] == ["127.0.0.1"] * 2
+
+
+def test_db_managed_marker_avoids_loading_alignment_during_sync(db):
+    book = db.save_book(Book(abs_id="managed-alignment", title="Existing alignment", transcript_file="DB_MANAGED"))
+    manager = SyncManager.__new__(SyncManager)
+    manager.database_service = db
+    manager.alignment_service = Mock()
+    manager.sync_clients = {}
+
+    manager._sync_single_book(book, {})
+
+    manager.alignment_service._get_alignment.assert_not_called()
 
 
 def test_deferred_clear_wins_over_in_flight_sync_write(db, monkeypatch):
