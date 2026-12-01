@@ -110,6 +110,17 @@ class LibbySyncClient(SyncClient):
             self.fetch_bulk_state()
             return result
 
+    def refresh_shelf(self):
+        with self._lock:
+            if not self.libby_client.is_configured():
+                return {"success": False, "detail": "Connect Libby before refreshing the shelf."}
+            wait = max(self._retry_after_until, self._disabled_until) - time.time()
+            if wait > 0:
+                return {"success": False, "detail": f"Refresh is paused. Try again in {math.ceil(wait / 60)} minute(s)."}
+            if self._fetch_bulk_state(force=True) is None:
+                return {"success": False, "detail": self.status()["shelf"]}
+            return {"success": True}
+
     def fetch_bulk_state(self, *, force=False) -> dict | None:
         """Poll one shelf snapshot per interval, including empty shelves."""
         with self._lock:
@@ -176,7 +187,7 @@ class LibbySyncClient(SyncClient):
             except Exception:
                 logger.exception("Libby shelf processing failed")
                 self.shelf_status = "Shelf received, but PageKeeper could not update the inbox. Refresh again to retry."
-                return dict(fresh)
+                return None if force else dict(fresh)
         self.last_shelf_success = datetime.now(UTC).isoformat(timespec="seconds")
         self.shelf_status = f"Shelf refreshed. {len(loans)} active loan(s)."
         if self.libby_service is not None:

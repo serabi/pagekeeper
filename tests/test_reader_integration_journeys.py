@@ -229,6 +229,44 @@ def test_reader_post_rejects_cross_site_request(flask_app, route, form, headers)
     assert web.post(route, data=form, headers=headers).status_code == 403
 
 
+@pytest.mark.parametrize(("outcome", "message"), [
+    ("disconnected", "Connect Libby"),
+    ("backoff", "Refresh is paused"),
+    ("cooldown", "Refresh is paused"),
+    ("upstream", "Shelf refresh failed"),
+    ("inbox", "could not update the inbox"),
+    ("refreshed", "Shelf refreshed"),
+])
+def test_manual_libby_refresh_reports_outcome(flask_app, db, monkeypatch, outcome, message):
+    monkeypatch.setenv("LIBBY_SYNC_TOKEN", "setup-chip")
+    monkeypatch.setenv("LIBBY_ENABLED", "false" if outcome == "disconnected" else "true")
+    client = LibbyClient(db)
+    loans = Mock(return_value=None if outcome == "upstream" else [])
+    monkeypatch.setattr(client, "get_active_loans", loans)
+    service = Mock(db=db)
+    if outcome == "inbox":
+        service.refresh.side_effect = RuntimeError("Could not write review items")
+    poller = LibbySyncClient(client, Mock(), service)
+    if outcome == "backoff":
+        poller._retry_after_until = time.time() + 60
+    if outcome == "cooldown":
+        poller._disabled_until = time.time() + 60
+    monkeypatch.setattr(flask_app.config["container"], "libby_sync_client", lambda: poller)
+    web = flask_app.test_client()
+
+    assert web.get("/api/libby/status").get_json()["success"]
+    loans.assert_not_called()
+
+    result = web.post("/api/libby/status").get_json()
+    if outcome == "refreshed":
+        assert result["success"]
+        assert message in result["shelf"]
+    else:
+        assert not result["success"]
+        assert message in result["detail"]
+    assert loans.call_count == int(outcome in {"upstream", "inbox", "refreshed"})
+
+
 def configure_worker(flask_app, db, tmp_path, make_transcriber, audio):
     transcriber = make_transcriber()
     ebook = tmp_path / "fixture.epub"
