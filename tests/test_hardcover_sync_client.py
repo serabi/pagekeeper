@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.db.database_service import DatabaseService
-from src.db.models import Book, HardcoverDetails
+from src.db.models import Book, HardcoverDetails, State
 from src.services.hardcover_service import HardcoverService
 from src.sync_clients.hardcover_sync_client import (
     HC_CURRENTLY_READING,
@@ -39,6 +39,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
 
         self.mock_hardcover_client.is_configured.return_value = True
         self.mock_hardcover_client.update_progress.return_value = {"success": True, "read_id": 101}
+        self.mock_hardcover_client.get_latest_read.return_value = {}
 
         self.hardcover_service = HardcoverService(
             hardcover_client=self.mock_hardcover_client,
@@ -144,7 +145,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=0.25,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
+            existing_read=None,
         )
 
         self.assertTrue(result.success)
@@ -180,11 +181,31 @@ class TestHardcoverSyncClient(unittest.TestCase):
             audio_seconds=7200,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
+            existing_read=None,
         )
         self.assertTrue(result.success)
         self.assertEqual(result.updated_state["progress_seconds"], 1800)
         self.assertNotIn("pages", result.updated_state)
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_audio_update_with_nan_percentage_fails_cleanly(self, mock_record_write):
+        self._set_test_book_sync_mode("audiobook")
+        self.database_service.save_hardcover_details(HardcoverDetails(
+            abs_id="test-hardcover-book",
+            book_id=self.test_book.id,
+            hardcover_book_id="123",
+            hardcover_audio_edition_id="654",
+            hardcover_audio_seconds=7200,
+            matched_by="test",
+            hardcover_user_book_id=789,
+            hardcover_status_id=HC_CURRENTLY_READING,
+        ))
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=float("nan")))
+        result = self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertFalse(result.success)
+        self.mock_hardcover_client.update_progress.assert_not_called()
 
     @patch("src.sync_clients.hardcover_sync_client.record_write")
     def test_linked_audiobook_ebook_update_progress_uses_audio_edition(self, mock_record_write):
@@ -217,7 +238,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             audio_seconds=7200,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
+            existing_read=None,
         )
         self.assertTrue(result.success)
         self.assertEqual(result.updated_state["progress_seconds"], 3600)
@@ -253,7 +274,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=0.25,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
+            existing_read=None,
         )
         self.assertTrue(result.success)
         self.assertEqual(result.updated_state["pages"], 50)
@@ -338,7 +359,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             audio_seconds=7200,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
+            existing_read=None,
         )
         self.assertTrue(result.success)
         saved = self.database_service.get_hardcover_details(self.test_book.id)
@@ -377,7 +398,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=0.995,
             started_at=None,
             finished_at=None,
-            cached_read_id=None,
+            existing_read=None,
         )
 
     @patch("src.sync_clients.hardcover_sync_client.record_write")
@@ -604,7 +625,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             current_percentage=1.0,
             started_at="2024-06-01",
             finished_at="2024-07-15",
-            cached_read_id=None,
+            existing_read=None,
         )
 
     @patch("src.services.hardcover_service.record_write")
@@ -678,6 +699,175 @@ class TestHardcoverSyncClient(unittest.TestCase):
         saved = self.database_service.get_hardcover_details(self.test_book.id)
         self.assertEqual(saved.hardcover_user_book_id, 700)
         self.assertEqual(saved.hardcover_status_id, HC_READ)
+
+    def _link_page_edition(self, pages):
+        self._set_test_book_sync_mode("ebook_only")
+        self.database_service.save_hardcover_details(HardcoverDetails(
+            abs_id="test-hardcover-book",
+            book_id=self.test_book.id,
+            hardcover_book_id="123",
+            hardcover_edition_id="456",
+            hardcover_pages=pages,
+            matched_by="test",
+            hardcover_user_book_id=789,
+            hardcover_status_id=HC_CURRENTLY_READING,
+        ))
+
+    def _save_libby_state(self, pct):
+        self.database_service.save_state(State(
+            abs_id=self.test_book.abs_id, book_id=self.test_book.id, client_name="libby", percentage=pct,
+        ))
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_never_finishes_one_page_edition(self, mock_record_write):
+        self._link_page_edition(pages=1)
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.mock_hardcover_client.update_status.assert_not_called()
+        self.mock_hardcover_client.update_progress.assert_not_called()
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_initial_push_from_libby_does_not_mark_read(self, mock_record_write):
+        self._link_page_edition(pages=300)
+        self._save_libby_state(0.996)
+
+        self.hardcover_service.push_initial_progress(self.test_book, self.hardcover_sync_client)
+
+        self.mock_hardcover_client.update_status.assert_not_called()
+        _, kwargs = self.mock_hardcover_client.update_progress.call_args
+        self.assertFalse(kwargs["is_finished"])
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_skips_when_live_hardcover_read_is_ahead(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        self.mock_hardcover_client.get_latest_read.return_value = {"id": 5, "edition_id": 456, "progress_pages": 90}
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        result = self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertFalse(result.success)
+        self.mock_hardcover_client.update_progress.assert_not_called()
+        self.mock_hardcover_client.update_status.assert_not_called()
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_page_update_skips_live_read_tracked_in_seconds(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        self.mock_hardcover_client.get_latest_read.return_value = {
+            "id": 5, "edition_id": 999, "progress_seconds": 900, "progress_pages": None,
+        }
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        result = self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertFalse(result.success)
+        self.mock_hardcover_client.update_progress.assert_not_called()
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_writes_from_the_read_it_checked(self, mock_record_write):
+        from src.api.hardcover_client import HardcoverClient
+
+        self._link_page_edition(pages=100)
+        hardcover = HardcoverClient()
+        checked = {"user_book_reads": [{"id": 5, "edition_id": 456, "progress_pages": 35}]}
+        newer = {"user_book_reads": [{"id": 5, "edition_id": 456, "progress_pages": 90}]}
+        written = {"update_user_book_read": {"user_book_read": {"id": 5}}}
+        hardcover.is_configured = Mock(return_value=True)
+        hardcover.query = Mock(side_effect=[checked, newer, written])
+        self.hardcover_sync_client.hardcover_client = hardcover
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        lookups = [c for c in hardcover.query.call_args_list if "user_book_reads(" in c.args[0]]
+        self.assertEqual(len(lookups), 1)
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_moves_a_read_on_another_edition_in_its_own_pages(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        self.mock_hardcover_client.get_latest_read.return_value = {
+            "id": 5, "edition_id": 999, "progress_pages": 35, "edition": {"pages": 200, "audio_seconds": None},
+        }
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        args, kwargs = self.mock_hardcover_client.update_progress.call_args
+        self.assertEqual((args[1], kwargs["edition_id"]), (84, 999))
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_uses_live_size_of_the_linked_edition(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        self.mock_hardcover_client.get_latest_read.return_value = {
+            "id": 5, "edition_id": 456, "progress_pages": 35, "edition": {"pages": 98, "audio_seconds": None},
+        }
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=1.0), from_libby=True)
+        self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertLess(self.mock_hardcover_client.update_progress.call_args.args[1], 98)
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_uses_live_size_on_a_read_without_progress(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        self.mock_hardcover_client.get_latest_read.return_value = {
+            "id": 5, "edition_id": 456, "progress_pages": 0, "edition": {"pages": 98, "audio_seconds": None},
+        }
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=1.0), from_libby=True)
+        self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertLess(self.mock_hardcover_client.update_progress.call_args.args[1], 98)
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_status_change_uses_the_live_read_edition(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        details = self.database_service.get_hardcover_details(self.test_book.id)
+        details.hardcover_status_id = HC_WANT_TO_READ
+        self.database_service.save_hardcover_details(details)
+        self.mock_hardcover_client.get_latest_read.return_value = {
+            "id": 5, "edition_id": 999, "progress_pages": 35, "edition": {"pages": 200, "audio_seconds": None},
+        }
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertEqual(self.mock_hardcover_client.update_status.call_args.args[2], 999)
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_skips_live_read_with_unknown_edition(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        details = self.database_service.get_hardcover_details(self.test_book.id)
+        details.hardcover_edition_id = None
+        self.database_service.save_hardcover_details(details)
+        self.mock_hardcover_client.get_latest_read.return_value = {"id": 5, "edition_id": None, "progress_pages": 35}
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        result = self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertFalse(result.success)
+        self.mock_hardcover_client.update_progress.assert_not_called()
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_skips_unchanged_page(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        self.mock_hardcover_client.get_latest_read.return_value = {"id": 5, "edition_id": 456, "progress_pages": 98}
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=1.0), from_libby=True)
+        result = self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        self.assertFalse(result.success)
+        self.mock_hardcover_client.update_progress.assert_not_called()
+
+    def test_backfill_ignores_libby_progress(self):
+        self._link_page_edition(pages=300)
+        self._save_libby_state(0.996)
+
+        self.hardcover_service.backfill_hardcover_states()
+
+        clients = [s.client_name for s in self.database_service.get_states_for_book(self.test_book.id)]
+        self.assertNotIn("hardcover", clients)
 
     def test_push_local_rating_returns_local_only_for_unlinked_book(self):
         result = self.hardcover_service.push_local_rating(self.test_book, 4.0)

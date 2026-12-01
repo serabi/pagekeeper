@@ -83,6 +83,18 @@ class MockContainer:
         self.mock_database_service.get_all_settings.return_value = {}
         self.mock_database_service.get_book_by_ref.return_value = None
         self.mock_database_service.get_all_books.return_value = []
+        db = self.mock_database_service
+        db.get_dashboard_page.side_effect = lambda **kwargs: (
+            db.get_all_books.return_value, len(db.get_all_books.return_value), kwargs["page"]
+        )
+        db.get_states_for_books.side_effect = lambda ids: db.get_states_by_book()
+        db.get_states_by_book.return_value = {}
+        db.get_all_hardcover_details.return_value = []
+        db.get_states_for_book.return_value = []
+        db.get_hardcover_details_for_books.side_effect = lambda ids: db.get_all_hardcover_details()
+        db.get_books_by_statuses.side_effect = lambda statuses: [
+            book for book in db.get_all_books.return_value if book.status in statuses
+        ]
         self.mock_database_service.get_books_by_status.return_value = []
         self.mock_database_service.get_all_pending_suggestions.return_value = []
         self.mock_database_service.get_all_actionable_suggestions.return_value = []

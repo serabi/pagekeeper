@@ -58,18 +58,22 @@ class SettingsRepository(BaseRepository):
         with self.get_session() as session:
             str_value = str(value) if value is not None else None
             stored_value = self._encrypt_for_storage(key, str_value)
-            stmt = (
-                insert(Setting)
-                .values(key=key, value=stored_value)
-                .on_conflict_do_update(
-                    index_elements=[Setting.key],
-                    set_={"value": stored_value},
-                )
-            )
-            session.execute(stmt)
+            self._write_setting(session, key, stored_value)
             setting = session.query(Setting).filter(Setting.key == key).one()
             session.expunge(setting)
             return setting
+
+    @staticmethod
+    def _write_setting(session, key, stored_value):
+        session.execute(insert(Setting).values(key=key, value=stored_value).on_conflict_do_update(
+            index_elements=[Setting.key], set_={"value": stored_value},
+        ))
+
+    def set_settings(self, values):
+        with self.get_session() as session:
+            for key, value in values.items():
+                str_value = str(value) if value is not None else None
+                self._write_setting(session, key, self._encrypt_for_storage(key, str_value))
 
     def get_all_settings(self):
         """Get all settings as a dictionary.

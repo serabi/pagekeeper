@@ -96,8 +96,8 @@ function getServiceTestPayload(service) {
     if (service === 'kosync') {
         return {
             server: getInputValue('kosync_external_url'),
-            user: getInputValue('KOSYNC_SERVER_USER') || getInputValue('KOSYNC_USER'),
-            key: getInputValue('kosync_server_key_input') || getInputValue('KOSYNC_KEY')
+            user: getInputValue('KOSYNC_SERVER_USER'),
+            key: getInputValue('kosync_server_key_input')
         };
     }
     return {};
@@ -559,94 +559,94 @@ document.addEventListener('DOMContentLoaded', function () {
 
 /* ─── Libby pairing ─── */
 function libbyConnect(btn) {
-    var codeInput = document.getElementById('libby_setup_code');
-    libbyPair(btn, { code: (codeInput ? codeInput.value : '').trim() }, 'Connecting...');
+    var input = document.getElementById('libby_setup_code');
+    libbyRequest(btn, '/api/libby/connect', { code: input.value.trim() }, input);
 }
 
 function libbyConnectToken(btn) {
-    var tokenInput = document.getElementById('libby_identity_token');
-    libbyPair(btn, { token: (tokenInput ? tokenInput.value : '').trim() }, 'Verifying...');
+    var input = document.getElementById('libby_identity_token');
+    libbyRequest(btn, '/api/libby/connect', { token: input.value.trim() }, input);
 }
 
-function libbyPair(btn, body, busyText) {
-    var originalText = btn.textContent;
+document.addEventListener('keydown', function(event) {
+    var buttonId = { libby_setup_code: 'libby_connect_button', libby_identity_token: 'libby_token_button' }[event.target.id];
+    if (event.key !== 'Enter' || !buttonId) return;
+    event.preventDefault();
+    document.getElementById(buttonId).click();
+});
+
+function showLibbyStatus(data) {
     var result = document.getElementById('libby_connect_result');
-    btn.textContent = busyText;
-    btn.disabled = true;
-    if (result) {
-        result.textContent = '';
-        result.classList.remove('field-error');
+    if (!result) return;
+    var last = data.last_shelf_success
+        ? 'Last successful shelf refresh: ' + new Date(data.last_shelf_success).toLocaleString() + '.'
+        : 'No successful shelf refresh recorded.';
+    result.textContent = data.success
+        ? [data.enabled ? data.shelf : 'Shelf connection is off. Connect with a setup code.',
+            data.positions, last, data.last_position_success
+                ? 'Last successful progress refresh: ' + new Date(data.last_position_success).toLocaleString() + '.'
+                : ''].filter(Boolean).join(' ')
+        : data.detail || 'Libby could not be reached. Try again.';
+    if (data.success) {
+        document.getElementById('libby_connect_button').textContent =
+            data.has_setup_code ? 'Replace setup code' : 'Connect shelf';
+        document.getElementById('libby_token_button').textContent =
+            data.has_browser_access ? 'Replace browser access' : 'Save browser access';
     }
-    fetch('/api/libby/connect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-    })
-        .then(function(r) { return r.json().then(function(data) { return { status: r.status, data: data }; }); })
-        .then(function(resp) {
-            if (!resp.data.success) {
-                btn.textContent = originalText;
-                btn.disabled = false;
-                if (result) {
-                    result.textContent = resp.data.detail || 'Pairing failed.';
-                    result.className = 'help-text field-error';
-                }
-                return;
-            }
-            var cards = resp.data.cards || [];
-            var lines = cards.map(function(c) {
-                return '\u2022 ' + (c.name || c.id) + (c.library ? ' \u2014 ' + c.library : '');
-            });
-            var progressNote = resp.data.can_read_positions
-                ? 'Progress sync is active.'
-                : 'Loans & TBR tracking active. Add a browser token to enable progress sync.';
-            PKModal.alert({
-                title: 'Libby Connected',
-                message: (cards.length ? 'Linked card(s):\n' + lines.join('\n') : 'Paired successfully.') +
-                    '\n\n' + progressNote,
-                preserveWhitespace: true
-            });
-            window.location.reload();
-        })
-        .catch(function() {
-            btn.textContent = originalText;
-            btn.disabled = false;
-            if (result) {
-                result.textContent = 'Error reaching Libby.';
-                result.className = 'help-text field-error';
-            }
-        });
+}
+
+async function libbyRequest(btn, url, data, input) {
+    if (btn) btn.disabled = true;
+    try {
+        var options = btn ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data || {}) } : {};
+        var response = await fetch(url, options);
+        var result = await response.json();
+        if (input && result.success) input.value = '';
+        showLibbyStatus(result);
+    } catch {
+        showLibbyStatus({ success: false });
+    } finally {
+        if (btn) btn.disabled = false;
+    }
 }
 
 function libbyDisconnect(btn) {
-    var doDisconnect = function() {
-        btn.disabled = true;
-        btn.textContent = 'Disconnecting...';
-        fetch('/api/libby/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' } })
-            .then(function(r) { return r.json(); })
-            .then(function(data) {
-                if (data.success) {
-                    window.location.reload();
-                } else {
-                    btn.disabled = false;
-                    btn.textContent = 'Disconnect';
-                    var result = document.getElementById('libby_connect_result');
-                    if (result) {
-                        result.textContent = data.detail || 'Disconnect failed.';
-                        result.className = 'help-text field-error';
-                    }
-                }
-            })
-            .catch(function() {
-                btn.disabled = false;
-                btn.textContent = 'Disconnect';
-            });
-    };
     PKModal.confirm({
         title: 'Disconnect Libby',
-        message: "This revokes the PageKeeper identity chip on Libby's servers and clears the stored token. Continue?",
+        message: 'PageKeeper will revoke its setup-code connection and forget optional browser access on this server.',
         confirmLabel: 'Disconnect',
         confirmClass: 'btn btn-danger',
-        onConfirm: doDisconnect
+        onConfirm: function() { libbyRequest(btn, '/api/libby/disconnect'); }
     });
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    if (document.getElementById('libby_connect_result')) libbyRequest(null, '/api/libby/status');
+});
+
+
+async function testTranscription(btn) {
+    var status = document.getElementById('transcription_test_result');
+    var values = {};
+    ['TRANSCRIPTION_PROVIDER', 'WHISPER_CPP_URL', 'WHISPER_MODEL', 'WHISPER_DEVICE',
+        'WHISPER_COMPUTE_TYPE', 'DEEPGRAM_API_KEY', 'DEEPGRAM_MODEL'].forEach(function(key) {
+        var field = btn.form.elements.namedItem(key);
+        if (field) values[key] = field.value;
+    });
+    btn.disabled = true;
+    status.textContent = values.TRANSCRIPTION_PROVIDER === 'local'
+        ? 'Processing sample. The local model may download on first use.'
+        : 'Sending sample to the selected backend.';
+    try {
+        var response = await fetch('/api/transcription/test', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values)
+        });
+        var result = await response.json();
+        status.textContent = result.detail;
+    } catch {
+        status.textContent = 'Could not check the backend. Try again.';
+    } finally {
+        btn.disabled = false;
+    }
 }

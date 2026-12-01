@@ -29,11 +29,11 @@ books_bp = Blueprint("books", __name__)
 
 @books_bp.route("/delete/<book_ref>", methods=["POST"])
 def delete_mapping(book_ref):
-    database_service = get_database_service()
     book = get_book_or_404(book_ref)
+    jobs = get_manager().background_job_service
+    jobs.stop_job(book.id)
     cleanup_mapping_resources(book)
-
-    database_service.delete_book(book.id)
+    jobs.stop_job(book.id, deleting=True)
     next_url = request.args.get("next") or request.form.get("next")
     if next_url and next_url.startswith("/"):
         return redirect(next_url)
@@ -51,27 +51,32 @@ def clear_progress(book_ref):
     def _run():
         try:
             logger.info(f"Clearing progress for {title}")
-            manager.clear_progress(book.id)
-            logger.info(f"Progress cleared successfully for {title}")
+            result = manager.clear_progress(book.id)
+            if result.get("deferred"):
+                logger.info("Progress clear queued for %s", title)
+            else:
+                logger.info("Progress clear completed for %s", title)
         except Exception as e:
             logger.error(f"Failed to clear progress for book {book.id}: {e}")
 
     threading.Thread(target=_run, daemon=True).start()
+    flash("Progress reset requested. It will run after any ongoing sync.", "info")
     return redirect(url_for("dashboard.index"))
 
 
 @books_bp.route("/api/retry-transcription/<book_ref>", methods=["POST"])
 def retry_transcription(book_ref):
-    database_service = get_database_service()
     book = get_book_or_404(book_ref)
+    if not get_manager().background_job_service.retry_job(book.id):
+        return jsonify({"success": False, "error": "The book is not ready to retry. Try again when the current work stops."}), 409
+    return jsonify({"success": True})
 
-    if book.status not in ("failed_retry_later", "failed_permanent"):
-        return jsonify({"success": False, "error": "Book is not in a failed state"}), 400
 
-    logger.info(f"Retrying transcription for '{sanitize_log_data(book.title or str(book.id))}'")
-    database_service.delete_jobs_for_book(book.id)
-    book.status = "pending"
-    database_service.save_book(book)
+@books_bp.route("/api/cancel-transcription/<book_ref>", methods=["POST"])
+def cancel_transcription(book_ref):
+    book = get_book_or_404(book_ref)
+    if not get_manager().background_job_service.stop_job(book.id):
+        return jsonify({"success": False, "error": "This book no longer has a transcription to cancel."}), 409
     return jsonify({"success": True})
 
 
@@ -87,7 +92,11 @@ def realign_book(book_ref):
     alignment_service = container.alignment_service()
 
     logger.info(f"Re-aligning '{sanitize_log_data(book.title or str(book.id))}'")
-    alignment_service.realign_book(book.id)
+    jobs = get_manager().background_job_service
+    # Hold the job lock so neither a late result nor a retry can land between the stop and the requeue.
+    with jobs._job_lock:
+        jobs.stop_job(book.id)
+        alignment_service.realign_book(book.id)
     return jsonify({"success": True})
 
 

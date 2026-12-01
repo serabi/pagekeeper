@@ -3,6 +3,7 @@
 import logging
 import os
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -10,6 +11,7 @@ from flask import Blueprint, Response, current_app, flash, redirect, render_temp
 from markupsafe import Markup
 
 from src.blueprints.helpers import (
+    EbookResult,
     _grimmory_label,
     any_grimmory_configured,
     attempt_hardcover_automatch,
@@ -61,15 +63,19 @@ def _copy_book_merge_metadata(existing_book, overrides=None):
 
 def _get_book_intake_service(container=None):
     container = container or get_container()
+    books_dir = get_ebook_dir()
+    epub_cache = container.epub_cache_dir()
     return BookIntakeService(
         container=container,
         database_service=get_database_service(),
         abs_service=get_abs_service(),
         collection_name=current_app.config["ABS_COLLECTION_NAME"],
-        books_dir=current_app.config.get("BOOKS_DIR", ""),
-        epub_cache_dir=current_app.config.get("EPUB_CACHE_DIR", ""),
-        find_in_grimmory=find_in_grimmory,
-        get_kosync_id_for_ebook=get_kosync_id_for_ebook,
+        books_dir=books_dir,
+        epub_cache_dir=epub_cache,
+        find_in_grimmory=partial(find_in_grimmory, container=container),
+        get_kosync_id_for_ebook=partial(
+            get_kosync_id_for_ebook, container=container, ebook_dir=books_dir, epub_cache=epub_cache
+        ),
         attempt_hardcover_automatch=attempt_hardcover_automatch,
     )
 
@@ -621,24 +627,28 @@ def _exact_review_editions(container, review):
         return None, "The selected audiobook edition is no longer available."
 
     ebook_filename = detected.ebook_filename if ebook_item is detected else candidate.get("filename")
-    if not ebook_filename:
-        return None, "The selected ebook edition is no longer available."
-    ebooks = [ebook for ebook in get_searchable_ebooks(ebook_filename) if ebook.name == ebook_filename]
     ebook_source_id = None
+    grimmory_book, grimmory_client = None, None
     ebook_source = detected.source if ebook_item is detected else _match_source(candidate)
     if ebook_source == "grimmory":
         expected_id = candidate.get("id") if ebook_item is candidate else detected.source_id
-        ebook = next((item for item in ebooks if str(item.grimmory_id or "") == str(expected_id)), None)
-        if ebook:
-            ebook_source_id = str(ebook.grimmory_id)
+        grimmory_book, grimmory_client = find_in_grimmory(ebook_filename, expected_id)
+        ebook = None
+        if grimmory_book:
+            ebook_filename = grimmory_book.get("fileName") or ebook_filename
+            ebook_source_id = grimmory_client.book_file_source_id(grimmory_book) or str(expected_id)
+            ebook = EbookResult(
+                ebook_filename, title=grimmory_book.get("title"), grimmory_id=ebook_source_id,
+            )
     else:
-        ebook = ebooks[0] if ebooks else None
+        ebook = next(
+            (item for item in get_searchable_ebooks(ebook_filename) if item.name == ebook_filename), None
+        ) if ebook_filename else None
     if not ebook:
         return None, "The selected ebook edition is no longer available."
 
     expected_kosync_id = _expected_review_kosync_id(review, ebook_filename)
     if expected_kosync_id:
-        grimmory_book, grimmory_client = find_in_grimmory(ebook_filename, ebook_source_id)
         book_id = grimmory_book.get("id") if grimmory_book else None
         file_id = grimmory_book.get("bookFileId") if grimmory_book and grimmory_book.get("isPrimary") is False else None
         actual_kosync_id = get_kosync_id_for_ebook(
@@ -940,6 +950,28 @@ def _post_pairing_review(container, manager, database_service, review):
     return redirect(url_for("matching.suggestions"))
 
 
+@matching_bp.route("/suggestions/libby/<int:suggestion_id>", methods=["POST"])
+def review_libby_suggestion(suggestion_id):
+    service = get_container().libby_service()
+    action = request.form.get("action")
+    if action == "add":
+        updated = service.merge_tbr_items([suggestion_id])
+    elif action == "dismiss_hold":
+        updated = service.dismiss_tbr_items([suggestion_id])
+    elif action == "unlink":
+        updated = service.review_loan(suggestion_id, None)
+    elif action == "match":
+        book_id = request.form.get("book_id", type=int)
+        updated = book_id is not None and service.review_loan(suggestion_id, book_id)
+    else:
+        updated = False
+    if not updated:
+        flash("That Libby item could not be updated. Refresh the inbox and try again.", "error")
+    if request.form.get("unlinked") == "1":
+        return redirect(url_for("matching.suggestions", unlinked="1"))
+    return redirect(url_for("matching.suggestions"))
+
+
 @matching_bp.route("/suggestions")
 def suggestions():
     """Currently Reading pairing inbox, with the legacy catalog behind Advanced."""
@@ -953,17 +985,23 @@ def suggestions():
             active_detected = []
         pairings = _group_detected_pairings(active_detected)
         total_detected = database_service.get_detected_book_count()
+        libby_items, libby_books = [], {}
+        libby_configured = hasattr(container, "libby_client") and container.libby_client().is_configured() is True
+        if libby_configured:
+            libby_items, libby_books = container.libby_service().review_items(include_unlinked=request.args.get("unlinked") == "1")
         return render_template(
             "suggestions.html",
             library_view=False,
+            libby_items=libby_items,
+            libby_books=libby_books,
             pairings=pairings,
             pairing_count=len(pairings),
             has_detected_history=isinstance(total_detected, int) and total_detected > 0,
-            progress_sources_configured=_progress_sources_configured(container),
+            progress_sources_configured=libby_configured or _progress_sources_configured(container),
         )
 
     raw_suggestions = database_service.get_all_actionable_suggestions()
-    suggestions_list = [serialize_suggestion(s) for s in raw_suggestions if s.matches]
+    suggestions_list = [serialize_suggestion(s) for s in raw_suggestions if s.source not in {"libby_loan", "libby_hold"} and s.matches]
     visible_count = sum(1 for s in suggestions_list if not s.get("hidden"))
     hidden_count = sum(1 for s in suggestions_list if s.get("hidden"))
     suggestions_enabled = current_app.config.get("SUGGESTIONS_ENABLED", False)
@@ -1234,14 +1272,10 @@ def batch_match():
                 try:
                     if item.get("audio_only"):
                         intake_service.import_audio_only(
-                            abs_id=item["abs_id"],
-                            title=item["title"],
-                            duration=item["duration"],
-                            author=item.get("author"),
-                            subtitle=item.get("subtitle"),
+                            abs_id=item["abs_id"], title=item["title"], duration=item["duration"],
+                            author=item.get("author"), subtitle=item.get("subtitle"),
                         )
                         continue
-
                     if item.get("ebook_only"):
                         result = intake_service.import_ebook_only(
                             ebook_filename=item["ebook_filename"],
@@ -1250,38 +1284,31 @@ def batch_match():
                             storyteller_uuid=item.get("storyteller_uuid") or None,
                             storyteller_title=item.get("title", "Storyteller Book"),
                         )
-                        if result.error:
-                            failed_items.append(item.get("ebook_display_name") or item["ebook_filename"])
+                    elif item.get("ebook_filename"):
+                        result = intake_service.map_audiobook_ebook(
+                            abs_id=item["abs_id"], title=item["title"],
+                            ebook_filename=item["ebook_filename"],
+                            ebook_source_id=item.get("ebook_source_id") or None,
+                            duration=item["duration"],
+                            storyteller_uuid=item.get("storyteller_uuid", ""),
+                            storyteller_submit=bool(item.get("storyteller_submit")),
+                            author=item.get("author"), subtitle=item.get("subtitle"),
+                        )
+                    else:
+                        failed_items.append(item)
+                        flash(f"{item_label}: Choose an ebook edition.", "warning")
                         continue
+                    if result.error:
+                        failed_items.append(item)
+                        flash(f"{item_label}: {result.error}", "warning")
+                except Exception:
+                    logger.exception("Failed to process queue item %s", sanitize_log_data(item_label or ""))
+                    failed_items.append(item)
+                    flash(f"{item_label}: Could not finish importing this book.", "warning")
 
-                    if not item.get("ebook_filename"):
-                        failed_items.append(item_label)
-                        continue
-
-                    _book, error = _create_book_mapping(
-                        container,
-                        abs_id=item["abs_id"],
-                        title=item["title"],
-                        ebook_filename=item["ebook_filename"],
-                        ebook_source_id=item.get("ebook_source_id") or None,
-                        duration=item["duration"],
-                        storyteller_uuid=item.get("storyteller_uuid", ""),
-                        storyteller_submit=bool(item.get("storyteller_submit")),
-                        author=item.get("author"),
-                        subtitle=item.get("subtitle"),
-                    )
-                    if error:
-                        failed_items.append(item.get("ebook_display_name") or item["ebook_filename"])
-
-                except Exception as e:
-                    logger.error(f"Failed to process queue item '{sanitize_log_data(item_label)}': {e}")
-                    failed_items.append(item_label)
-
+            session["queue"] = failed_items
             if failed_items:
-                names = ", ".join(failed_items)
-                flash(f"Could not compute KOSync ID for: {names}", "warning")
-            session["queue"] = []
-            session.modified = True
+                return redirect(url_for("matching.batch_match"))
             return redirect(url_for("dashboard.index"))
 
     # GET request

@@ -259,3 +259,9 @@ def test_clear_stale_suggestions(client, mock_container):
     data = response.get_json()
     assert data["success"] is True
     assert data["count"] == 5
+
+
+@pytest.mark.parametrize("route", ["/api/libby/tbr/merge", "/api/libby/tbr/dismiss"])
+@pytest.mark.parametrize("payload", [[1], {"ids": 5}, {"ids": ["\u00b2"]}])
+def test_libby_hold_routes_reject_malformed_json(client, route, payload):
+    assert client.post(route, json=payload).status_code == 400

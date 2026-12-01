@@ -47,38 +47,38 @@
         </aside>
         {% endif %}
 
-        {% if mappings %}
-        <div class="controls-bar">
+        <form class="controls-bar dashboard-controls" method="get" action="{{ url_for('dashboard.index') }}">
             <div class="control-group">
-                <input type="text" id="dashboard-search" placeholder="Search books...">
+                <label for="dashboard-search">Search books</label>
+                <input type="search" id="dashboard-search" name="q" value="{{ dashboard_args.q }}">
             </div>
-            <div class="controls-divider"></div>
             <div class="control-group">
-                <label for="filter-select">Show:</label>
-                <select id="filter-select">
-                    <option value="all">All Books</option>
-                    <option value="currently_reading">Currently Reading</option>
-                    <option value="finished">Finished</option>
-                    <option value="paused">Paused</option>
-                    <option value="dnf">DNF</option>
-                    <option value="audiobook">Audiobooks</option>
-                    <option value="ebook_only">Ebooks Only</option>
+                <label for="filter-select">Show</label>
+                <select id="filter-select" name="show">
+                    {% for value, label in dashboard_filters.items() %}
+                    <option value="{{ value }}"{% if value == dashboard_args.show %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
                 </select>
             </div>
             <div class="control-group">
-                <label for="sort-select">Sort by:</label>
-                <select id="sort-select">
-                    <option value="title">Title</option>
-                    <option value="progress">Progress</option>
-                    <option value="status">Status</option>
-                    <option value="last_sync">Last Synced</option>
-                    <option value="finished_date">Finished Date</option>
+                <label for="sort-select">Sort by</label>
+                <select id="sort-select" name="sort">
+                    {% for value, label in dashboard_sorts.items() %}
+                    <option value="{{ value }}"{% if value == dashboard_args.sort %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
                 </select>
-                <button type="button" class="sort-direction" id="sort-direction" title="Click to Reverse Order" style="border: none;">↓</button>
             </div>
-        </div>
+            <div class="control-group">
+                <label for="sort-direction">Order</label>
+                <select id="sort-direction" name="direction">
+                    <option value="asc"{% if dashboard_args.direction == 'asc' %} selected{% endif %}>Ascending</option>
+                    <option value="desc"{% if dashboard_args.direction == 'desc' %} selected{% endif %}>Descending</option>
+                </select>
+            </div>
+            <button class="btn btn-secondary" type="submit">Apply</button>
+        </form>
 
-        {% set processing_books = mappings|selectattr('status', 'in', ['pending', 'processing', 'failed_retry_later'])|list %}
+        {% set processing_books = mappings|selectattr('status', 'in', ['pending', 'processing', 'failed_retry_later', 'failed_permanent', 'transcription_cancelled'])|list %}
         {% if processing_books %}
         <div class="book-section" id="processing-section">
         <div class="section-header">
@@ -113,74 +113,39 @@
         </div>
         {% endif %}
 
-        <div class="book-section">
-        <div class="section-header">
-            <h2>Currently Reading</h2>
+        {% set shelf_books = mappings|rejectattr('status', 'in', ['pending', 'processing', 'failed_retry_later', 'failed_permanent', 'transcription_cancelled'])|list %}
+        {% if shelf_books %}
+        <section class="book-section" aria-labelledby="dashboard-shelf-heading">
+            <div class="section-header">
+                <h2 id="dashboard-shelf-heading">{{ dashboard_filters[dashboard_args.show] }}</h2>
+            </div>
+            <div class="book-grid" id="all-books-grid">
+                {% for mapping in shelf_books %}
+                {{ render_book_card(mapping, integrations, grimmory_label) }}
+                {% endfor %}
+            </div>
+        </section>
+        {% elif not mappings %}
+        <div class="empty-state">
+            {% if dashboard_args.q or dashboard_args.show != 'all' %}
+            <h2>No matching books</h2>
+            {% else %}
+            <h2>No books syncing yet</h2>
+            <a href="/match" class="btn btn-primary">Add Your First Book</a>
+            {% endif %}
         </div>
-
-        <div class="book-grid" id="currently-reading-grid">
-            {% for mapping in mappings %}
-            {% if mapping.unified_progress > 0 and mapping.unified_progress < 100 and mapping.status not in ['completed', 'paused', 'dnf', 'not_started', 'pending', 'processing', 'failed_retry_later'] %} {{ render_book_card(mapping,
-                integrations, grimmory_label) }} {% endif %} {% endfor %} </div>
-        </div>
-
-                {% set finished_books = mappings|selectattr('status', 'equalto', 'completed')|list + mappings|rejectattr('status', 'equalto', 'completed')|selectattr('unified_progress', 'ge', 100)|list %}
-                <div class="book-section">
-                <div class="section-header mt-80">
-                    <h2>Finished</h2>
-                </div>
-                <div class="book-grid" id="finished-grid">
-                    {% for mapping in finished_books %}
-                    {{ render_book_card(mapping, integrations, grimmory_label) }}
-                    {% endfor %}
-                </div>
-                </div>
-
-                {% set paused_books = mappings|selectattr('status', 'equalto', 'paused')|list %}
-                <div class="book-section">
-                <div class="section-header mt-80">
-                    <h2>Paused</h2>
-                </div>
-                <div class="book-grid" id="paused-grid">
-                    {% for mapping in paused_books %}
-                    {{ render_book_card(mapping, integrations, grimmory_label) }}
-                    {% endfor %}
-                </div>
-                </div>
-
-                {% set dnf_books = mappings|selectattr('status', 'equalto', 'dnf')|list %}
-                <div class="book-section">
-                <div class="section-header mt-80">
-                    <h2>Did Not Finish</h2>
-                </div>
-                <div class="book-grid" id="dnf-grid">
-                    {% for mapping in dnf_books %}
-                    {{ render_book_card(mapping, integrations, grimmory_label) }}
-                    {% endfor %}
-                </div>
-                </div>
-
-                <div class="book-section">
-                <div class="section-header mt-80">
-                    <h2>All Books</h2>
-                </div>
-
-                <div class="book-grid" id="all-books-grid">
-                    {% for mapping in mappings %}
-                    {{ render_book_card(mapping, integrations, grimmory_label) }}
-                    {% endfor %}
-                </div>
-                </div>
-
-
-                {% else %}
-                <div class="empty-state">
-                    <div class="empty-state-icon"></div>
-                    <h2>No books syncing yet</h2>
-                    <p>Start by adding your first audiobook mapping</p>
-                    <a href="/match" class="btn btn-primary">Add Your First Book</a>
-                </div>
-                {% endif %}
+        {% endif %}
+        {% if dashboard_pages > 1 %}
+        <nav class="controls-bar" aria-label="Book pages">
+            {% if dashboard_page > 1 %}
+            <a class="btn btn-secondary" rel="prev" href="{{ url_for('dashboard.index', page=dashboard_page-1, **dashboard_args) }}">Previous</a>
+            {% endif %}
+            <span>Page {{ dashboard_page }} of {{ dashboard_pages }}</span>
+            {% if dashboard_page < dashboard_pages %}
+            <a class="btn btn-secondary" rel="next" href="{{ url_for('dashboard.index', page=dashboard_page+1, **dashboard_args) }}">Next</a>
+            {% endif %}
+        </nav>
+        {% endif %}
 
         </div>
 

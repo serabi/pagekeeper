@@ -7,6 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
 from .base_repository import BaseRepository
+from .kosync_repository import KoSyncRepository
 from .models import (
     Book,
     BookAlignment,
@@ -16,6 +17,8 @@ from .models import (
     HardcoverSyncLog,
     Job,
     KosyncDocument,
+    LibbyLoan,
+    PendingSuggestion,
     ReadingJournal,
     State,
     StorytellerSubmission,
@@ -108,6 +111,56 @@ class BookRepository(BaseRepository):
 
     def get_all_books(self):
         return self._get_all(Book)
+
+    def get_books_by_ids(self, book_ids):
+        return self._get_all(Book, Book.id.in_(book_ids)) if book_ids else []
+
+    def get_books_by_statuses(self, statuses):
+        return self._get_all(Book, Book.status.in_(statuses))
+
+    def get_dashboard_page(self, *, page, page_size, search, filter_name, sort, direction):
+        with self.get_session() as session:
+            query = session.query(Book)
+            title = func.unicode_lower(func.coalesce(Book.title_override, Book.title, ""))
+            author = func.unicode_lower(func.coalesce(Book.author_override, Book.author, ""))
+            if search:
+                query = query.filter(or_(
+                    title.contains(search.lower(), autoescape=True),
+                    author.contains(search.lower(), autoescape=True),
+                    func.unicode_lower(Book.ebook_filename).contains(search.lower(), autoescape=True),
+                ))
+
+            progress = func.coalesce(
+                session.query(func.max(State.percentage)).filter(State.book_id == Book.id).scalar_subquery(), 0
+            )
+            if filter_name == "currently_reading":
+                query = query.filter(Book.status == "active", progress > 0, progress < 1)
+            elif filter_name == "finished":
+                query = query.filter(or_(Book.status == "completed", progress >= 1))
+            elif filter_name in ("paused", "dnf"):
+                query = query.filter(Book.status == filter_name)
+            elif filter_name in ("audiobook", "ebook_only"):
+                query = query.filter(Book.sync_mode == filter_name)
+
+            last_sync = session.query(func.max(State.last_updated)).filter(State.book_id == Book.id).scalar_subquery()
+            column = {
+                "title": title, "progress": progress, "status": Book.status,
+                "last_sync": last_sync, "finished_date": Book.finished_at,
+            }[sort]
+            total = query.count()
+            page = min(page, max(1, (total + page_size - 1) // page_size))
+            ordered = query.order_by(
+                (column.asc() if direction == "asc" else column.desc()).nulls_last(), Book.id,
+            )
+            books = ordered.offset((page - 1) * page_size).limit(page_size).all()
+            return self._expunge_items(session, books), total, page
+
+    def update_source_metadata(self, book_id, *, expected, changes):
+        """Store enrichment only if the corresponding source value is unchanged."""
+        with self.get_session() as session:
+            for field, value in changes.items():
+                column = getattr(Book, field)
+                session.query(Book).filter(Book.id == book_id, column == expected[field]).update({column: value})
 
     def get_books_by_status(self, status):
         return self._get_all(Book, Book.status == status)
@@ -226,6 +279,15 @@ class BookRepository(BaseRepository):
             session.query(KosyncDocument).filter(KosyncDocument.linked_book_id == book_id).update(
                 {KosyncDocument.linked_abs_id: None, KosyncDocument.linked_book_id: None}
             )
+            linked_loans = session.query(LibbyLoan.psn_key).filter(LibbyLoan.book_id == book_id)
+            session.query(PendingSuggestion).filter(
+                PendingSuggestion.source == "libby_loan",
+                PendingSuggestion.source_id.in_(linked_loans),
+                PendingSuggestion.status == "matched",
+            ).update({"status": "pending"}, synchronize_session=False)
+            session.query(LibbyLoan).filter(LibbyLoan.book_id == book_id).update(
+                {LibbyLoan.book_id: None, LibbyLoan.journalled_seconds: None}, synchronize_session=False
+            )
             book = session.query(Book).filter(Book.id == book_id).first()
             if book:
                 session.delete(book)
@@ -269,7 +331,13 @@ class BookRepository(BaseRepository):
             overrides,
         )
 
-    def _migrate_book_data(self, lookup_filters, old_abs_id, new_abs_id, overrides):
+    def attach_audiobook_to_book(self, book_id, expected_abs_id, new_abs_id, overrides):
+        return self._migrate_book_data(
+            [Book.id == book_id, Book.abs_id == expected_abs_id],
+            expected_abs_id, new_abs_id, overrides, preserve_source=True,
+        )
+
+    def _migrate_book_data(self, lookup_filters, old_abs_id, new_abs_id, overrides, *, preserve_source=False):
         with self.get_session() as session:
             try:
                 book = session.query(Book).filter(*lookup_filters).first()
@@ -288,6 +356,8 @@ class BookRepository(BaseRepository):
                 if target_book and target_book_id != canonical_book_id:
                     for attr in _BOOK_MERGE_METADATA_ATTRS:
                         value = getattr(target_book, attr)
+                        if preserve_source and getattr(book, attr) is not None:
+                            continue
                         if attr in _BOOK_MERGE_PRESERVE_IF_EMPTY and not value:
                             continue
                         setattr(book, attr, value)
@@ -306,6 +376,14 @@ class BookRepository(BaseRepository):
                         {Job.book_id: canonical_book_id, Job.abs_id: new_abs_id},
                         synchronize_session=False,
                     )
+                    imported_highlights = session.query(ReadingJournal.bookfusion_highlight_id).filter(
+                        ReadingJournal.book_id == canonical_book_id,
+                        ReadingJournal.bookfusion_highlight_id.is_not(None),
+                    )
+                    session.query(ReadingJournal).filter(
+                        ReadingJournal.book_id == target_book_id,
+                        ReadingJournal.bookfusion_highlight_id.in_(imported_highlights),
+                    ).update({ReadingJournal.bookfusion_highlight_id: None}, synchronize_session=False)
                     session.query(ReadingJournal).filter(ReadingJournal.book_id == target_book_id).update(
                         {ReadingJournal.book_id: canonical_book_id, ReadingJournal.abs_id: new_abs_id},
                         synchronize_session=False,
@@ -334,6 +412,7 @@ class BookRepository(BaseRepository):
                         synchronize_session=False,
                     )
 
+                    session.query(LibbyLoan).filter_by(book_id=target_book_id).update({"book_id": canonical_book_id})
                     session.delete(target_book)
                     session.flush()
 
@@ -379,6 +458,9 @@ class BookRepository(BaseRepository):
                     {KosyncDocument.linked_book_id: canonical_book_id, KosyncDocument.linked_abs_id: new_abs_id},
                     synchronize_session=False,
                 )
+
+                if preserve_source and book.kosync_doc_id:
+                    KoSyncRepository.ensure_book_kosync_document_in_session(session, book)
 
                 logger.info(f"Migrated book identity from '{old_abs_id}' to '{new_abs_id}'")
                 session.flush()
@@ -440,6 +522,9 @@ class BookRepository(BaseRepository):
 
     def get_states_for_book(self, book_id):
         return self._get_all(State, State.book_id == book_id)
+
+    def get_states_for_books(self, book_ids):
+        return self._get_all(State, State.book_id.in_(book_ids)) if book_ids else []
 
     def get_all_states(self):
         return self._get_all(State)
@@ -618,8 +703,17 @@ class BookRepository(BaseRepository):
     def get_all_jobs(self):
         return self._get_all(Job)
 
-    def save_job(self, job):
-        return self._save_new(job)
+    def save_job(self, job, book_status=None):
+        """Insert a job, moving its book to ``book_status`` in the same transaction."""
+        if book_status is None:
+            return self._save_new(job)
+        with self.get_session() as session:
+            session.add(job)
+            session.query(Book).filter(Book.id == job.book_id).update({"status": book_status})
+            session.flush()
+            session.refresh(job)
+            session.expunge(job)
+            return job
 
     def update_latest_job(self, book_id, **kwargs):
         def mutate(job):

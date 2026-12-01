@@ -207,12 +207,13 @@ class CleanFlaskIntegrationTest(unittest.TestCase):
         ]
 
         self.mock_database_service.get_all_books.return_value = [test_book]
+        self.mock_database_service.get_dashboard_page.return_value = ([test_book], 1, 1)
         self.mock_database_service.get_states_for_book.return_value = mock_states
         self.mock_database_service.get_all_states.return_value = mock_states
         self.mock_database_service.get_states_by_book.return_value = {None: mock_states}
         self.mock_database_service.get_grimmory_by_filename.return_value = {}
         self.mock_database_service.get_hardcover_details.return_value = None
-        self.mock_database_service.get_all_hardcover_details.return_value = []
+        self.mock_database_service.get_hardcover_details_for_books.return_value = []
         self.mock_database_service.get_all_grimmory_books.return_value = []
         self.mock_database_service.get_all_pending_suggestions.return_value = []
         self.mock_database_service.get_all_actionable_suggestions.return_value = []
@@ -244,9 +245,9 @@ class CleanFlaskIntegrationTest(unittest.TestCase):
             self.assertEqual(response.data, b"Mocked HTML Response")
 
             # Verify database was called (may be called more than once due to reading-date backfill)
-            self.mock_database_service.get_all_books.assert_called()
+            self.mock_database_service.get_dashboard_page.assert_called_once()
             self.mock_database_service.get_states_by_book.assert_called_once()
-            self.mock_database_service.get_all_hardcover_details.assert_called_once()
+            self.mock_database_service.get_hardcover_details_for_books.assert_called_once()
 
             # Verify render_template was called with correct arguments
             mock_render.assert_called_once()
@@ -258,7 +259,7 @@ class CleanFlaskIntegrationTest(unittest.TestCase):
             # Check required template variables
             self.assertIn("mappings", render_kwargs)
             self.assertIn("integrations", render_kwargs)
-            self.assertIn("progress", render_kwargs)
+            self.assertIn("dashboard_page", render_kwargs)
 
             # Verify mappings data structure
             mappings = render_kwargs["mappings"]
@@ -313,12 +314,6 @@ class CleanFlaskIntegrationTest(unittest.TestCase):
             self.assertTrue(integrations.get("abs", False))  # Mocked as True
             self.assertTrue(integrations.get("kosync", False))  # Mocked as True
             self.assertFalse(integrations.get("storyteller", True))  # Mocked as False
-
-            # Verify overall progress (should be calculated from book progress and duration)
-            overall_progress = render_kwargs["progress"]
-            # With duration=3600 and unified_progress=45%, the calculation should reflect this
-            self.assertGreater(overall_progress, 0)  # Should be > 0 now that we have progress data
-            self.assertLessEqual(overall_progress, 100)  # Should be a valid percentage
 
             print("[OK] Index endpoint test passed with correct response verification")
 
@@ -731,6 +726,8 @@ class CleanFlaskIntegrationTest(unittest.TestCase):
         self.mock_database_service.get_book_by_abs_id.return_value = ebook_book
         self.mock_database_service.get_book_by_ref.return_value = ebook_book
 
+        self.mock_database_service.attach_audiobook_to_book.return_value = ebook_book
+
         # Configure mock sync_clients to return a dict with .get() support
         mock_hardcover = Mock(is_configured=Mock(return_value=False))
         self.mock_container.mock_sync_clients = {
@@ -752,16 +749,10 @@ class CleanFlaskIntegrationTest(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 302)
-        self.mock_database_service.save_book.assert_called_once()
-
-        saved_book = self.mock_database_service.save_book.call_args[0][0]
-        self.assertEqual(saved_book.abs_id, "real-audiobook-789")
-        self.assertEqual(saved_book.ebook_filename, "mybook.epub")
-        self.assertEqual(saved_book.kosync_doc_id, "ebook-hash-123")
-        self.assertEqual(saved_book.status, "active")  # preserves original book status
-        self.assertEqual(saved_book.sync_mode, "audiobook")
-
-        self.mock_database_service.migrate_book_data.assert_called_once_with("ebook-abc123", "real-audiobook-789")
+        self.mock_database_service.attach_audiobook_to_book.assert_called_once_with(
+            42, "ebook-abc123", "real-audiobook-789",
+            {"duration": 3600, "sync_mode": "audiobook", "title": "Test Book Title", "author": ""},
+        )
         self.mock_database_service.delete_book.assert_not_called()
         self.mock_abs_client.add_to_collection.assert_called_once()
 

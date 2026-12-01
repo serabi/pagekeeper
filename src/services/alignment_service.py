@@ -7,6 +7,7 @@ cross-format position normalization, and storing results in the database.
 import json
 import logging
 import re
+from contextlib import nullcontext
 from datetime import UTC, datetime
 
 from src.db.models import Book, BookAlignment, Job
@@ -170,6 +171,7 @@ class AlignmentService:
         ebook_text: str,
         spine_chapters: list[dict] = None,
         source: str = None,
+        commit_guard=nullcontext,
     ):
         """
         Main entry point for "Unified Alignment".
@@ -213,12 +215,13 @@ class AlignmentService:
             return False
 
         # 4. Store to Database
-        self._save_alignment(book_id, alignment_map, source=source)
+        with commit_guard() as session:
+            self._save_alignment(book_id, alignment_map, source=source, session=session)
         return True
 
     @time_execution
-    def align_storyteller_and_store(self, book_id: int, storyteller_chapters: list[dict], ebook_text: str) -> bool:
-        """Align using Storyteller's native word-level timing data.
+    def build_storyteller_alignment(self, book_id: int, storyteller_chapters: list[dict], ebook_text: str) -> list[dict] | None:
+        """Build an alignment map from Storyteller's native word-level timing data.
 
         Converts wordTimeline entries into segments compatible with the existing
         alignment pipeline, then runs the standard N-gram anchoring algorithm.
@@ -275,7 +278,7 @@ class AlignmentService:
 
         if not segments:
             logger.error(f"AlignmentService: No segments produced from wordTimeline for book {book_id}")
-            return False
+            return None
 
         logger.info(f"   Built {len(segments)} segments from wordTimeline data")
 
@@ -292,8 +295,7 @@ class AlignmentService:
             ]
             logger.warning(f"   N-gram anchoring failed, using linear fallback for book {book_id}")
 
-        self._save_alignment(book_id, alignment_map, source="storyteller")
-        return True
+        return alignment_map
 
     def get_time_for_text(self, book_id: int, char_offset_hint: int = None) -> float | None:
         """Look up a timestamp from the alignment map using a character offset."""
@@ -621,13 +623,13 @@ class AlignmentService:
                 book.status = "pending"
             logger.info(f"Re-alignment queued for book {book_id}")
 
-    def _save_alignment(self, book_id: int, alignment_map: list[dict], source: str = None):
-        """Upsert alignment to SQLite."""
+    def _save_alignment(self, book_id: int, alignment_map: list[dict], source: str = None, session=None):
+        """Upsert alignment to SQLite, inside the caller's transaction when one is given."""
         if not alignment_map:
             logger.warning(f"Refusing to save empty alignment map for book {book_id}")
             return
 
-        with self.database_service.get_session() as session:
+        with nullcontext(session) if session is not None else self.database_service.get_session() as session:
             json_blob = json.dumps(alignment_map)
 
             # Check exist

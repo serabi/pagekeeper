@@ -66,6 +66,7 @@ class TestPairing:
         clone_response = make_response(200, {"result": "synchronized"})
         cards_payload = {
             "result": "synchronized",
+            "loans": [],
             "cards": [
                 {
                     "cardId": "card-1",
@@ -101,7 +102,7 @@ class TestPairing:
         assert result["success"] is True
         assert result["cards"][0]["library_key"] == "libkey"
         assert os.environ.get("LIBBY_IDENTITY_TOKEN") == ""
-        mock_db.set_setting.assert_any_call("LIBBY_SYNC_TOKEN", "chip-token")
+        assert mock_db.set_settings.call_args.args[0]["LIBBY_SYNC_TOKEN"] == "chip-token"
 
     def test_setup_code_expired_reported(self, client):
         chip_response = make_response(200, {"identity": "tok", "chip": "uuid"})
@@ -124,6 +125,7 @@ class TestPairing:
     def test_identity_token_pairing_stores_full_access(self, client, mock_db):
         cards_payload = {
             "result": "synchronized",
+            "loans": [],
             "cards": [
                 {
                     "cardId": "card-1",
@@ -137,20 +139,21 @@ class TestPairing:
 
         with (
             patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "", "LIBBY_SYNC_TOKEN": ""}),
-            patch.object(client.session, "request", return_value=sync_response),
+            patch.object(client.session, "get", return_value=sync_response),
         ):
             result = client.pair_with_identity_token(VALID_TOKEN)
             assert client.identity_token == VALID_TOKEN
             assert client.can_read_positions is True
 
         assert result["success"] is True
-        mock_db.set_setting.assert_any_call("LIBBY_IDENTITY_TOKEN", VALID_TOKEN)
+        assert mock_db.set_settings.call_args.args[0]["LIBBY_IDENTITY_TOKEN"] == VALID_TOKEN
 
     def test_revoked_or_empty_identity_token_reported(self, client):
-        for body in [{"result": "missing_chip"}, {"result": "synchronized", "cards": []}]:
+        for response in [make_response(200, {"result": "missing_chip"}),
+                         make_response(200, {"result": "synchronized", "cards": []}), make_response(401)]:
             with (
                 patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": ""}),
-                patch.object(client.session, "request", return_value=make_response(200, body)),
+                patch.object(client.session, "get", return_value=response),
             ):
                 result = client.pair_with_identity_token(VALID_TOKEN)
             assert result["success"] is False
@@ -166,7 +169,7 @@ class TestPairing:
         with patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "full-tok", "LIBBY_SYNC_TOKEN": "sync-tok"}):
             c = LibbyClient(database_service=MagicMock())
             assert c.can_read_positions is True
-            assert c.active_sync_token == "full-tok"
+            assert c.active_sync_token == "sync-tok"
         with patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "", "LIBBY_SYNC_TOKEN": ""}):
             assert LibbyClient(database_service=MagicMock()).is_configured() is False
 
@@ -188,6 +191,11 @@ class TestSyncState:
         call_kwargs = mock_request.call_args.kwargs
         assert call_kwargs["headers"]["Authorization"] == "Bearer tok"
 
+    @pytest.mark.parametrize("holds", [[{"cardId": "c1", "id": "h1"}], ["junk"], {"cardId": "c1"}, {}, None])
+    def test_malformed_holds_are_unreadable(self, client, holds):
+        with patch.object(client, "get_sync_state", return_value={"loans": [], "cards": [], "holds": holds}):
+            assert client.get_holds() is None
+
     def test_get_sync_state_failure_returns_none(self, client):
         with (
             patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok"}),
@@ -195,12 +203,22 @@ class TestSyncState:
         ):
             assert client.get_sync_state(force=True) is None
 
+    @pytest.mark.parametrize("cards", [[None], [{}], ["c1"]])
+    def test_get_sync_state_rejects_malformed_cards(self, client, cards):
+        body = {"result": "synchronized", "cards": cards, "loans": []}
+        with (
+            patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok"}),
+            patch.object(client.session, "request", return_value=make_response(200, body)),
+        ):
+            assert client.get_active_loans(force=True) is None
+
     def test_get_sync_state_without_token_returns_none(self, client):
         with patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": ""}):
             assert client.get_sync_state(force=True) is None
 
     def test_active_loans_normalization_flat_payload(self, client):
         state_body = {
+            "cards": [{"id": "42"}],
             "loans": [
                 {
                     "id": "99",
@@ -303,16 +321,18 @@ class TestPossession:
 class TestDisconnect:
     def test_disconnect_revokes_chip(self, client):
         with (
-            patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok"}),
-            patch.object(client.session, "request", return_value=make_response(200)) as mock_request,
+            patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "browser", "LIBBY_SYNC_TOKEN": "owned"}),
+            patch.object(client.session, "post", return_value=make_response(200)) as mock_request,
         ):
             assert client.disconnect() is True
-        assert mock_request.call_args.args[1].endswith("/chip/revoke")
+        assert mock_request.call_args.args[0].endswith("/chip/revoke")
+        assert mock_request.call_args.kwargs["headers"]["Authorization"] == "Bearer owned"
+        mock_request.assert_called_once()
 
     def test_disconnect_treats_already_invalid_chip_as_success(self, client):
         with (
-            patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok"}),
-            patch.object(client.session, "request", return_value=make_response(401)),
+            patch.dict(os.environ, {"LIBBY_SYNC_TOKEN": "owned"}),
+            patch.object(client.session, "post", return_value=make_response(401)),
         ):
             assert client.disconnect() is True
 
@@ -320,7 +340,7 @@ class TestDisconnect:
         import requests as requests_lib
 
         with (
-            patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok"}),
+            patch.dict(os.environ, {"LIBBY_SYNC_TOKEN": "owned"}),
             patch.object(client.session, "post", side_effect=requests_lib.ConnectionError("down")),
         ):
             assert client.disconnect() is False
@@ -330,8 +350,8 @@ class TestDisconnect:
             client.clear_credentials()
         assert os.environ.get("LIBBY_IDENTITY_TOKEN") == ""
         assert os.environ.get("LIBBY_DEVICE_ID") == ""
-        mock_db.set_setting.assert_any_call("LIBBY_IDENTITY_TOKEN", "")
-        mock_db.set_setting.assert_any_call("LIBBY_DEVICE_ID", "")
+        settings = mock_db.set_settings.call_args.args[0]
+        assert settings["LIBBY_IDENTITY_TOKEN"] == settings["LIBBY_DEVICE_ID"] == ""
 
 
 class TestConfiguration:
@@ -350,7 +370,7 @@ class TestConfiguration:
             assert LibbyClient(database_service=mock_db).poll_mins == 60
 
     def test_check_connection_reports_card_count(self, client):
-        state_body = {"cards": [{"id": "c1"}, {"id": "c2"}]}
+        state_body = {"loans": [], "cards": [{"id": "c1"}, {"id": "c2"}]}
         with (
             patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok"}),
             patch.object(client.session, "request", return_value=make_response(200, state_body)),

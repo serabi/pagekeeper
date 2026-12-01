@@ -6,7 +6,7 @@ consistent side effects (journal entries, date filling, HC push, etc.).
 
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from src.utils.logging_utils import sanitize_log_data
 
@@ -38,6 +38,7 @@ class TransitionSideEffects:
 
 SOURCE_EFFECTS = {
     "local": TransitionSideEffects(),
+    "tbr": TransitionSideEffects(cleanup_tbr=False),
     "auto_complete": TransitionSideEffects(push_grimmory=False),
     "completion_sync": TransitionSideEffects(push_hardcover=False),
     "manual_progress": TransitionSideEffects(
@@ -99,11 +100,11 @@ class StatusMachine:
             book.activity_flag = False
         self.database_service.save_book(book)
 
-        if effects.journal:
-            self._record_journal(book, new_status, old_status, source, container)
-
         if effects.fill_dates:
-            self._fill_dates(book, new_status, old_status, source, container, dates)
+            self._fill_dates(book, new_status, container, dates)
+
+        if effects.journal:
+            self._record_journal(book, new_status, old_status)
 
         if new_status in ("active", "paused", "dnf", "completed"):
             logger.info(f"Book status changed to '{new_status}': '{sanitize_log_data(book.title or book.abs_id)}'")
@@ -149,22 +150,25 @@ class StatusMachine:
                 if tbr:
                     self.database_service.delete_tbr_item(tbr.id)
 
-    def _record_journal(self, book, new_status, old_status, source, container):
-        """Create journal entry for the transition."""
-        if new_status == "active":
-            # Use old_status to decide: unread→started, anything else→resumed
-            if old_status in ("not_started", "unread"):
-                self.database_service.add_reading_journal(book.id, event="started", abs_id=book.abs_id)
-            else:
-                self.database_service.add_reading_journal(book.id, event="resumed", abs_id=book.abs_id)
-            return
-
+    def _record_journal(self, book, new_status, old_status):
+        """Create a timeline event using the effective reading date."""
         event = EVENT_MAP.get(new_status)
-        if event:
-            pct = 1.0 if event == "finished" else None
-            self.database_service.add_reading_journal(book.id, event=event, percentage=pct, abs_id=book.abs_id)
+        if new_status == "active":
+            event = "started" if old_status in ("not_started", "unread") else "resumed"
+        if not event:
+            return
+        values = {"event": event, "abs_id": book.abs_id}
+        if event == "finished":
+            values["percentage"] = 1.0
+        effective_date = {"started": book.started_at, "finished": book.finished_at}.get(event)
+        if isinstance(effective_date, str):
+            try:
+                values["created_at"] = datetime.fromisoformat(effective_date)
+            except ValueError:
+                logger.warning("Invalid reading date for book %s, using the journal event time", book.id)
+        self.database_service.add_reading_journal(book.id, **values)
 
-    def _fill_dates(self, book, new_status, old_status, source, container, dates):
+    def _fill_dates(self, book, new_status, container, dates):
         """Fill in started_at/finished_at based on the transition."""
         updates = {}
 
@@ -182,6 +186,8 @@ class StatusMachine:
 
         if updates:
             self.database_service.update_book_reading_fields(book.id, **updates)
+            for field, value in updates.items():
+                setattr(book, field, value)
 
     def _resolve_started_at(self, book_id, container, dates):
         """Get started_at from provided dates, external pull, or today."""
@@ -190,7 +196,7 @@ class StatusMachine:
         if container:
             try:
                 pulled = container.reading_date_service().pull_reading_dates(book_id)
-                return pulled.get("started_at", date.today().isoformat())
+                return pulled.get("started_at") or date.today().isoformat()
             except Exception as e:
                 logger.debug("Could not pull started_at for book_id=%s: %s", book_id, e)
         return date.today().isoformat()

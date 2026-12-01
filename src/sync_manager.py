@@ -11,6 +11,7 @@ from src.db.models import State
 from src.services.alignment_service import AlignmentService, normalize_for_cross_format_comparison
 from src.services.background_job_service import BackgroundJobService
 from src.services.cache_cleanup_service import CacheCleanupService
+from src.services.hardcover_service import LIBBY_PROGRESS_CEILING
 from src.services.library_service import LibraryService
 from src.services.migration_service import MigrationService
 from src.services.progress_reset_service import ProgressResetService
@@ -157,7 +158,7 @@ class SyncManager:
     def _setup_sync_clients(self, clients: dict[str, SyncClient]):
         self.sync_clients = {}
         for name, client in clients.items():
-            if client.is_configured():
+            if name == "Libby" or client.is_configured():
                 self.sync_clients[name] = client
                 logger.info(f"Sync client enabled: '{name}'")
             else:
@@ -385,7 +386,7 @@ class SyncManager:
             logger.error(f"Sync cycle internal error: {type(e).__name__}")
             logger.debug(traceback.format_exc())
         finally:
-            self._sync_lock.release()
+            self.progress_reset_service.finish_sync_cycle()
 
     def _sync_cycle_internal(self, target_book_id=None):
         # Clear caches at start of cycle
@@ -409,7 +410,6 @@ class SyncManager:
 
         active_books, bulk_states_per_client = self._prepare_sync_books(target_book_id)
         if not active_books:
-            self._process_deferred_clears()
             return
 
         # Main sync loop - process each active book
@@ -430,7 +430,6 @@ class SyncManager:
                 logger.debug(traceback.format_exc())
 
         logger.debug("End of sync cycle for active books")
-        self._process_deferred_clears()
 
     def _promote_discovered_ebooks(self):
         """Promote not_started books with a mapped ebook to active once Grimmory reports progress.
@@ -443,7 +442,7 @@ class SyncManager:
             return
 
         # Exclude books with a deferred clear in flight — promoting them here would
-        # resurrect stale Grimmory progress before _process_deferred_clears runs.
+        # resurrect stale Grimmory progress before the sync cycle drains them.
         with self._pending_clears_lock:
             pending = set(self._pending_clears)
 
@@ -463,6 +462,32 @@ class SyncManager:
                 logger.debug(f"Discovery: progress fetch failed for '{book.ebook_filename}': {e}")
                 continue
             status_machine.promote_not_started(book, pct, container=self.container, source_label="Discovery")
+
+    def _promote_libby_loans(self, libby_positions):
+        """Promote not_started books whose matched Libby loan shows real progress."""
+        with self._pending_clears_lock:
+            pending = set(self._pending_clears)
+        status_machine = StatusMachine(self.database_service)
+        promoted = []
+        for book in self.database_service.get_books_by_status("not_started"):
+            if book.id in pending:
+                continue
+            seen = self.database_service.get_state(book.id, "libby")
+            seen_pcts = [p for p in ((seen.percentage, seen.timestamp) if seen else ()) if p is not None]
+            state = self.sync_clients["Libby"].get_service_state(book, None, bulk_context=libby_positions)
+            if not state or state.current["pct"] <= max(seen_pcts, default=0):
+                continue
+            result = status_machine.promote_not_started(
+                book, state.current["pct"], container=self.container, source_label="Libby"
+            )
+            if result and result.get("success"):
+                if seen:
+                    self.database_service.save_state(State(
+                        abs_id=book.abs_id, book_id=book.id, client_name="libby",
+                        last_updated=time.time(), percentage=seen.percentage, timestamp=None,
+                    ))
+                promoted.append(book)
+        return promoted
 
     def _prepare_sync_books(self, target_book_id):
         """Fetch active books, pre-fetch bulk states, and trigger suggestions."""
@@ -485,11 +510,14 @@ class SyncManager:
             for client_name, client in self.sync_clients.items():
                 try:
                     bulk_data = client.fetch_bulk_state()
-                    if bulk_data:
-                        bulk_states_per_client[client_name] = bulk_data
+                    if bulk_data or client_name == "Libby":
+                        bulk_states_per_client[client_name] = bulk_data or {}
                         logger.debug(f"Pre-fetched bulk state for {client_name}")
                 except Exception as e:
                     logger.warning(f"Failed to pre-fetch bulk state for {client_name}: {sanitize_exception(e)}")
+
+            if "Libby" in bulk_states_per_client:
+                active_books += self._promote_libby_loans(bulk_states_per_client["Libby"])
 
             # Check for suggestions (runs even with no active books)
             self.check_for_suggestions(bulk_states_per_client.get("ABS", {}), active_books)
@@ -502,14 +530,11 @@ class SyncManager:
         title_snip = sanitize_log_data(book.title or "Unknown")
         logger.info(f"'{abs_id}' Syncing '{title_snip}'")
 
-        # Migration upgrade
-        if self.alignment_service:
-            alignment = self.alignment_service._get_alignment(book.id)
-            if alignment:
-                if getattr(book, "transcript_file", None) != "DB_MANAGED":
-                    logger.info(f"   Upgrading '{title_snip}' to DB_MANAGED unified architecture")
-                    book.transcript_file = "DB_MANAGED"
-                    self.database_service.save_book(book)
+        if self.alignment_service and book.transcript_file != "DB_MANAGED":
+            if self.alignment_service._get_alignment(book.id):
+                logger.info(f"   Upgrading '{title_snip}' to DB_MANAGED unified architecture")
+                book.transcript_file = "DB_MANAGED"
+                self.database_service.save_book(book)
 
         # Get previous state for this book from database
         previous_states = self.database_service.get_states_for_book(book.id)
@@ -524,7 +549,7 @@ class SyncManager:
             name: client for name, client in self.sync_clients.items() if sync_type in client.get_supported_sync_types()
         }
         if is_audio_only:
-            audio_only_clients = {"ABS", "Hardcover"}
+            audio_only_clients = {"ABS", "Hardcover", "Libby"}
             source_id = getattr(book, "grimmory_audio_source_id", None)
             source_parts = str(source_id).split(":") if source_id else []
             if len(source_parts) == 3:
@@ -545,6 +570,13 @@ class SyncManager:
         )
         if not config:
             return
+        libby_state = config.get("Libby")
+        if libby_state is not None:
+            self.database_service.save_state(State(
+                abs_id=abs_id, book_id=book.id, client_name="libby",
+                last_updated=time.time(), percentage=libby_state.current.get("pct"),
+                timestamp=libby_state.previous_pct,
+            ))
 
         # Check for ABS offline condition (only for audiobook mode)
         if not (hasattr(book, "sync_mode") and book.sync_mode == "ebook_only"):
@@ -651,6 +683,8 @@ class SyncManager:
         leader, leader_pct = self._determine_leader(config, book, abs_id, title_snip)
         if not leader:
             return
+        if leader == "Libby":
+            leader_pct = min(leader_pct, LIBBY_PROGRESS_CEILING)
 
         # Ensure epub is available locally (download from Grimmory if needed)
         if book.ebook_filename and hasattr(self, "books_dir"):
@@ -670,58 +704,44 @@ class SyncManager:
                 f"'{abs_id}' '{title_snip}' Error getting text from leader '{leader}': {sanitize_exception(e)}"
             )
             txt = None
-        if not txt:
-            logger.warning(
-                f"'{abs_id}' '{title_snip}' Could not get text from leader '{leader}', persisting leader snapshot"
-            )
-            # Persist leader state so this delta isn't rediscovered on the next poll
-            leader_current = leader_state.current
-            state = State(
-                abs_id=abs_id,
-                book_id=book.id,
-                client_name=leader.lower(),
-                percentage=leader_current.get("pct"),
-                timestamp=leader_current.get("ts"),
-                xpath=leader_current.get("xpath"),
-                cfi=leader_current.get("cfi"),
-                last_updated=time.time(),
-            )
-            self.database_service.save_state(state)
-            return
-
-        # Get locator (percentage, xpath, etc) from text
         epub = book.ebook_filename
-        locator = leader_client.get_locator_from_text(txt, epub, leader_pct)
-        if not locator:
-            # Try fallback if enabled (e.g. look at previous segment)
-            if getattr(self.ebook_parser, "useXpathSegmentFallback", False):
-                fallback_txt = leader_client.get_fallback_text(book, leader_state)
-                if fallback_txt and fallback_txt != txt:
-                    logger.info(
-                        f"'{abs_id}' '{title_snip}' Primary text match failed. Trying previous segment fallback..."
-                    )
-                    locator = leader_client.get_locator_from_text(fallback_txt, epub, leader_pct)
-                    if locator:
-                        logger.info(f"'{abs_id}' '{title_snip}' Fallback successful!")
+        locator = leader_client.get_locator_from_text(txt, epub, leader_pct) if txt else None
+        if txt and not locator and getattr(self.ebook_parser, "useXpathSegmentFallback", False):
+            fallback_txt = leader_client.get_fallback_text(book, leader_state)
+            if fallback_txt and fallback_txt != txt:
+                locator = leader_client.get_locator_from_text(fallback_txt, epub, leader_pct)
+                if locator:
+                    txt = fallback_txt
 
         if not locator:
-            logger.warning(
-                f"'{abs_id}' '{title_snip}' Could not resolve locator from text for leader '{leader}', falling back to percentage of leader"
-            )
-            locator = LocatorResult(percentage=leader_pct)
+            logger.info("No aligned position for %s from %s. Sending percentage to compatible clients.", abs_id, leader)
+        aligned = locator is not None
+        locator = locator or LocatorResult(percentage=leader_pct)
+
+        # Libby is read-only and can lag behind other readers, so it may only move services forward.
+        known_pcts = {}
+        if leader == "Libby":
+            stored = self.database_service.get_states_for_book(book.id)
+            known_pcts = {state.client_name: state.percentage or 0 for state in stored}
+            known_pcts.update({name.lower(): state.current.get("pct") or 0 for name, state in config.items()})
+
+        def would_lower(client_name):
+            return known_pcts.get(client_name.lower(), 0) > leader_pct
 
         # Update all other clients and store results
         results: dict[str, SyncResult] = {}
         for client_name, client_state in config.items():
-            if client_name == leader:
+            if client_name in (leader, "Libby") or would_lower(client_name):
                 continue
             if client_name == "ABS" and hasattr(book, "sync_mode") and book.sync_mode == "ebook_only":
                 continue
             client = self.sync_clients.get(client_name)
-            if client is None:
+            if client is None or (not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True):
                 continue
             try:
-                request = UpdateProgressRequest(locator, txt, previous_location=client_state.previous_pct)
+                request = UpdateProgressRequest(
+                    locator, txt, previous_location=client_state.previous_pct, from_libby=leader == "Libby"
+                )
                 result = client.update_progress(book, request)
                 results[client_name] = result
             except Exception as e:
@@ -730,10 +750,12 @@ class SyncManager:
 
         # Push to push-only clients (configured but didn't report state)
         for client_name, client in active_clients.items():
-            if client_name in config or client_name == leader:
+            if client_name in config or client_name in (leader, "Libby") or would_lower(client_name):
+                continue
+            if not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True:
                 continue
             try:
-                request = UpdateProgressRequest(locator, txt, previous_location=0.0)
+                request = UpdateProgressRequest(locator, txt, previous_location=0.0, from_libby=leader == "Libby")
                 result = client.update_progress(book, request)
                 results[client_name] = result
             except Exception as e:
@@ -785,21 +807,6 @@ class SyncManager:
         if hasattr(root_logger, "handlers"):
             for handler in root_logger.handlers:
                 handler.flush()
-
-    def _process_deferred_clears(self):
-        """Process any pending clears that couldn't acquire the lock earlier."""
-        with self._pending_clears_lock:
-            pending = list(self._pending_clears)
-        if pending:
-            logger.info(f"Processing {len(pending)} deferred clear(s): {pending}")
-            for pending_id in pending:
-                try:
-                    self.progress_reset_service._reset_external_clients(pending_id)
-                    self.progress_reset_service._finalize_clear_status(pending_id)
-                    with self._pending_clears_lock:
-                        self._pending_clears.discard(pending_id)
-                except Exception as e:
-                    logger.warning(f"Deferred clear failed for '{sanitize_log_data(pending_id)}': {type(e).__name__}")
 
     # ── Progress reset delegation (implementation in ProgressResetService) ──
 

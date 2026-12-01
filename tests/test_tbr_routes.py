@@ -394,14 +394,13 @@ class TestTbrRoutes(unittest.TestCase):
 
     # ── POST /api/reading/tbr/<id>/start ──
 
-    @patch("src.blueprints.tbr_bp._pull_started_at", return_value="2026-03-10")
-    def test_start_success(self, mock_pull):
+    def test_start_success(self):
         """Start transitions book to active, adds journal entry, deletes TBR item."""
         item = _make_tbr_item(id=1, book_abs_id="abs-1")
         self.db.get_tbr_item.return_value = item
 
-        book = Book(abs_id="abs-1", title="Dune", status="paused")
-        book.started_at = None
+        book = Book(abs_id="abs-1", title="Dune", status="not_started")
+        book.started_at = "2026-03-10"
         self.db.get_book_by_abs_id.return_value = book
         self.db.save_book.return_value = book
         self.db.update_book_reading_fields.return_value = book
@@ -420,7 +419,7 @@ class TestTbrRoutes(unittest.TestCase):
         self.assertEqual(saved_book.status, "active")
 
         # Journal entry added
-        self.db.add_reading_journal.assert_called_once_with(None, event="started", abs_id="abs-1")
+        self.db.add_reading_journal.assert_called_once_with(None, event="started", abs_id="abs-1", created_at=datetime(2026, 3, 10))
 
         # TBR item deleted
         self.db.delete_tbr_item.assert_called_once_with(1)

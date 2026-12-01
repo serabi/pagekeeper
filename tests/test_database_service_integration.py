@@ -1539,8 +1539,8 @@ class TestDatabaseServiceIntegration(unittest.TestCase):
                 book = self.Book(abs_id="existing-book", title="Existing Book")
                 migration_db_service.save_book(book)
 
-                # Should not migrate when database has data
-                self.assertFalse(migrator.should_migrate())
+                # A populated database may contain a partial import.
+                self.assertTrue(migrator.should_migrate())
             finally:
                 migration_db_service.db_manager.close()
 

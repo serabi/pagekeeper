@@ -1,106 +1,365 @@
-import pytest
-
-pytestmark = pytest.mark.docker
-
-import os
+import io
+import json
 import shutil
-import sys
-import unittest
-from pathlib import Path
-from unittest.mock import MagicMock, mock_open, patch
+import subprocess
+import wave
+from contextlib import contextmanager
+from unittest.mock import MagicMock, Mock
 
-# Add src to path
-sys.path.append(str(Path(__file__).parent.parent / "src"))
+import pytest
+import requests
 
-from utils.transcriber import AudioTranscriber
-
-
-class TestTranscriberCacheLogic(unittest.TestCase):
-    def setUp(self):
-        self.mock_data_dir = Path("/tmp/mock_data")
-        self.mock_smil_extractor = MagicMock()
-        self.mock_polisher = MagicMock()
-        self.transcriber = AudioTranscriber(self.mock_data_dir, self.mock_smil_extractor, self.mock_polisher)
-
-        # Mock dependencies that hit the network or filesystem
-        self.transcriber.normalize_audio_to_wav = MagicMock()
-        self.transcriber.split_audio_file = MagicMock()
-        self.transcriber.get_audio_duration = MagicMock(return_value=100.0)
-
-    @patch("src.utils.transcriber.requests.get")
-    def test_partial_cache_triggers_redownload(self, mock_requests_get):
-        """
-        Bug Reproduction:
-        If we have 3 audio parts to download, but the cache only has part 0,
-        the current logic sees 'some' files and skips the download.
-
-        Expected Behavior:
-        It should detect that parts 1 and 2 are missing, wipe the cache, and re-download everything.
-        """
-        # Setup
-        abs_id = "test-book-id"
-        audio_urls = [
-            {"stream_url": "http://example.com/1.mp3", "ext": "mp3"},
-            {"stream_url": "http://example.com/2.mp3", "ext": "mp3"},
-            {"stream_url": "http://example.com/3.mp3", "ext": "mp3"},
-        ]
-
-        # Setup real filesystem in mock_data_dir (which was set up in setUp)
-        book_cache_dir = self.mock_data_dir / "audio_cache" / abs_id
-        book_cache_dir.mkdir(parents=True, exist_ok=True)
-
-        # Create ONLY the first part to simulate incomplete cache
-        # The transcriber looks for part_000_split_*.wav
-        (book_cache_dir / "part_000_split_000.wav").touch()
-        # Part 1 and 2 are missing
-
-        # Setup dependencies
-        with patch("src.utils.transcriber.get_transcription_provider") as mock_provider_getter:
-            # Setup mock provider
-            mock_provider = MagicMock()
-            mock_provider.transcribe.return_value = []
-            mock_provider_getter.return_value = mock_provider
-
-            # Setup split implementation to create dummy files so the process continues
-            # We need simple implementations that return valid Paths for the next steps
-
-            # Mock requests response
-            mock_response = MagicMock()
-            mock_response.iter_content.return_value = [b"audio data"]
-            mock_requests_get.return_value.__enter__.return_value = mock_response
-
-            # Mock normalize: return a path that exists (we can just return the input path if we say it's wav)
-            def mock_normalize(p):
-                # Return a path that "exists"
-                out = p.with_suffix(".wav")
-                out.touch()
-                return out
-
-            self.transcriber.normalize_audio_to_wav.side_effect = mock_normalize
-
-            def mock_split(path, duration):
-                # Return the file itself as if it didn't need splitting
-                return [path]
-
-            self.transcriber.split_audio_file.side_effect = mock_split
-
-            # Execute
-            try:
-                self.transcriber.process_audio(abs_id, audio_urls, progress_callback=MagicMock())
-            except Exception:
-                # print(f"Caught exception: {e}")
-                pass
-
-            # ASSERTION
-            # In fixed version, it should detect missing parts, wipe cache (rmtree), and download 3 times.
-
-            if mock_requests_get.call_count == 0:
-                self.fail("Bug Reproduced: Download was skipped despite missing audio parts in cache.")
-
-            self.assertEqual(mock_requests_get.call_count, 3, "Should download all 3 parts")
+from src.utils.transcriber import AudioTranscriber, TranscriptionInterrupted
 
 
-if __name__ == "__main__":
-    # unittest.main() # Avoid args issue in some environments?
-    # Just standard main is fine for pytest discovery
-    pass
+def silent_wav(seconds):
+    content = io.BytesIO()
+    with wave.open(content, "wb") as output:
+        output.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        output.writeframes(bytes(seconds * 32000))
+    return content.getvalue()
+
+
+@pytest.fixture
+def audio_pipeline(tmp_path, monkeypatch):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg is required for audio checkpoint fixtures")
+    durations = {"one": 2, "two": 6, "three": 2}
+    audio = [{"stream_url": f"https://example.invalid/{part}?token=fixture"} for part in durations]
+    downloads = []
+
+    @contextmanager
+    def download(url, **kwargs):
+        part = url.split("/")[-1].split("?")[0]
+        downloads.append(part)
+        content = silent_wav(durations[part])
+        yield Mock(headers={"Content-Length": str(len(content))}, iter_content=Mock(return_value=[content]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    monkeypatch.setattr(AudioTranscriber, "CHUNK_SECONDS", 3)
+    provider = Mock(spec=["transcribe", "get_name"])
+    provider.get_name.return_value = "LocalWhisper (base)"
+    monkeypatch.setattr("src.utils.transcriber.get_transcription_provider", lambda: provider)
+    return lambda: AudioTranscriber(tmp_path, Mock(), Mock()), audio, provider, downloads
+
+
+def test_interrupted_mixed_parts_resume_in_order_and_keep_transcript(audio_pipeline):
+    make_transcriber, audio, provider, downloads = audio_pipeline
+    transcriber = make_transcriber()
+    progress = []
+    provider.transcribe.side_effect = [[], TimeoutError()]
+    with pytest.raises(TranscriptionInterrupted, match="Retry from part 2 of 3, chunk 1 of 2"):
+        transcriber.process_audio("book-42", audio, progress_callback=progress.append)
+    assert progress == [pytest.approx(1 / 3)]
+    assert downloads == ["one", "two"]
+    assert not (transcriber._job_cache("book-42") / "chunk.wav").exists()
+
+    provider.reset_mock()
+    provider.transcribe.side_effect = [
+        [{"start": 0.5, "end": 1, "text": text}] for text in ("middle one", "middle two", "last")
+    ]
+    restarted = make_transcriber()
+    transcript = restarted.process_audio("book-42", audio)
+    assert [entry["start"] for entry in transcript] == [2.5, 5.5, 8.5]
+    assert [entry["text"] for entry in transcript] == ["middle one", "middle two", "last"]
+    assert provider.transcribe.call_count == 3
+    assert downloads == ["one", "two", "three"]
+
+    provider.reset_mock()
+    assert make_transcriber().process_audio("book-42", audio) == transcript
+    provider.transcribe.assert_not_called()
+    assert downloads == ["one", "two", "three"]
+    restarted.discard_audio_checkpoint("book-42")
+    assert not restarted._job_cache("book-42").exists()
+
+
+def test_low_space_stops_before_download(audio_pipeline, monkeypatch):
+    make_transcriber, audio, provider, downloads = audio_pipeline
+    monkeypatch.setattr("src.utils.transcriber.shutil.disk_usage", lambda _: Mock(free=1))
+    with pytest.raises(TranscriptionInterrupted, match="Free up disk space"):
+        make_transcriber().process_audio("book-42", audio)
+    assert not downloads
+    provider.transcribe.assert_not_called()
+
+
+def test_cancel_during_decode_stops_owned_process(audio_pipeline, monkeypatch, tmp_path):
+    make_transcriber, _, _, _ = audio_pipeline
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.poll.return_value = None
+    monkeypatch.setattr("src.utils.transcriber.subprocess.Popen", lambda *args, **kwargs: process)
+
+    with pytest.raises(TranscriptionInterrupted, match="Cancelled"):
+        make_transcriber()._prepare_chunk(tmp_path / "source", tmp_path / "output", 0, 1,
+                                          Mock(side_effect=TranscriptionInterrupted("Cancelled")))
+    process.kill.assert_called_once()
+
+
+def test_chunk_times_reach_ffmpeg_as_plain_decimals(audio_pipeline, monkeypatch, tmp_path):
+    make_transcriber, _, _, _ = audio_pipeline
+    transcriber = make_transcriber()
+    run = Mock()
+    monkeypatch.setattr(transcriber, "_run_ffmpeg", run)
+    monkeypatch.setattr(transcriber, "get_audio_duration", lambda path: 1.0)
+
+    transcriber._prepare_chunk(tmp_path / "source", tmp_path / "output", 1e-05, 6.3e-05, Mock())
+
+    arguments = run.call_args.args[0]
+    assert arguments[:4] == ["-ss", "0.000010", "-i", str(tmp_path / "source")]
+    assert arguments[4:6] == ["-t", "0.000063"]
+
+
+def test_chunks_follow_decoded_length_not_estimate(audio_pipeline, monkeypatch, tmp_path):
+    make_transcriber, _, provider, _ = audio_pipeline
+    # Noise then a tone with no Xing header: ffprobe estimates about 9 s for 12 s of audio.
+    mp3 = tmp_path / "vbr.mp3"
+    encoded = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=6", "-f", "lavfi", "-i", "sine=d=6",
+         "-filter_complex", "[0][1]concat=n=2:v=0:a=1", "-ar", "16000", "-ac", "1",
+         "-c:a", "libmp3lame", "-q:a", "2", "-write_xing", "0", "-f", "mp3", str(mp3)],
+        capture_output=True,
+    )
+    if encoded.returncode:
+        pytest.skip("FFmpeg was built without an MP3 encoder")
+    content = mp3.read_bytes()
+
+    @contextmanager
+    def download(url, **kwargs):
+        yield Mock(headers={}, iter_content=Mock(return_value=[content]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    monkeypatch.setattr(AudioTranscriber, "CHUNK_SECONDS", 5)
+    transcriber = make_transcriber()
+    heard = []
+    provider.transcribe.side_effect = lambda path: heard.append(transcriber.get_audio_duration(path)) or []
+    transcriber.process_audio("book-vbr", [{"stream_url": "https://example.invalid/vbr"}])
+    assert sum(heard) == pytest.approx(12, abs=0.1)
+
+
+def test_tiny_tail_joins_last_chunk_and_saved_tail_is_replanned(audio_pipeline, monkeypatch):
+    make_transcriber, _, provider, _ = audio_pipeline
+    content = io.BytesIO()
+    with wave.open(content, "wb") as output:
+        output.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        output.writeframes(bytes(6 * 32000 + 2))
+
+    @contextmanager
+    def download(url, **kwargs):
+        yield Mock(headers={}, iter_content=Mock(return_value=[content.getvalue()]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    audio = [{"stream_url": "https://example.invalid/tail"}]
+    transcriber = make_transcriber()
+    provider.transcribe.return_value = []
+    transcriber.process_audio("book-tail", audio)
+    assert provider.transcribe.call_count == 2
+
+    path = transcriber._job_cache("book-tail") / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["parts"][0]["chunks"] = [{"duration": 3, "segments": []}, {"duration": 3, "segments": []},
+                                      {"duration": 6.25e-05}]
+    path.write_text(json.dumps(manifest))
+    provider.reset_mock()
+    transcriber.process_audio("book-tail", audio)
+    assert provider.transcribe.call_count == 2
+
+
+def test_low_space_during_decode_stops_owned_process(audio_pipeline, monkeypatch, tmp_path):
+    make_transcriber, _, _, _ = audio_pipeline
+    process = MagicMock()
+    process.__enter__.return_value = process
+    process.poll.return_value = None
+    monkeypatch.setattr("src.utils.transcriber.subprocess.Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr("src.utils.transcriber.shutil.disk_usage", lambda _: Mock(free=1))
+
+    with pytest.raises(TranscriptionInterrupted, match="Free up disk space"):
+        make_transcriber()._run_ffmpeg(["-i", "input", str(tmp_path / "output.wav")], Mock())
+    process.kill.assert_called_once()
+
+
+def test_saved_chunks_are_dropped_when_backend_or_audio_changes(audio_pipeline, monkeypatch):
+    make_transcriber, audio, provider, downloads = audio_pipeline
+    audio = audio[1:2]
+    provider.transcribe.side_effect = [[{"start": 0, "end": 1, "text": "base"}], TimeoutError()]
+    with pytest.raises(TranscriptionInterrupted):
+        make_transcriber().process_audio("book-42", audio)
+
+    provider.get_name.return_value = "Deepgram (nova-2)"
+    provider.transcribe.side_effect = [[{"start": 0, "end": 1, "text": "nova"}], TimeoutError()]
+    with pytest.raises(TranscriptionInterrupted):
+        make_transcriber().process_audio("book-42", audio)
+    assert provider.transcribe.call_count == 4
+
+    replaced = silent_wav(6)[:-1] + b"\x01"
+
+    @contextmanager
+    def download(url, **kwargs):
+        yield Mock(headers={}, iter_content=Mock(return_value=[replaced]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    (make_transcriber()._job_cache("book-42") / "source.wav").unlink()
+    provider.reset_mock()
+    provider.transcribe.side_effect = None
+    provider.transcribe.return_value = [{"start": 0, "end": 1, "text": "new audio"}]
+    transcript = make_transcriber().process_audio("book-42", audio)
+    assert [entry["text"] for entry in transcript] == ["new audio", "new audio"]
+
+
+def test_replaced_source_is_not_reused_after_failed_manifest_write(audio_pipeline, monkeypatch):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    audio = audio[1:2]
+    provider.transcribe.side_effect = [[{"start": 0, "end": 1, "text": "old audio"}], TimeoutError()]
+    with pytest.raises(TranscriptionInterrupted):
+        make_transcriber().process_audio("book-42", audio)
+
+    replaced = silent_wav(6)[:-1] + b"\x01"
+
+    @contextmanager
+    def download(url, **kwargs):
+        yield Mock(headers={}, iter_content=Mock(return_value=[replaced]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    directory = make_transcriber()._job_cache("book-42")
+    (directory / "source.wav").unlink()
+    write = AudioTranscriber._write_manifest
+
+    def fail_once_source_replaced(path, manifest):
+        if (directory / "source.wav").exists():
+            raise OSError("disk full")
+        write(path, manifest)
+
+    monkeypatch.setattr(AudioTranscriber, "_write_manifest", staticmethod(fail_once_source_replaced))
+    with pytest.raises(OSError):
+        make_transcriber().process_audio("book-42", audio)
+
+    monkeypatch.setattr(AudioTranscriber, "_write_manifest", staticmethod(write))
+    provider.transcribe.side_effect = None
+    provider.transcribe.return_value = [{"start": 0, "end": 1, "text": "new audio"}]
+    transcript = make_transcriber().process_audio("book-42", audio)
+    assert [entry["text"] for entry in transcript] == ["new audio", "new audio"]
+
+
+def test_download_and_decode_failures_log_their_cause(audio_pipeline, monkeypatch, caplog):
+    import requests
+
+    make_transcriber, audio, _, _ = audio_pipeline
+
+    def refuse(url, **kwargs):
+        raise requests.ConnectionError(f"refused {url}")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("src.utils.transcriber.requests.get", refuse)
+        with pytest.raises(TranscriptionInterrupted, match="Could not download"):
+            make_transcriber().process_audio("book-log", audio[:1])
+    monkeypatch.setattr(AudioTranscriber, "_run_ffmpeg", Mock(side_effect=subprocess.CalledProcessError(1, "ffmpeg")))
+    with pytest.raises(TranscriptionInterrupted, match="could not be decoded"):
+        make_transcriber().process_audio("book-log", audio[:1])
+
+    assert "ConnectionError: refused https://example.invalid/one?token=***" in caplog.text
+    assert "CalledProcessError" in caplog.text
+
+
+def test_discard_leaves_no_resumable_checkpoint_when_removal_fails(audio_pipeline, monkeypatch):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    provider.transcribe.side_effect = [[], TimeoutError()]
+    transcriber = make_transcriber()
+    with pytest.raises(TranscriptionInterrupted):
+        transcriber.process_audio("book-42", audio[1:2])
+    monkeypatch.setattr("src.utils.transcriber.shutil.rmtree", Mock())
+
+    transcriber.discard_audio_checkpoint("book-42")
+
+    assert not (transcriber._job_cache("book-42") / "manifest.json").exists()
+
+
+def test_rejected_manifest_source_is_not_reused_after_failed_write(audio_pipeline, monkeypatch):
+    make_transcriber, audio, provider, downloads = audio_pipeline
+    first = audio[1:2]
+    provider.transcribe.side_effect = [[{"start": 0, "end": 1, "text": "first audio"}], TimeoutError()]
+    with pytest.raises(TranscriptionInterrupted):
+        make_transcriber().process_audio("book-42", first)
+
+    original_get = requests.get
+    moved = silent_wav(6)[:-1] + b"\x01"
+
+    @contextmanager
+    def download(url, **kwargs):
+        if "moved" not in url:
+            with original_get(url, **kwargs) as response:
+                yield response
+            return
+        yield Mock(headers={}, iter_content=Mock(return_value=[moved]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    directory = make_transcriber()._job_cache("book-42")
+    write = AudioTranscriber._write_manifest
+
+    def fail_once_source_replaced(path, manifest):
+        if (directory / "source.wav").exists():
+            raise OSError("disk full")
+        write(path, manifest)
+
+    monkeypatch.setattr(AudioTranscriber, "_write_manifest", staticmethod(fail_once_source_replaced))
+    with pytest.raises(OSError):
+        make_transcriber().process_audio("book-42", [{"stream_url": "https://example.invalid/moved"}])
+
+    monkeypatch.setattr(AudioTranscriber, "_write_manifest", staticmethod(write))
+    provider.transcribe.side_effect = None
+    provider.transcribe.return_value = [{"start": 0, "end": 1, "text": "first again"}]
+    transcript = make_transcriber().process_audio("book-42", first)
+    assert [entry["text"] for entry in transcript] == ["first again", "first again"]
+
+
+def test_manifest_missing_a_chunk_is_replanned(audio_pipeline):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    audio = audio[1:2]
+    provider.transcribe.return_value = []
+    transcriber = make_transcriber()
+    transcriber.process_audio("book-42", audio)
+    path = transcriber._job_cache("book-42") / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["parts"][0]["chunks"].pop()
+    path.write_text(json.dumps(manifest))
+
+    provider.reset_mock()
+    progress = []
+    transcriber.process_audio("book-42", audio, progress_callback=progress.append)
+    assert provider.transcribe.call_count == 2
+    assert progress == [0.5, 1.0]
+
+
+def test_chunk_with_null_segments_is_transcribed_again(audio_pipeline):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    audio = audio[1:2]
+    provider.transcribe.return_value = []
+    transcriber = make_transcriber()
+    transcriber.process_audio("book-42", audio)
+    path = transcriber._job_cache("book-42") / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["parts"][0]["chunks"][0]["segments"] = None
+    path.write_text(json.dumps(manifest))
+
+    provider.reset_mock()
+    transcriber.process_audio("book-42", audio)
+    assert provider.transcribe.call_count == 1
+
+
+def test_short_decoded_chunk_is_rejected(audio_pipeline, tmp_path):
+    make_transcriber, _, _, _ = audio_pipeline
+    source = tmp_path / "source.wav"
+    source.write_bytes(silent_wav(2))
+    with pytest.raises(TranscriptionInterrupted, match="could not be decoded"):
+        make_transcriber()._prepare_chunk(source, tmp_path / "chunk.wav", 0, 3, Mock())
+
+
+def test_legacy_cache_folders_are_removed(tmp_path):
+    legacy = tmp_path / "audio_cache" / "abs-item-1"
+    legacy.mkdir(parents=True)
+    (legacy / "part_000_split_000.wav").write_bytes(b"old")
+    current = tmp_path / "audio_cache" / "v2-current"
+    current.mkdir()
+
+    AudioTranscriber(tmp_path, Mock(), Mock())
+
+    assert not legacy.exists()
+    assert current.exists()

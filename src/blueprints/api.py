@@ -140,10 +140,17 @@ def readyz():
 def api_status():
     """Return status of all books from database service"""
     database_service = get_database_service()
-    books = database_service.get_all_books()
-
-    # Bulk-fetch all states to avoid N+1 queries (one per book)
-    all_states = database_service.get_all_states()
+    ids = request.args.get("ids")
+    if ids is None:
+        books = database_service.get_all_books()
+        all_states = database_service.get_all_states()
+    else:
+        parts = ids.split(",") if ids else []
+        if len(parts) > 100 or any(not part.isascii() or not part.isdecimal() or len(part) > 18 for part in parts):
+            return json_error("Invalid visible book IDs", 400)
+        book_ids = {int(part) for part in parts}
+        books = database_service.get_books_by_ids(book_ids)
+        all_states = database_service.get_states_for_books(book_ids)
     states_by_book = {}
     for state in all_states:
         states_by_book.setdefault(state.book_id, []).append(state)
@@ -170,7 +177,7 @@ def api_status():
             pct_val = round(state.percentage * 100, 1) if state.percentage is not None else 0
 
             mapping["states"][client_name] = {
-                "timestamp": state.timestamp or 0,
+                "timestamp": 0 if client_name == "libby" else state.timestamp or 0,
                 "percentage": pct_val,
                 "xpath": getattr(state, "xpath", None),
                 "last_updated": state.last_updated,
@@ -205,15 +212,15 @@ def api_status():
 def api_processing_status():
     """Return status and progress for all non-active (processing/pending/failed) books."""
     database_service = get_database_service()
-    books = database_service.get_all_books()
-    processing_books = [b for b in books if b.status in ("pending", "processing", "failed_retry_later")]
+    processing_books = database_service.get_books_by_statuses(("pending", "processing", "failed_retry_later", "failed_permanent", "transcription_cancelled"))
     jobs_by_book = database_service.get_latest_jobs_bulk([b.id for b in processing_books])
     result = {}
     for book in processing_books:
         job = jobs_by_book.get(book.id)
         result[str(book.id)] = {
             "status": book.status,
-            "job_progress": round((job.progress or 0.0) * 100, 1) if job else 0.0,
+            "job_progress": round(job.progress * 100, 1) if job and job.progress is not None else None,
+            "job_phase": job.phase if job else None,
             "retry_count": (job.retry_count or 0) if job else 0,
         }
     return jsonify(result)
@@ -226,7 +233,7 @@ def api_processing_status():
 def get_suggestions():
     database_service = get_database_service()
     suggestions = database_service.get_all_actionable_suggestions()
-    return jsonify([serialize_suggestion(s) for s in suggestions if s.matches])
+    return jsonify([serialize_suggestion(s) for s in suggestions if s.source not in {"libby_loan", "libby_hold"} and s.matches])
 
 
 @api_bp.route("/api/suggestions/rescan", methods=["POST"])
@@ -246,29 +253,42 @@ def rescan_suggestions_status():
     return jsonify({"success": True, **status})
 
 
+def _libby_hold_ids():
+    payload = request.get_json(silent=True)
+    ids = payload.get("ids", []) if isinstance(payload, dict) else None
+    if not isinstance(ids, list):
+        return None
+    try:
+        return [int(i) for i in ids if str(i).isdigit()]
+    except ValueError:
+        return None
+
+
 @api_bp.route("/api/libby/tbr/merge", methods=["POST"])
 def libby_tbr_merge():
     """Merge reviewed Libby holds into tbr_items (explicit user action)."""
-    payload = request.get_json(silent=True) or {}
-    ids = [int(i) for i in payload.get("ids", []) if str(i).isdigit()]
+    ids = _libby_hold_ids()
+    if ids is None:
+        return jsonify({"success": False, "detail": "Expected a JSON object with an ids list"}), 400
     container = get_container()
     service = getattr(container, "libby_service", None)
     if service is None:
         return jsonify({"success": False, "detail": "Libby service unavailable"}), 400
-    merged = service.merge_tbr_items(ids)
+    merged = service().merge_tbr_items(ids)
     return jsonify({"success": True, "merged": merged})
 
 
 @api_bp.route("/api/libby/tbr/dismiss", methods=["POST"])
 def libby_tbr_dismiss():
     """Dismiss reviewed Libby holds without creating TBR items."""
-    payload = request.get_json(silent=True) or {}
-    ids = [int(i) for i in payload.get("ids", []) if str(i).isdigit()]
+    ids = _libby_hold_ids()
+    if ids is None:
+        return jsonify({"success": False, "detail": "Expected a JSON object with an ids list"}), 400
     container = get_container()
     service = getattr(container, "libby_service", None)
     if service is None:
         return jsonify({"success": False, "detail": "Libby service unavailable"}), 400
-    dismissed = service.dismiss_tbr_items(ids)
+    dismissed = service().dismiss_tbr_items(ids)
     return jsonify({"success": True, "dismissed": dismissed})
 
 

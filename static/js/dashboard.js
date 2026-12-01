@@ -4,242 +4,21 @@
 var refreshPaused = false;
 
 function initDashboard() {
-    const processingGrid = document.getElementById('processing-grid');
-    const currentlyReadingGrid = document.getElementById('currently-reading-grid');
-    const finishedGrid = document.getElementById('finished-grid');
-    const pausedGrid = document.getElementById('paused-grid');
-    const dnfGrid = document.getElementById('dnf-grid');
-    const allBooksGrid = document.getElementById('all-books-grid');
-    const sortSelect = document.getElementById('sort-select');
-    const filterSelect = document.getElementById('filter-select');
-
-    function migrateLocalStorage(newKey, legacyKey) {
-        let val = localStorage.getItem(newKey);
-        if (val !== null) return val;
-        val = localStorage.getItem(legacyKey);
-        if (val !== null) localStorage.setItem(newKey, val);
-        return val;
-    }
-    const directionBtn = document.getElementById('sort-direction');
-    const dashboardSearch = document.getElementById('dashboard-search');
-
-    function filterBooks() {
-        const filterValue = filterSelect.value;
-        const searchString = dashboardSearch ? dashboardSearch.value.toLowerCase() : '';
-        const cards = document.querySelectorAll('.book-card');
-
-        cards.forEach(card => {
-            const syncMode = card.dataset.syncMode || 'audiobook';
-
-            const titleEl = card.querySelector('.book-title');
-            const authorEl = card.querySelector('.book-author');
-            const title = titleEl ? titleEl.textContent.toLowerCase() : '';
-            const author = authorEl ? authorEl.textContent.toLowerCase() : '';
-
-            let isVisible = true;
-            const status = card.dataset.status || '';
-            const progress = parseFloat(card.dataset.progress) || 0;
-            if (filterValue === 'currently_reading') {
-                if (!(progress > 0 && progress < 100 && status !== 'completed' && status !== 'paused' && status !== 'dnf' && status !== 'not_started')) {
-                    isVisible = false;
-                }
-            } else if (filterValue === 'finished') {
-                if (status !== 'completed' && progress < 100) {
-                    isVisible = false;
-                }
-            } else if (filterValue === 'paused' && status !== 'paused') {
-                isVisible = false;
-            } else if (filterValue === 'dnf' && status !== 'dnf') {
-                isVisible = false;
-            } else if (filterValue === 'audiobook' && syncMode !== 'audiobook') {
-                isVisible = false;
-            } else if (filterValue === 'ebook_only' && syncMode !== 'ebook_only') {
-                isVisible = false;
-            }
-
-            if (isVisible && searchString) {
-                if (!title.includes(searchString) && !author.includes(searchString)) {
-                    isVisible = false;
-                }
-            }
-
-            if (isVisible) {
-                card.classList.remove('hidden');
-                card.style.display = '';
-            } else {
-                card.classList.add('hidden');
-                card.style.display = 'none';
-            }
-        });
-
-        const statusGridMap = {
-            currently_reading: 'currently-reading-grid',
-            finished: 'finished-grid',
-            paused: 'paused-grid',
-            dnf: 'dnf-grid',
-        };
-        const targetGridId = statusGridMap[filterValue];
-
-        document.querySelectorAll('.book-section').forEach(section => {
-            const grid = section.querySelector('.book-grid');
-            if (!grid) return;
-
-            if (targetGridId) {
-                section.style.display = grid.id === targetGridId ? '' : 'none';
-            } else {
-                const hasVisible = grid.querySelector('.book-card:not(.hidden)') !== null;
-                section.style.display = hasVisible ? '' : 'none';
-            }
-        });
-
-        localStorage.setItem('pagekeeper_filter', filterValue);
-    }
-
-    let sortState = {
-        title: 'asc',
-        progress: 'desc',
-        status: 'asc',
-        last_sync: 'desc',
-        finished_date: 'desc'
-    };
-
-    let lastSort = null;
-
-    const savedSort = migrateLocalStorage('pagekeeper_sort', 'book_sync_sort') || 'title';
-    const savedSortState = migrateLocalStorage('pagekeeper_sort_state', 'book_sync_sort_state');
-
-    if (savedSort && sortSelect) {
-        sortSelect.value = savedSort;
-    }
-
-    if (savedSortState) {
-        try {
-            sortState = { ...sortState, ...JSON.parse(savedSortState) };
-        } catch (e) {
-            console.error("Error parsing saved sort state", e);
-        }
-    }
-
-    function parseLastSync(syncText) {
-        if (!syncText || syncText === 'Never' || syncText === 'Error') return -1;
-        const match = syncText.match(/(\d+)([smhd])/);
-        if (!match) return -1;
-        const value = parseInt(match[1]);
-        const unit = match[2];
-        if (unit === 's') return value;
-        if (unit === 'm') return value * 60;
-        if (unit === 'h') return value * 3600;
-        if (unit === 'd') return value * 86400;
-        return -1;
-    }
-
-    function sortCards(grid, sortBy, direction) {
-        if (!grid) return;
-        const cards = Array.from(grid.querySelectorAll('.book-card'));
-
-        const sortedCards = cards.sort((a, b) => {
-            let comparison = 0;
-            const datasetKey = sortBy === 'last_sync' ? 'lastSync' : sortBy === 'finished_date' ? 'finished' : sortBy;
-            const valA = a.dataset[datasetKey] || '';
-            const valB = b.dataset[datasetKey] || '';
-
-            if (sortBy === 'title') {
-                comparison = valA.localeCompare(valB);
-            } else if (sortBy === 'progress') {
-                comparison = (parseFloat(valA) || 0) - (parseFloat(valB) || 0);
-            } else if (sortBy === 'status') {
-                comparison = valA.localeCompare(valB);
-            } else if (sortBy === 'last_sync') {
-                comparison = parseLastSync(valA) - parseLastSync(valB);
-            } else if (sortBy === 'finished_date') {
-                if (!valA && !valB) comparison = 0;
-                else if (!valA) comparison = 1;   // no date → end
-                else if (!valB) comparison = -1;
-                else comparison = valA.localeCompare(valB);
-            }
-
-            return direction === 'asc' ? comparison : -comparison;
-        });
-
-        var fragment = document.createDocumentFragment();
-        sortedCards.forEach(function(card) { fragment.appendChild(card); });
-        grid.appendChild(fragment);
-    }
-
-    function applySorting(sortBy) {
-        let direction;
-        if (lastSort === sortBy) {
-            const currentDirection = sortState[sortBy];
-            direction = currentDirection === 'asc' ? 'desc' : 'asc';
-            sortState[sortBy] = direction;
-        } else {
-            direction = sortState[sortBy];
-        }
-
-        lastSort = sortBy;
-        updateSortIndicator(direction);
-
-        sortCards(processingGrid, sortBy, direction);
-        sortCards(currentlyReadingGrid, sortBy, direction);
-        sortCards(finishedGrid, sortBy, direction);
-        sortCards(pausedGrid, sortBy, direction);
-        sortCards(dnfGrid, sortBy, direction);
-        sortCards(allBooksGrid, sortBy, direction);
-
-        localStorage.setItem('pagekeeper_sort', sortBy);
-        localStorage.setItem('pagekeeper_sort_state', JSON.stringify(sortState));
-    }
-
-    function updateSortIndicator(direction) {
-        if (directionBtn) {
-            directionBtn.textContent = direction === 'asc' ? '\u2191' : '\u2193';
-        }
-    }
-
-    if (sortSelect) {
-        sortSelect.addEventListener('change', (e) => {
-            applySorting(e.target.value);
-        });
-    }
-
-    if (directionBtn) {
-        directionBtn.addEventListener('click', () => {
-            applySorting(sortSelect.value);
-        });
-    }
-
-    if (currentlyReadingGrid || finishedGrid || pausedGrid || dnfGrid || allBooksGrid) {
-        applySorting(savedSort);
-    }
-
-    // Default finished grid to finished_date sort (newest first) unless user chose it globally
-    if (savedSort !== 'finished_date' && finishedGrid) {
-        sortCards(finishedGrid, 'finished_date', 'desc');
-    }
-
-    if (filterSelect) {
-        filterSelect.addEventListener('change', filterBooks);
-        const savedFilter = migrateLocalStorage('pagekeeper_filter', 'book_sync_filter') || 'all';
-        filterSelect.value = savedFilter;
-        filterBooks();
-    }
-
-    if (dashboardSearch) {
-        dashboardSearch.addEventListener('input', filterBooks);
-    }
-
     function refreshDashboard() {
         if (refreshPaused) {
             setTimeout(refreshDashboard, 30000);
             return;
         }
 
-        fetch('/api/status')
+        const visibleCards = new Map(Array.from(document.querySelectorAll('.book-card[data-book-id]'))
+            .map(card => [card.dataset.bookId, card]));
+        if (!visibleCards.size) return;
+        fetch('/api/status' + '?ids=' + Array.from(visibleCards.keys()).join(','))
             .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
             .then(data => {
                 if (!data || !data.mappings) return;
                 data.mappings.forEach(book => {
-                    const card = document.querySelector(`.book-card[data-book-id="${CSS.escape(String(book.id))}"]`);
+                    const card = visibleCards.get(String(book.id));
                     if (!card) return;
 
                     const progressPercent = card.querySelector('.progress-percent');
@@ -350,16 +129,21 @@ function initDashboard() {
                         break;
                     }
 
-                    anyStillProcessing = true;
+                    // Cancelled and permanently failed jobs only change through a user action, which reloads.
+                    if (info.status !== 'failed_permanent' && info.status !== 'transcription_cancelled') {
+                        anyStillProcessing = true;
+                    }
 
                     if (info.status === 'processing') {
-                        let pctVal = Number(info.job_progress);
-                        if (!isFinite(pctVal)) pctVal = 0;
-                        pctVal = Math.max(0, Math.min(100, pctVal));
-                        const fill = card.querySelector('.progress-bar-fill');
-                        const pct = card.querySelector('.progress-percent');
-                        if (fill) fill.style.width = `${pctVal}%`;
-                        if (pct) pct.textContent = `Transcribing... ${Math.round(pctVal)}%`;
+                        const progress = card.querySelector('progress');
+                        if (progress) {
+                            if (info.job_progress === null) progress.removeAttribute('value');
+                            else progress.value = Math.max(0, Math.min(100, Number(info.job_progress)));
+                        }
+                        const phase = card.querySelector('[data-job-phase]');
+                        if (phase && info.job_phase && phase.textContent !== info.job_phase) {
+                            phase.textContent = info.job_phase;
+                        }
                     }
                 }
 
@@ -624,33 +408,40 @@ function dnfBook(bookId, title) {
 }
 
 function retryTranscription(bookId, btn) {
-    btn.disabled = true;
-    const originalText = btn.textContent;
-    btn.textContent = "...";
+    return updateTranscriptionJob('/api/retry-transcription/', bookId, btn);
+}
 
-    fetch('/api/retry-transcription/' + encodeURIComponent(bookId), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
-    }).then(response => response.json())
-        .then(data => {
-            if (data.success) {
-                btn.textContent = "OK";
-                setTimeout(() => window.location.reload(), 1000);
-            } else {
-                btn.textContent = "Err";
-                setTimeout(() => {
-                    btn.textContent = originalText;
-                    btn.disabled = false;
-                }, 2000);
-            }
-        }).catch(error => {
-            console.error('Error:', error);
-            btn.textContent = "Err";
-            setTimeout(() => {
-                btn.textContent = originalText;
-                btn.disabled = false;
-            }, 2000);
+function cancelTranscription(bookId, btn) {
+    const title = document.querySelector(`.book-card[data-book-id="${CSS.escape(String(bookId))}"] .book-title`);
+    const name = title ? '"' + title.textContent.replace(/\s+/g, ' ').trim() + '"' : 'This book';
+    PKModal.confirm({
+        title: 'Cancel transcription?',
+        message: name + ' stays in PageKeeper and keeps any earlier alignment. Saved transcription progress is discarded, so starting again begins from the first audio part.',
+        confirmLabel: 'Cancel transcription',
+        onConfirm: () => updateTranscriptionJob('/api/cancel-transcription/', bookId, btn)
+    });
+}
+
+async function updateTranscriptionJob(endpoint, bookId, btn) {
+    const status = document.querySelector(`.book-card[data-book-id="${CSS.escape(String(bookId))}"] [data-job-action-status]`);
+    const showError = message => {
+        closeActionPanel();
+        if (status) status.textContent = message || 'Could not update transcription. Try again.';
+    };
+    btn.disabled = true;
+    try {
+        const response = await fetch(endpoint + encodeURIComponent(bookId), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
         });
+        const data = await response.json();
+        if (data.success) window.location.reload();
+        else showError(data.error);
+    } catch {
+        showError();
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 function markComplete(bookId, title) {

@@ -1,247 +1,145 @@
-import json
-from unittest.mock import MagicMock
+from unittest.mock import Mock
 
 import pytest
 
-from src.api.thunder_client import ThunderClient
-from src.db.models import Book, PendingSuggestion, TbrItem
+from src.db.database_service import DatabaseService
+from src.db.models import Book, HardcoverDetails, PendingSuggestion
 from src.services.libby_service import LibbyService
 
 
 @pytest.fixture
-def db():
-    db = MagicMock()
-    db.get_all_books.return_value = []
-    db.get_all_pending_suggestions.return_value = []
-    return db
+def libby_service(tmp_path):
+    db = DatabaseService(str(tmp_path / "libby.db"))
+    client = Mock()
+    client.get_holds.return_value = []
+    thunder = Mock()
+    thunder.get_media.side_effect = lambda title_id: {"isbn": "123-456"} if title_id == "isbn" else {}
+    thunder.extract_isbns.side_effect = lambda media: [media["isbn"]] if media else []
+    thunder.extract_cover.return_value = None
+    yield LibbyService(db, client, thunder)
+    db.db_manager.close()
 
 
-@pytest.fixture
-def libby():
-    libby = MagicMock()
-    libby.is_configured.return_value = True
-    return libby
-
-
-@pytest.fixture
-def thunder():
-    thunder = MagicMock(spec=ThunderClient)
-    thunder.extract_isbns = ThunderClient.extract_isbns
-    thunder.extract_cover = ThunderClient.extract_cover
-    return thunder
-
-
-@pytest.fixture
-def service(db, libby, thunder):
-    return LibbyService(database_service=db, libby_client=libby, thunder_client=thunder)
-
-
-def make_loan(psn="55881092-12503377", title="The Lost Metal", authors="Brandon Sanderson"):
-    card_id, title_id = psn.split("-")
+def loan(card, title_id, title="The Namesake", author="The Author"):
     return {
-        "psn_key": psn,
-        "card_id": card_id,
+        "psn_key": f"{card}-{title_id}",
+        "card_id": card,
         "title_id": title_id,
         "title": title,
-        "authors": authors,
-        "format": "audiobook",
-        "isbn": None,
-        "expires": None,
-        "library_key": "fairfax",
-        "media_type": "audiobook",
-        "isbns": ["9781250767286"],
-        "cover_url": None,
-        "reading_time": None,
+        "authors": author,
     }
 
 
-class TestThunder:
-    def test_extract_isbns_from_formats(self):
-        media = {"formats": [{"identifiers": [{"type": "ISBN", "value": "9781"}, {"type": "ASIN", "value": "x"}]}]}
-        assert ThunderClient.extract_isbns(media) == ["9781"]
-        assert ThunderClient.extract_isbns(None) == []
+def test_same_title_editions_and_two_cards_persist(libby_service):
+    db = libby_service.db
+    first = db.save_book(Book(title="The Namesake", author="The Author"))
+    second = db.save_book(Book(title="The Namesake", author="The Author"))
+    db.save_hardcover_details(HardcoverDetails(book_id=second.id, isbn="123456"))
+    libby_service.refresh([loan("a", "isbn"), loan("b", "isbn"), loan("c", "ambiguous")])
+    restarted = LibbyService(db, libby_service.libby, libby_service.thunder)
+    assert restarted.loan_keys(second.id) == ["a-isbn", "b-isbn"]
+    assert restarted.loan_keys(first.id) == []
+    items, _ = restarted.review_items()
+    unmatched = next(item for item in items if item[-1] is None)
+    assert restarted.review_loan(unmatched[0], first.id)
+    assert restarted.loan_keys(first.id) == ["c-ambiguous"]
+    linked = next(item for item in items if item[-1] == second.id)
+    assert restarted.review_loan(linked[0], first.id)
+    assert len(restarted.loan_keys(first.id)) == 2
+    assert len(restarted.loan_keys(second.id)) == 1
+    manual_key = next(key for key in restarted.loan_keys(first.id) if key != "c-ambiguous")
+    restarted.refresh([])
+    assert restarted.loan_keys(first.id) == []
+    reread = LibbyService(db, libby_service.libby, libby_service.thunder)
+    reread.refresh([loan(manual_key.split("-")[0], "isbn")])
+    assert reread.loan_keys(first.id) == [manual_key]
 
 
-class TestMatching:
-    def test_isbn_match_links_psn_key(self, service, db):
-        details = MagicMock()
-        details.isbn = "9781250767286"
-        book = Book(title="The Lost Metal")
-        book.hardcover_details = details
-        book.id = 7
-        db.get_all_books.return_value = [book]
-
-        service.match_loans([make_loan()])
-
-        assert book.libby_psn_key == "55881092-12503377"
-        db.save_book.assert_called_once_with(book)
-
-    def test_fuzzy_title_author_match(self, service, db):
-        book = Book(title="The Lost Metal", author="Brandon Sanderson")
-        book.id = 3
-        db.get_all_books.return_value = [book]
-
-        loan = make_loan()
-        loan["isbns"] = []
-        service.match_loans([loan])
-
-        assert book.libby_psn_key == "55881092-12503377"
-
-    def test_no_match_queues_suggestion(self, service, db):
-        db.get_all_books.return_value = [Book(title="Something Else Entirely")]
-        saved = []
-        db.save_pending_suggestion.side_effect = lambda s: saved.append(s)
-
-        loan = make_loan()
-        loan["isbns"] = []
-        service.match_loans([loan])
-
-        assert len(saved) == 1
-        assert saved[0].source == "libby_loan"
-        assert saved[0].source_id == "55881092-12503377"
-        assert isinstance(saved[0], PendingSuggestion)
-
-    def test_already_linked_skipped(self, service, db):
-        book = Book(title="The Lost Metal", libby_psn_key="55881092-12503377")
-        book.id = 1
-        db.get_all_books.return_value = [book]
-
-        service.match_loans([make_loan()])
-
-        db.save_book.assert_not_called()
+def test_different_author_and_hold_decisions_stay_resolved(libby_service, tmp_path):
+    db = libby_service.db
+    book = db.save_book(Book(title="The Namesake", author="A Different Author"))
+    shelf = [loan("a", "no-isbn")]
+    libby_service.libby.get_holds.return_value = [
+        {"cardId": "a", "id": "hold-1", "title": "First Hold"},
+        {"cardId": "a", "id": "hold-2", "title": "Second Hold"},
+    ]
+    libby_service.refresh(shelf)
+    assert libby_service.loan_keys(book.id) == []
+    items, _ = libby_service.review_items()
+    ids = {item[2]: item[0] for item in items}
+    assert libby_service.review_loan(ids["The Namesake"], None)
+    assert libby_service.merge_tbr_items([ids["First Hold"]]) == 1
+    assert libby_service.merge_tbr_items([ids["First Hold"]]) == 0
+    assert libby_service.dismiss_tbr_items([ids["Second Hold"]]) == 1
+    db.db_manager.close()
+    db = DatabaseService(str(tmp_path / "libby.db"))
+    try:
+        restarted = LibbyService(db, libby_service.libby, libby_service.thunder)
+        for _ in range(2):
+            restarted.refresh(shelf)
+        assert restarted.review_items()[0] == []
+        assert [item[0] for item in restarted.review_items(include_unlinked=True)[0]] == [ids["The Namesake"]]
+        assert [item.title for item in db.get_tbr_items()] == ["First Hold"]
+    finally:
+        db.db_manager.close()
 
 
-class TestLifecycle:
-    def test_missing_loan_unlinks_and_journals(self, service, db):
-        book = Book(title="Returned Book", libby_psn_key="gone-card-gone")
-        book.id = 9
-        db.get_all_books.return_value = [book]
+def test_vanished_hold_leaves_inbox_and_returns_if_it_reappears(libby_service):
+    hold = {"cardId": "a", "id": "hold-1", "title": "Gone Hold"}
+    libby_service.libby.get_holds.return_value = [hold]
+    libby_service.refresh([])
+    assert [item[2] for item in libby_service.review_items()[0]] == ["Gone Hold"]
 
-        service.handle_lifecycle([make_loan()])
+    libby_service.libby.get_holds.return_value = []
+    libby_service.refresh([])
+    assert libby_service.review_items()[0] == []
 
-        assert book.libby_psn_key is None
-        db.save_book.assert_called_once_with(book)
-        journal_call = db.add_reading_journal.call_args
-        assert journal_call.kwargs["book_id"] == 9
-        assert journal_call.kwargs["event"] == "note"
-        assert "returned" in journal_call.kwargs["entry"].lower()
-
-    def test_active_loan_untouched(self, service, db):
-        book = Book(title="Still Out", libby_psn_key="55881092-12503377")
-        book.id = 2
-        db.get_all_books.return_value = [book]
-
-        service.handle_lifecycle([make_loan()])
-
-        assert book.libby_psn_key == "55881092-12503377"
-        db.save_book.assert_not_called()
-        db.add_reading_journal.assert_not_called()
+    libby_service.libby.get_holds.return_value = [hold]
+    libby_service.refresh([])
+    assert [item[2] for item in libby_service.review_items()[0]] == ["Gone Hold"]
 
 
-class TestReadingTimeBackfill:
-    def test_delta_above_threshold_journals(self, service, db):
-        book = Book(title="Lost Metal", libby_psn_key="65497484-8209392")
-        book.id = 5
-        db.get_all_books.return_value = [book]
-        loan = make_loan("65497484-8209392")
-
-        loan["reading_time"] = 43491
-        service._maybe_journal_reading_time(loan)  # baseline established
-        loan["reading_time"] = 44200  # +709s
-        service._maybe_journal_reading_time(loan)
-
-        assert db.add_reading_journal.called
-        entry = db.add_reading_journal.call_args.kwargs["entry"]
-        assert "11 min" in entry or "12 min" in entry
-
-    def test_small_delta_ignored(self, service, db):
-        book = Book(title="X", libby_psn_key="a-b")
-        book.id = 1
-        db.get_all_books.return_value = [book]
-        loan = make_loan("a-b")
-        loan["reading_time"] = 10000
-        service._maybe_journal_reading_time(loan)
-        loan["reading_time"] = 10100  # +100s < threshold
-        service._maybe_journal_reading_time(loan)
-
-        db.add_reading_journal.assert_not_called()
+def test_journal_accumulates_across_restarts_and_ends_once(libby_service):
+    db = libby_service.db
+    book = db.save_book(Book(title="The Namesake", author="The Author", status="active"))
+    db.save_hardcover_details(HardcoverDetails(book_id=book.id, isbn="123456"))
+    shelf = [loan("a", "isbn")]
+    for seconds in (0, 120, 240, 360, 360):
+        restarted = LibbyService(db, libby_service.libby, libby_service.thunder)
+        restarted.refresh(shelf, {"a-isbn": {"reading_time": seconds}})
+    restarted.refresh([])
+    restarted.refresh([])
+    assert restarted.loan_keys(book.id) == []
+    entries = [entry.entry for entry in db.get_reading_journals(book.id)]
+    assert len(entries) == 2
+    assert any("~6 min" in entry for entry in entries)
+    assert any("loan ended" in entry for entry in entries)
+    assert db.get_book_by_id(book.id).status == "active"
 
 
-class TestTbrCuration:
-    def test_holds_become_review_suggestions(self, service, db, libby):
-        libby.get_sync_state.return_value = {
-            "cards": [{"id": "42"}],
-            "holds": [{"cardId": "42", "id": "tid1", "title": "Hold Book", "firstCreatorName": "Auth"}],
-        }
-        db.get_all_pending_suggestions.return_value = []
-        saved = []
-        db.save_pending_suggestion.side_effect = lambda s: saved.append(s)
-
-        service.sync_hold_suggestions()
-
-        assert len(saved) == 1
-        assert saved[0].source == "libby_hold"
-        assert saved[0].title == "Hold Book"
-
-    def test_merge_creates_tbr_items_only_on_explicit_action(self, service, db):
-        sugg = PendingSuggestion(source="libby_hold", source_id="hold:42:tid1", title="Hold Book", author="Auth")
-        sugg.id = 11
-        sugg.status = "pending"
-        db.get_all_pending_suggestions.return_value = [sugg]
-        added = []
-        db.add_tbr_item.side_effect = lambda title, **kw: added.append((title, kw.get("source")))
-
-        merged = service.merge_tbr_items([11])
-
-        assert merged == 1
-        assert added == [("Hold Book", "libby")]
-        assert sugg.status == "merged"
-
-    def test_dismiss_marks_without_tbr(self, service, db):
-        sugg = PendingSuggestion(source="libby_hold", source_id="hold:42:x", title="Nope")
-        sugg.id = 12
-        sugg.status = "pending"
-        db.get_all_pending_suggestions.return_value = [sugg]
-
-        dismissed = service.dismiss_tbr_items([12])
-
-        assert dismissed == 1
-        assert sugg.status == "dismissed"
-        db.add_tbr_item.assert_not_called()
-
-    def test_suggestions_json_serializable(self, service, db, libby):
-        libby.get_sync_state.return_value = {
-            "cards": [{"id": "42"}],
-            "holds": [{"cardId": "42", "id": "t", "title": "T"}],
-        }
-        captured = {}
-        db.save_pending_suggestion.side_effect = lambda s: captured.setdefault("s", s)
-        db.get_all_pending_suggestions.return_value = []
-
-        service.sync_hold_suggestions()
-
-        json.loads(captured["s"].matches_json)  # raises if malformed
+def test_title_and_author_without_isbn_waits_for_review(libby_service):
+    book = libby_service.db.save_book(Book(title="The Namesake", author="The Author"))
+    libby_service.refresh([loan("a", "no-isbn")])
+    assert libby_service.loan_keys(book.id) == []
+    items, _ = libby_service.review_items()
+    assert [(item[2], item[-1]) for item in items] == [("The Namesake", None)]
 
 
-class TestRefreshWiring:
-    def test_refresh_passes_positions_and_runs_pipeline(self, service, db, libby, thunder):
-        loan = make_loan()
-        loan["reading_time"] = None
-        libby.get_active_loans.return_value = [loan]
-        thunder.get_media.return_value = {"formats": [{"identifiers": [{"type": "ISBN", "value": "9781"}]}]}
+def test_unreadable_hold_list_keeps_the_inbox(libby_service):
+    hold = {"cardId": "a", "id": "hold-1", "title": "Kept Hold"}
+    libby_service.libby.get_holds.return_value = [hold]
+    libby_service.refresh([])
 
-        service.refresh(positions={})
+    libby_service.libby.get_holds.return_value = None
+    libby_service.refresh([])
 
-        assert loan["isbns"] == ["9781"]
-        db.save_book.assert_not_called()  # nothing matched in an empty library
-
-    def test_refresh_noop_when_sync_fails(self, service, db, libby):
-        libby.get_active_loans.return_value = None
-        service.refresh({})
-        db.save_book.assert_not_called()
+    assert [item[2] for item in libby_service.review_items()[0]] == ["Kept Hold"]
 
 
-class TestTbrModelCompat:
-    def test_tbr_item_accepts_libby_source(self):
-        item = TbrItem(title="T", source="libby")
-        assert item.source == "libby"
+def test_hidden_unlinked_loan_shows_in_unlinked_view(libby_service):
+    libby_service.refresh([loan("a", "hidden-loan", title="Hidden Loan")])
+    with libby_service.db.get_session() as session:
+        session.query(PendingSuggestion).filter_by(source="libby_loan").update({"status": "hidden"})
+
+    assert libby_service.review_items()[0] == []
+    assert [item[2] for item in libby_service.review_items(include_unlinked=True)[0]] == ["Hidden Loan"]

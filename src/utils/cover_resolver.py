@@ -12,7 +12,7 @@ def resolve_placeholder_logo(book, book_type, grimmory_meta):
     return None
 
 
-def resolve_book_covers(book, abs_service, database_service, book_type, grimmory_meta=None, hardcover_details=None):
+def resolve_book_covers(book, book_type, grimmory_meta=None, hardcover_details=None):
     """Resolve cover URLs for a book using the priority waterfall.
 
     Priority chain:
@@ -47,10 +47,8 @@ def resolve_book_covers(book, abs_service, database_service, book_type, grimmory
         cover_url = f"/covers/{book.kosync_doc_id}.jpg"
 
     # Hardcover cover fallback
-    if not cover_url and book.id:
-        hc = hardcover_details if hardcover_details is not None else database_service.get_hardcover_details(book.id)
-        if hc and hc.hardcover_cover_url:
-            cover_url = hc.hardcover_cover_url
+    if not cover_url and hardcover_details:
+        cover_url = hardcover_details.hardcover_cover_url
 
     non_abs_cover_url = cover_url
     if not custom_cover_url and abs_cover_url:

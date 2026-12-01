@@ -64,6 +64,14 @@
     "kind": "api"
   },
   {
+    "rule": "/api/cancel-transcription/<book_ref>",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "books.cancel_transcription",
+    "kind": "api"
+  },
+  {
     "rule": "/api/cover-proxy/<book_ref>",
     "methods": [
       "GET"
@@ -269,6 +277,23 @@
       "POST"
     ],
     "endpoint": "settings_page.libby_disconnect",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/libby/positions/remove",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "settings_page.libby_remove_positions",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/libby/status",
+    "methods": [
+      "GET",
+      "POST"
+    ],
+    "endpoint": "settings_page.libby_status",
     "kind": "api"
   },
   {
@@ -713,6 +738,14 @@
     "kind": "api"
   },
   {
+    "rule": "/api/transcription/test",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "settings_page.test_transcription",
+    "kind": "api"
+  },
+  {
     "rule": "/batch-match",
     "methods": [
       "GET",
@@ -897,6 +930,14 @@
       "GET"
     ],
     "endpoint": "matching.suggestions",
+    "kind": "page"
+  },
+  {
+    "rule": "/suggestions/libby/<int:suggestion_id>",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "matching.review_libby_suggestion",
     "kind": "page"
   },
   {

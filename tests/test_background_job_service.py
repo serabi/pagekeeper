@@ -1,12 +1,14 @@
 """Tests for BackgroundJobService — focused on error paths and job lifecycle."""
 
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
 from src.db.models import Job
+from src.services.alignment_service import AlignmentService
 from src.services.background_job_service import BackgroundJobService
 from src.services.storyteller_submission_service import StorytellerDeferral
 
@@ -102,8 +104,7 @@ class TestCheckPendingJobs:
             service.check_pending_jobs()
 
             assert book.status == "processing"
-            db.save_book.assert_called_with(book)
-            db.save_job.assert_called_once()
+            assert db.save_job.call_args.kwargs == {"book_status": "processing"}
             mock_thread.assert_called_once()
             mock_instance.start.assert_called_once()
 
@@ -196,6 +197,12 @@ class TestCheckPendingJobs:
 # ---------------------------------------------------------------------------
 
 
+def _recorded_failure(db):
+    session = db.get_session.return_value.__enter__.return_value
+    status = session.query.return_value.filter_by.return_value.update.call_args[0][0]["status"]
+    return session.add.call_args[0][0], status
+
+
 class TestRunBackgroundJob:
     def test_success_flow(self):
         """All three phases succeed — book becomes active."""
@@ -218,7 +225,7 @@ class TestRunBackgroundJob:
     def test_storyteller_deferral_does_not_increment_retry(self):
         """StorytellerDeferral sets failed_retry_later without incrementing retry_count."""
         book = _make_book()
-        db = Mock()
+        db = MagicMock()
         existing_job = _make_job(retry_count=2, progress=0.3)
         db.get_latest_job.return_value = existing_job
         service = _make_service(database_service=db)
@@ -227,15 +234,14 @@ class TestRunBackgroundJob:
 
         service._run_background_job(book)
 
-        assert book.status == "failed_retry_later"
-        db.save_book.assert_called_with(book)
-        saved_job = db.save_job.call_args[0][0]
+        saved_job, status = _recorded_failure(db)
+        assert status == "failed_retry_later"
         assert saved_job.retry_count == 2  # not incremented
 
     def test_exception_increments_retry_count(self):
         """Generic exception increments retry_count."""
         book = _make_book()
-        db = Mock()
+        db = MagicMock()
         existing_job = _make_job(retry_count=1, progress=0.1)
         db.get_latest_job.return_value = existing_job
         service = _make_service(database_service=db)
@@ -245,15 +251,15 @@ class TestRunBackgroundJob:
         with patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}):
             service._run_background_job(book)
 
-        assert book.status == "failed_retry_later"
-        saved_job = db.save_job.call_args[0][0]
+        saved_job, status = _recorded_failure(db)
+        assert status == "failed_retry_later"
         assert saved_job.retry_count == 2
-        assert saved_job.last_error == "disk full"
+        assert saved_job.last_error == "PageKeeper could not prepare or align this book. Check the sources and retry."
 
     def test_max_retries_marks_permanent_failure(self):
         """Hitting max retries sets status to failed_permanent."""
         book = _make_book()
-        db = Mock()
+        db = MagicMock()
         existing_job = _make_job(retry_count=4, progress=0.5)
         db.get_latest_job.return_value = existing_job
         service = _make_service(database_service=db)
@@ -263,51 +269,24 @@ class TestRunBackgroundJob:
         with patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}):
             service._run_background_job(book)
 
-        assert book.status == "failed_permanent"
+        assert _recorded_failure(db)[1] == "failed_permanent"
 
-    def test_max_retries_cleans_audio_cache(self):
-        """On permanent failure, audio cache directory is cleaned up."""
+    def test_max_retries_preserves_audio_checkpoint_for_manual_retry(self):
         book = _make_book(abs_id="abc-456")
-        db = Mock()
-        existing_job = _make_job(retry_count=4)
-        db.get_latest_job.return_value = existing_job
-        service = _make_service(database_service=db, data_dir="/tmp/data")
-
+        db = MagicMock()
+        db.get_latest_job.return_value = _make_job(retry_count=4)
+        service = _make_service(database_service=db)
         service._phase_acquire_epub = Mock(side_effect=RuntimeError("fail"))
 
-        with (
-            patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}),
-            patch("shutil.rmtree") as mock_rmtree,
-            patch.object(Path, "exists", return_value=True),
-        ):
+        with patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}):
             service._run_background_job(book)
 
-            mock_rmtree.assert_called_once()
-
-    def test_max_retries_audio_cache_cleanup_failure_logged(self):
-        """Cache cleanup failure is caught and logged, not re-raised."""
-        book = _make_book(abs_id="abc-456")
-        db = Mock()
-        existing_job = _make_job(retry_count=4)
-        db.get_latest_job.return_value = existing_job
-        service = _make_service(database_service=db, data_dir="/tmp/data")
-
-        service._phase_acquire_epub = Mock(side_effect=RuntimeError("fail"))
-
-        with (
-            patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}),
-            patch("shutil.rmtree", side_effect=OSError("permission denied")),
-            patch.object(Path, "exists", return_value=True),
-        ):
-            # Should not raise
-            service._run_background_job(book)
-
-        assert book.status == "failed_permanent"
+        service.transcriber.discard_audio_checkpoint.assert_not_called()
 
     def test_exception_with_no_existing_job(self):
         """When get_latest_job returns None, retry_count starts from 0."""
         book = _make_book()
-        db = Mock()
+        db = MagicMock()
         db.get_latest_job.return_value = None
         service = _make_service(database_service=db)
 
@@ -316,9 +295,9 @@ class TestRunBackgroundJob:
         with patch.dict("os.environ", {"JOB_MAX_RETRIES": "5"}):
             service._run_background_job(book)
 
-        saved_job = db.save_job.call_args[0][0]
+        saved_job, status = _recorded_failure(db)
         assert saved_job.retry_count == 1
-        assert book.status == "failed_retry_later"
+        assert status == "failed_retry_later"
 
 
 # ---------------------------------------------------------------------------
@@ -367,10 +346,10 @@ class TestCleanupStaleJobs:
 
         service.cleanup_stale_jobs()
 
-        assert book.status == "failed_retry_later"
+        assert db.save_job.call_args.kwargs == {"book_status": "failed_retry_later"}
         saved_job = db.save_job.call_args[0][0]
         assert saved_job.retry_count == 2
-        assert saved_job.last_error == "Interrupted by restart"
+        assert saved_job.last_error.startswith("Interrupted by restart.")
 
     def test_processing_book_no_existing_job_gets_zero_retries(self):
         """Processing book without existing job record gets retry_count=0."""
@@ -516,27 +495,19 @@ class TestPhaseAcquireEpub:
 
 
 class TestPhaseAlignment:
-    def test_storyteller_native_skips_transcript(self):
-        """STORYTELLER_NATIVE source skips transcript requirement."""
-        book = _make_book()
-        db = Mock()
-        job = _make_job()
-        db.get_latest_job.return_value = job
-        service = _make_service(database_service=db)
+    def test_storyteller_native_publishes_map_with_book(self, db):
+        """STORYTELLER_NATIVE saves the phase 2 map in the finishing transaction."""
+        book = _save_book(db, status="processing")
+        alignment = AlignmentService(db, Mock())
+        service = _make_service(database_service=db, alignment_service=alignment)
+        alignment_map = [{"char": 0, "ts": 0.0}, {"char": 4, "ts": 1.0}]
 
         service._phase_alignment(
-            book,
-            "abs-123",
-            "Test",
-            Path("/tmp/t.epub"),
-            None,
-            "STORYTELLER_NATIVE",
-            "text",
-            [],
-            Mock(),
+            book, "abs-123", "Test", Path("/tmp/t.epub"), alignment_map, "STORYTELLER_NATIVE", "text", [], Mock(),
         )
 
-        assert book.status == "active"
+        assert db.get_book_by_id(book.id).status == "active"
+        assert alignment._get_alignment(book.id) == alignment_map
 
     def test_no_transcript_raises(self):
         """No transcript with non-Storyteller source raises."""
@@ -589,57 +560,40 @@ class TestPhaseAlignment:
                 Mock(),
             )
 
-    def test_success_updates_book_and_job(self):
+    def test_success_updates_book_and_job(self, db):
         """Successful alignment updates book status and clears job error."""
-        book = _make_book()
-        alignment = Mock()
-        alignment.align_and_store.return_value = True
-        db = Mock()
-        job = _make_job(retry_count=2, last_error="prev error")
-        db.get_latest_job.return_value = job
-        service = _make_service(database_service=db, alignment_service=alignment)
+        book = _save_book(db, status="processing")
+        db.save_job(Job(abs_id=book.abs_id, book_id=book.id, last_attempt=time.time(), retry_count=2, last_error="prev"))
+        service = _make_service(database_service=db, alignment_service=_publishing_alignment())
 
         service._phase_alignment(
-            book,
-            "abs-123",
-            "Test",
-            Path("/tmp/test.epub"),
-            "transcript",
-            "WHISPER",
-            "text",
-            [],
-            Mock(),
+            book, "abs-123", "Test", Path("/tmp/test.epub"), "transcript", "WHISPER", "text", [], Mock(),
         )
 
-        assert book.status == "active"
-        assert book.ebook_filename == "test.epub"
-        assert job.retry_count == 0
-        assert job.last_error is None
-        assert job.progress == 1.0
+        current, job = db.get_book_by_id(book.id), db.get_latest_job(book.id)
+        assert (current.status, current.ebook_filename) == ("active", "test.epub")
+        assert (job.retry_count, job.last_error, job.progress, job.phase) == (0, None, 1.0, "Ready")
 
-    def test_no_job_record_on_completion_does_not_crash(self):
+    def test_no_job_record_on_completion_does_not_crash(self, db):
         """If job record is missing at completion, it logs but does not crash."""
-        book = _make_book()
-        alignment = Mock()
-        alignment.align_and_store.return_value = True
-        db = Mock()
-        db.get_latest_job.return_value = None
-        service = _make_service(database_service=db, alignment_service=alignment)
+        book = _save_book(db, status="processing")
+        service = _make_service(database_service=db, alignment_service=_publishing_alignment())
 
-        # Should not raise
         service._phase_alignment(
-            book,
-            "abs-123",
-            "Test",
-            Path("/tmp/test.epub"),
-            "transcript",
-            "WHISPER",
-            "text",
-            [],
-            Mock(),
+            book, "abs-123", "Test", Path("/tmp/test.epub"), "transcript", "WHISPER", "text", [], Mock(),
         )
 
-        assert book.status == "active"
+        assert db.get_book_by_id(book.id).status == "active"
+
+
+def _publishing_alignment():
+    def store(*_args, commit_guard, **_kwargs):
+        with commit_guard():
+            return True
+
+    alignment = Mock()
+    alignment.align_and_store.side_effect = store
+    return alignment
 
 
 # ---------------------------------------------------------------------------
@@ -672,10 +626,13 @@ class TestPhaseTranscription:
         grimmory_client.get_audio_files.assert_called_once_with("default:10:42")
         abs_client.get_audio_files.assert_not_called()
         transcriber.process_audio.assert_called_once_with(
-            "default:10:42",
+            f"book-{book.id}",
             audio_files,
             full_book_text="book text",
             progress_callback=transcriber.process_audio.call_args.kwargs["progress_callback"],
+            phase_callback=transcriber.process_audio.call_args.kwargs["phase_callback"],
+            check_current=None,
+            commit_guard=nullcontext,
         )
 
     def test_smil_failure_falls_back_to_whisper(self):
@@ -703,3 +660,109 @@ class TestPhaseTranscription:
 
         assert source == "WHISPER"
         assert raw == "whisper transcript"
+
+
+# ---------------------------------------------------------------------------
+# Job control against a real database
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def db(tmp_path):
+    from src.db.database_service import DatabaseService
+
+    service = DatabaseService(str(tmp_path / "jobs.sqlite"))
+    yield service
+    service.db_manager.close()
+
+
+def _save_book(db, status="pending"):
+    from src.db.models import Book
+
+    return db.save_book(Book(abs_id="fixture", title="Fixture", status=status, ebook_filename="book.epub"))
+
+
+def _alignment_count(db, book_id):
+    from src.db.models import BookAlignment
+
+    with db.get_session() as session:
+        return session.query(BookAlignment).filter_by(book_id=book_id).count()
+
+
+class TestJobControl:
+    def test_cancelling_rerun_keeps_earlier_alignment(self, db):
+        from src.db.models import BookAlignment
+
+        book = _save_book(db, status="processing")
+        with db.get_session() as session:
+            session.add(BookAlignment(book_id=book.id, alignment_map_json='[{"char": 0, "ts": 0.0}]'))
+        service = _make_service(database_service=db)
+
+        assert service.stop_job(book.id)
+
+        assert _alignment_count(db, book.id) == 1
+        assert db.get_book_by_id(book.id).status == "active"
+
+    def test_cancelling_first_run_marks_book_cancelled(self, db):
+        book = _save_book(db, status="processing")
+        service = _make_service(database_service=db)
+
+        assert service.stop_job(book.id)
+
+        assert db.get_book_by_id(book.id).status == "transcription_cancelled"
+
+    def test_cancelling_running_job_discards_checkpoint(self, db):
+        book = _save_book(db, status="processing")
+        service = _make_service(database_service=db)
+        service._running_book_id = book.id
+
+        assert service.stop_job(book.id)
+
+        service.transcriber.discard_audio_checkpoint.assert_called_once_with(f"book-{book.id}")
+
+    @pytest.mark.parametrize("status", ["pending", "processing"])
+    def test_failed_book_update_discards_new_job(self, db, status):
+        from sqlalchemy import text
+
+        book = _save_book(db, status=status)
+        db.save_job(Job(abs_id=book.abs_id, book_id=book.id, last_attempt=1.0, phase="Earlier"))
+        with db.get_session() as session:
+            session.execute(text("CREATE TRIGGER fail BEFORE UPDATE ON books BEGIN SELECT RAISE(ABORT, 'locked'); END"))
+        service = _make_service(database_service=db)
+        service.alignment_service.has_alignment.return_value = False
+
+        with patch("threading.Thread"):
+            if status == "pending":
+                with pytest.raises(Exception, match="locked"):
+                    service.check_pending_jobs()
+            else:
+                service.cleanup_stale_jobs()
+
+        assert db.get_latest_job(book.id).phase == "Earlier"
+        assert db.get_book_by_id(book.id).status == status
+
+    def test_failed_job_insert_leaves_book_queued(self, db):
+        book = _save_book(db)
+        service = _make_service(database_service=db)
+
+        with patch.object(db, "save_job", side_effect=OSError("disk full")), pytest.raises(OSError):
+            service.check_pending_jobs()
+
+        assert db.get_book_by_id(book.id).status == "pending"
+        assert service._job_thread is None
+
+    def test_failed_job_keeps_edits_made_during_run(self, db):
+        book = _save_book(db, status="processing")
+        service = _make_service(database_service=db)
+
+        def edit_then_fail(*_args, **_kwargs):
+            edited = db.get_book_by_id(book.id)
+            edited.title = "Edited"
+            db.save_book(edited)
+            raise RuntimeError("fail")
+
+        service._phase_acquire_epub = Mock(side_effect=edit_then_fail)
+        service._run_background_job(book)
+
+        current = db.get_book_by_id(book.id)
+        assert (current.title, current.status) == ("Edited", "failed_retry_later")

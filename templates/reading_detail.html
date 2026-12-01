@@ -136,11 +136,18 @@
                         {% else %}
                           {% set state = 'empty' %}
                         {% endif %}
-                        <button class="r-star-btn r-star-{{ state }}" data-index="{{ i }}" type="button" title="{{ i }}/5">&#9733;</button>
+                        <span aria-hidden="true" class="r-star-btn r-star-{{ state }}" data-index="{{ i }}">&#9733;</span>
                         {% endfor %}
-                        <span class="r-rating-label" id="rating-label">{% if book.rating %}{{ book.rating }}/5{% else %}Rate{% endif %}</span>
+                        <label class="r-rating-label" for="rating-choice">Rating</label>
+                        <select id="rating-choice" class="r-sort-select">
+                            <option value="" {% if not rating %}selected{% endif %}>Unrated</option>
+                            {% for step in range(1, 11) %}
+                            {% set value = step / 2 %}
+                            <option value="{{ value }}" {% if rating == value %}selected{% endif %}>{{ '%g'|format(value) }} / 5</option>
+                            {% endfor %}
+                        </select>
                     </div>
-                    <div class="r-rating-sync" id="rating-sync-status" {% if not hardcover_rating_sync_available %}hidden{% endif %}></div>
+                    <div class="r-rating-sync" id="rating-sync-status" role="status" {% if not hardcover_rating_sync_available %}hidden{% endif %}></div>
 
                     {# Action buttons #}
                     <div class="r-hero-actions">
@@ -496,6 +503,7 @@
                             <button type="button" class="btn btn-secondary btn-sm r-journal-cancel hidden" id="journal-cancel">Cancel</button>
                             <button type="submit" class="btn btn-primary btn-sm r-journal-submit" id="journal-submit">Add Note</button>
                         </div>
+                    <p id="journal-save-status" role="status"></p>
                     </form>
                 </div>
 

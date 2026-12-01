@@ -3,6 +3,8 @@ import json
 import logging
 import os
 import uuid
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import requests
 
@@ -18,7 +20,8 @@ DEWEY_VERSION = "22.1.0"
 # Chips are bound to the User-Agent they were created with and reader
 # endpoints are gated to tokens minted by real dewey sessions — clone-code
 # chips never get reader access no matter what they present (verified live
-# Aug 2026). We pair by importing the user's browser-session token.
+# Aug 2026). Setup-code pairing reads the shelf; positions need the optional
+# browser-session identity token.
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/133.0.0.0 Safari/537.36"
@@ -64,10 +67,12 @@ class LibbyClient:
 
     Sentry calls use Bearer auth; passport-session hosts authenticate via
     the per-session hash in the URL plus a one-time message handshake, and
-    must NOT receive an Authorization header. See docs/LIBBY.md.
+    must NOT receive an Authorization header. See LIBBY.md.
     """
 
     def __init__(self, database_service=None, env_prefix="LIBBY"):
+        self.position_access_rejected = False
+        self.reader_throttled = False
         self.db = database_service
         self.env_prefix = env_prefix
         self.session = requests.Session()
@@ -79,6 +84,7 @@ class LibbyClient:
             }
         )
         self._last_sync_state = None
+        self.retry_after_seconds = 0
 
     # ── Configuration ──────────────────────────────────────────────
 
@@ -94,8 +100,8 @@ class LibbyClient:
 
     @property
     def active_sync_token(self) -> str | None:
-        """Token used for /chip/sync calls — prefer the full-access one."""
-        return self.identity_token or self.sync_token
+        """Token used for /chip/sync calls — prefer the shelf-only chip."""
+        return self.sync_token or self.identity_token
 
     @property
     def can_read_positions(self) -> bool:
@@ -116,37 +122,31 @@ class LibbyClient:
 
     # ── Settings persistence ───────────────────────────────────────
 
-    def _persist_setting(self, key, value):
-        os.environ[key] = str(value)
+    def _persist_settings(self, **values):
+        values = {f"{self.env_prefix}_{key}": value for key, value in values.items()}
         if self.db is not None:
-            try:
-                self.db.set_setting(key, str(value))
-            except Exception as e:
-                logger.error("Libby: failed to persist setting %s: %s", key, e)
+            self.db.set_settings(values)
+        os.environ.update(values)
 
-    def _clear_setting(self, key):
-        os.environ[key] = ""
-        if self.db is not None:
-            try:
-                self.db.set_setting(key, "")
-            except Exception as e:
-                logger.error("Libby: failed to clear setting %s: %s", key, e)
+    def _save_pairing(self, **credentials):
+        self._persist_settings(ENABLED="true", DEVICE_ID=self.device_id or str(uuid.uuid4()), **credentials)
+        self._last_sync_state = None
 
     def ensure_device_id(self) -> str:
         existing = self.device_id
         if existing:
             return existing
         generated = str(uuid.uuid4())
-        self._persist_setting(f"{self.env_prefix}_DEVICE_ID", generated)
+        self._persist_settings(DEVICE_ID=generated)
         logger.info("Libby: generated device id %s", sanitize_log_data(generated))
         return generated
 
     # ── HTTP helpers ───────────────────────────────────────────────
 
-    def _sentry_request(self, method, path, json_body=None, form_body=None, bearer=True):
+    def _sentry_request(self, method, path, json_body=None, form_body=None, bearer=True, token=None):
         headers = {}
         if bearer:
-            token = self.active_sync_token
+            token = token or self.active_sync_token
             if not token:
                 logger.warning("Libby: no identity token for %s request", path)
                 return None
@@ -191,18 +191,19 @@ class LibbyClient:
             }
         chip_token, chip_id = chip
 
-        clone_response = self.session.post(
-            f"{SENTRY_BASE}/chip/clone/code",
-            data={"code": clean_code},
-            headers={"Authorization": f"Bearer {chip_token}", "Accept": "application/json"},
-            timeout=REQUEST_TIMEOUT,
-        )
+        try:
+            clone_response = self.session.post(
+                f"{SENTRY_BASE}/chip/clone/code",
+                data={"code": clean_code},
+                headers={"Authorization": f"Bearer {chip_token}", "Accept": "application/json"},
+                timeout=REQUEST_TIMEOUT,
+            )
+        except requests.RequestException:
+            clone_response = None
         if clone_response is None:
-            self._clear_setting(f"{self.env_prefix}_SYNC_TOKEN")
             return {"success": False, "error": "network_error", "detail": "Could not reach Libby."}
 
         if clone_response.status_code in (401, 403):
-            self._clear_setting(f"{self.env_prefix}_SYNC_TOKEN")
             return {
                 "success": False,
                 "error": "revoked_token",
@@ -234,15 +235,14 @@ class LibbyClient:
             state = {}
 
         cards = self._extract_cards(state or {})
-        if not cards:
+        if not cards or not self._valid_shelf(state):
             return {
                 "success": False,
                 "error": "expired_code",
                 "detail": "Pairing succeeded but no cards came across — regenerate the code and retry.",
             }
 
-        self._persist_setting(f"{self.env_prefix}_SYNC_TOKEN", chip_token)
-        self.ensure_device_id()
+        self._save_pairing(SYNC_TOKEN=chip_token)
         logger.info(
             "Libby: setup-code pairing complete; %d card(s) linked (%s)",
             len(cards),
@@ -297,23 +297,23 @@ class LibbyClient:
                 headers={"Authorization": f"Bearer {clean_token}"},
                 timeout=REQUEST_TIMEOUT,
             )
-            state = response.json() if response.status_code == 200 else None
+            rejected = response.status_code in (401, 403)
+            state = response.json() if response.status_code == 200 else {} if rejected else None
         except (requests.RequestException, ValueError):
             state = None
 
         if state is None:
             return {"success": False, "error": "network_error", "detail": "Could not reach Libby."}
 
-        if state.get("result") in ("missing_chip", "revoked") or not self._extract_cards(state):
+        if not self._valid_shelf(state) or not self._extract_cards(state):
             return {
                 "success": False,
                 "error": "revoked_token",
                 "detail": "Libby rejected that token — it may have expired. Refresh libbyapp.com and copy a fresh one.",
             }
 
-        self._persist_setting(f"{self.env_prefix}_IDENTITY_TOKEN", clean_token)
+        self._save_pairing(IDENTITY_TOKEN=clean_token)
         cards = self._extract_cards(state)
-        self.ensure_device_id()
         logger.info(
             "Libby: identity token paired; %d card(s) linked (%s)",
             len(cards),
@@ -322,44 +322,27 @@ class LibbyClient:
         return {"success": True, "cards": cards}
 
     def disconnect(self) -> bool:
-        """Revoke every paired chip server-side.
+        """Revoke only the setup-code chip created for PageKeeper."""
+        token = self.sync_token
+        if not token or token == self.identity_token:
+            return True
+        try:
+            response = self.session.post(
+                f"{SENTRY_BASE}/chip/revoke",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=REQUEST_TIMEOUT,
+            )
+        except requests.RequestException as exc:
+            logger.warning("Libby: setup chip revoke failed: %s", sanitize_exception(exc))
+            return False
+        return response.status_code in (200, 401, 403)
 
-        Returns True when each present token was revoked or already invalid
-        (401/403) — both mean safe-to-disconnect. Returns False only when a
-        revocation could not be confirmed (network/5xx), in which case the
-        caller should keep local settings intact.
-        """
-        ok = True
-        for label, token in (
-            ("identity", self.identity_token),
-            ("sync", self.sync_token),
-        ):
-            if not token:
-                continue
-            try:
-                response = self.session.post(
-                    f"{SENTRY_BASE}/chip/revoke",
-                    headers={"Authorization": f"Bearer {token}"},
-                    timeout=REQUEST_TIMEOUT,
-                )
-            except requests.RequestException as e:
-                logger.error("Libby: %s chip revoke failed: %s", label, sanitize_exception(e))
-                ok = False
-                continue
-            if response.status_code == 200:
-                logger.info("Libby: %s chip revoked", label)
-            elif response.status_code in (401, 403):
-                logger.info("Libby: %s chip already invalid; treating as disconnected", label)
-            else:
-                logger.error("Libby: %s chip revoke returned HTTP %s", label, response.status_code)
-                ok = False
-        return ok
+    def remove_position_access(self):
+        self._persist_settings(IDENTITY_TOKEN="")
+        self._last_sync_state = None
 
     def clear_credentials(self):
-        """Remove all Libby tokens + device id from settings and env."""
-        self._clear_setting(f"{self.env_prefix}_IDENTITY_TOKEN")
-        self._clear_setting(f"{self.env_prefix}_SYNC_TOKEN")
-        self._clear_setting(f"{self.env_prefix}_DEVICE_ID")
+        self._persist_settings(IDENTITY_TOKEN="", SYNC_TOKEN="", DEVICE_ID="", ENABLED="false")
         self._last_sync_state = None
 
     @staticmethod
@@ -397,10 +380,14 @@ class LibbyClient:
         """GET /chip/sync → loans, holds, cards. Returns None on failure."""
         if not force and self._last_sync_state is not None:
             return self._last_sync_state
+        self.retry_after_seconds = 0
         response = self._sentry_request("GET", "/chip/sync")
         if response is None:
             return None
         if response.status_code != 200:
+            if response.status_code in (401, 403) and not self.sync_token and self.identity_token:
+                self.position_access_rejected = True
+            self.retry_after_seconds = self._retry_after(response.headers.get("Retry-After", ""))
             logger.error("Libby: /chip/sync returned HTTP %s", response.status_code)
             return None
         try:
@@ -408,16 +395,50 @@ class LibbyClient:
         except ValueError as e:
             logger.error("Libby: /chip/sync returned invalid JSON: %s", e)
             return None
+        if not self._valid_shelf(state):
+            logger.error("Libby: /chip/sync returned an unexpected shelf shape")
+            return None
         self._last_sync_state = state
         return state
 
-    def get_active_loans(self) -> list[dict] | None:
+    def _note_reader_failure(self, response):
+        if response.status_code in (401, 403):
+            self.position_access_rejected = True
+        elif response.status_code == 429:
+            self.reader_throttled = True
+            self.retry_after_seconds = self._retry_after(response.headers.get("Retry-After", ""))
+
+    @staticmethod
+    def _retry_after(value):
+        if not isinstance(value, str) or not value:
+            return 0
+        try:
+            if value.isdigit():
+                return int(value)
+            return max(0, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds())
+        except (ValueError, TypeError, OverflowError):
+            return 0
+
+    @staticmethod
+    def _valid_shelf(state):
+        return (
+            isinstance(state, dict)
+            and state.get("result") not in ("missing_chip", "revoked")
+            and isinstance(state.get("loans"), list)
+            and isinstance(state.get("cards"), list)
+            and all(isinstance(card, dict) and (card.get("cardId") or card.get("id")) is not None
+                    for card in state["cards"])
+            and all(isinstance(loan, dict) and loan.get("cardId") is not None
+                    and (loan.get("id") or loan.get("titleId")) for loan in state["loans"])
+        )
+
+    def get_active_loans(self, force=False) -> list[dict] | None:
         """Return normalized active loans from the last sync state.
 
         Returns None when /chip/sync could not be fetched; [] when synced
         but empty. Each entry: {psn_key, card_id, title_id, title, authors,
         format, isbn, expires, library_key, media_type}."""
-        state = self.get_sync_state()
+        state = self.get_sync_state(force=force)
         if state is None:
             return None
         loans = []
@@ -425,7 +446,7 @@ class LibbyClient:
             if not isinstance(loan, dict):
                 continue
             card_id = loan.get("cardId")
-            title_id = loan.get("id")
+            title_id = loan.get("id") or loan.get("titleId")
             if card_id is None or title_id is None:
                 continue
             media_type = (loan.get("type") or {}).get("id") if isinstance(loan.get("type"), dict) else None
@@ -447,12 +468,19 @@ class LibbyClient:
             )
         return loans
 
-    def get_holds(self) -> list[dict]:
-        """Return holds from the last sync state (TBR review queue feed)."""
+    def get_holds(self) -> list[dict] | None:
+        """Return holds from the last sync state (TBR review queue feed), or None when unreadable."""
         state = self.get_sync_state()
         if not state:
-            return []
-        return [h for h in state.get("holds") or [] if isinstance(h, dict)]
+            return None
+        holds = state.get("holds", [])
+        if not isinstance(holds, list) or not all(
+            isinstance(h, dict) and h.get("cardId") is not None and h.get("id") is not None and h.get("title")
+            for h in holds
+        ):
+            logger.warning("Libby: /chip/sync returned an unexpected holds shape")
+            return None
+        return holds
 
     @staticmethod
     def _media_type_path(media_type: str | None) -> str:
@@ -519,6 +547,7 @@ class LibbyClient:
         if response is None:
             return None
         if response.status_code != 200:
+            self._note_reader_failure(response)
             logger.error(
                 "Libby: passport request for %s returned HTTP %s",
                 sanitize_log_data(psn_key),
@@ -535,9 +564,11 @@ class LibbyClient:
         message = passport.get("message")
         if web_url and message:
             try:
-                self.session.head(f"{web_url}?{message}", headers={"Accept": "*/*"}, timeout=REQUEST_TIMEOUT)
+                handshake = self.session.head(f"{web_url}?{message}", headers={"Accept": "*/*"}, timeout=REQUEST_TIMEOUT)
             except requests.RequestException as e:
-                logger.warning("Libby: reader-session cookie handshake failed: %s", sanitize_exception(e))
+                logger.warning("Libby: reader-session cookie handshake failed: %s", type(e).__name__)
+            else:
+                self._note_reader_failure(handshake)
         else:
             logger.warning("Libby: passport missing web url or message for cookie handshake")
         return passport
@@ -547,14 +578,15 @@ class LibbyClient:
         position store. Holds positions (incl. audiobook progress from
         phone sessions) that the reader possession endpoint may lack.
         Returns {position, marks, statistics, ...} or None."""
-        if not self.identity_token and not self.sync_token:
+        if not self.identity_token:
             return None
         segment = self._media_type_path(media_type)
         path = f"/card/{card_id}/{segment}/data/{title_id}"
-        response = self._sentry_request("GET", path)
+        response = self._sentry_request("GET", path, token=self.identity_token)
         if response is None:
             return None
         if response.status_code != 200:
+            self._note_reader_failure(response)
             logger.debug(
                 "Libby: legacy position store for %s returned HTTP %s",
                 sanitize_log_data(f"{card_id}-{title_id}"),
@@ -576,9 +608,10 @@ class LibbyClient:
         try:
             response = self.session.get(possession_url, timeout=REQUEST_TIMEOUT)
         except requests.RequestException as e:
-            logger.error("Libby: possession request failed: %s", sanitize_exception(e))
+            logger.error("Libby: possession request failed: %s", type(e).__name__)
             return None
         if response.status_code != 200:
+            self._note_reader_failure(response)
             logger.debug("Libby: possession returned HTTP %s", response.status_code)
             return None
         try:
