@@ -244,6 +244,19 @@ def test_download_and_decode_failures_log_their_cause(audio_pipeline, monkeypatc
     assert "CalledProcessError" in caplog.text
 
 
+def test_discard_leaves_no_resumable_checkpoint_when_removal_fails(audio_pipeline, monkeypatch):
+    make_transcriber, audio, provider, _ = audio_pipeline
+    provider.transcribe.side_effect = [[], TimeoutError()]
+    transcriber = make_transcriber()
+    with pytest.raises(TranscriptionInterrupted):
+        transcriber.process_audio("book-42", audio[1:2])
+    monkeypatch.setattr("src.utils.transcriber.shutil.rmtree", Mock())
+
+    transcriber.discard_audio_checkpoint("book-42")
+
+    assert not (transcriber._job_cache("book-42") / "manifest.json").exists()
+
+
 def test_manifest_missing_a_chunk_is_replanned(audio_pipeline):
     make_transcriber, audio, provider, _ = audio_pipeline
     audio = audio[1:2]

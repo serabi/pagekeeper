@@ -230,7 +230,10 @@ class AudioTranscriber:
         return self.cache_root / ("v2-" + hashlib.sha256(str(cache_key).encode()).hexdigest())
 
     def discard_audio_checkpoint(self, cache_key):
-        shutil.rmtree(self._job_cache(cache_key), ignore_errors=True)
+        directory = self._job_cache(cache_key)
+        # Without the manifest nothing left behind can be resumed; failing to remove it is surfaced.
+        (directory / "manifest.json").unlink(missing_ok=True)
+        shutil.rmtree(directory, ignore_errors=True)
 
     @staticmethod
     def _write_manifest(path, manifest):
