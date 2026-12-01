@@ -103,8 +103,7 @@ class TestCheckPendingJobs:
             service.check_pending_jobs()
 
             assert book.status == "processing"
-            db.save_book.assert_called_with(book)
-            db.save_job.assert_called_once()
+            assert db.save_job.call_args.kwargs == {"book_status": "processing"}
             mock_thread.assert_called_once()
             mock_instance.start.assert_called_once()
 
@@ -346,7 +345,7 @@ class TestCleanupStaleJobs:
 
         service.cleanup_stale_jobs()
 
-        assert book.status == "failed_retry_later"
+        assert db.save_job.call_args.kwargs == {"book_status": "failed_retry_later"}
         saved_job = db.save_job.call_args[0][0]
         assert saved_job.retry_count == 2
         assert saved_job.last_error.startswith("Interrupted by restart.")
@@ -716,6 +715,27 @@ class TestJobControl:
         assert service.stop_job(book.id)
 
         service.transcriber.discard_audio_checkpoint.assert_called_once_with(f"book-{book.id}")
+
+    @pytest.mark.parametrize("status", ["pending", "processing"])
+    def test_failed_book_update_discards_new_job(self, db, status):
+        from sqlalchemy import text
+
+        book = _save_book(db, status=status)
+        db.save_job(Job(abs_id=book.abs_id, book_id=book.id, last_attempt=1.0, phase="Earlier"))
+        with db.get_session() as session:
+            session.execute(text("CREATE TRIGGER fail BEFORE UPDATE ON books BEGIN SELECT RAISE(ABORT, 'locked'); END"))
+        service = _make_service(database_service=db)
+        service.alignment_service.has_alignment.return_value = False
+
+        with patch("threading.Thread"):
+            if status == "pending":
+                with pytest.raises(Exception, match="locked"):
+                    service.check_pending_jobs()
+            else:
+                service.cleanup_stale_jobs()
+
+        assert db.get_latest_job(book.id).phase == "Earlier"
+        assert db.get_book_by_id(book.id).status == status
 
     def test_failed_job_insert_leaves_book_queued(self, db):
         book = _save_book(db)
