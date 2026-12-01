@@ -160,7 +160,10 @@ class StatusMachine:
             values["percentage"] = 1.0
         effective_date = {"started": book.started_at, "finished": book.finished_at}.get(event)
         if isinstance(effective_date, str):
-            values["created_at"] = datetime.fromisoformat(effective_date)
+            try:
+                values["created_at"] = datetime.fromisoformat(effective_date)
+            except ValueError:
+                logger.warning("Invalid reading date for book %s, using the journal event time", book.id)
         self.database_service.add_reading_journal(book.id, **values)
 
     def _fill_dates(self, book, new_status, container, dates):
