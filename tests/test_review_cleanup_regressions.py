@@ -359,3 +359,14 @@ def test_hardcover_want_to_read_distinguishes_unavailable_and_empty_shelf(db, mo
     empty = web.post(url)
     assert empty.status_code == 200
     assert empty.json == {"success": True, "imported": 0, "skipped": 0, "filtered": 0}
+
+
+def test_hardcover_progress_does_not_start_a_new_read_when_lookup_fails(monkeypatch):
+    from src.api.hardcover_client import HardcoverClient
+
+    hardcover = HardcoverClient()
+    query = Mock(return_value=None)
+    monkeypatch.setattr(hardcover, "query", query)
+
+    assert hardcover.update_progress(7, 42, current_percentage=0.42) is None
+    assert query.call_count == 1
