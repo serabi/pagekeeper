@@ -288,6 +288,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+  flex-wrap: wrap;
 }
 
 .r-filter-bar {
@@ -1283,18 +1284,10 @@
   border: none;
   padding: 2px 1px;
   font-size: 24px;
-  cursor: pointer;
-  transition: transform var(--transition);
   line-height: 1;
   -webkit-text-fill-color: transparent;
   -webkit-background-clip: text;
   background-clip: text;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.r-star-btn:hover {
-  transform: scale(1.2);
 }
 
 /* Empty / full / half states */
@@ -3215,6 +3208,7 @@ a.r-service-row-name:hover { text-decoration: underline; }
 }
 
 .r-tbr-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   border-radius: 14px;
@@ -3226,6 +3220,32 @@ a.r-service-row-name:hover { text-decoration: underline; }
 
 .r-tbr-card:hover {
   background: rgba(255, 255, 255, 0.05);
+}
+
+.r-tbr-card-link {
+  text-decoration: none;
+}
+
+.r-tbr-card-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.r-tbr-card:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.r-tbr-result,
+.r-tbr-list-option {
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.r-tbr-search-bar .r-control-field {
+  flex: 1;
 }
 
 .r-tbr-card-cover {
@@ -3848,6 +3868,7 @@ a.r-service-row-name:hover { text-decoration: underline; }
 }
 
 .r-tbr-card:hover .r-tbr-upnext-toggle,
+.r-tbr-card:focus-within .r-tbr-upnext-toggle,
 .r-tbr-card--upnext .r-tbr-upnext-toggle { opacity: 1; }
 
 .r-tbr-upnext-toggle--active { color: #f5a623; }

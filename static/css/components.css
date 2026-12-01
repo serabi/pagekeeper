@@ -28,7 +28,7 @@
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--color-success) 0%, #0F766E 100%);
+  background: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
   color: white;
   border: none;
 }
@@ -39,7 +39,7 @@
 }
 
 .btn-success {
-  background: linear-gradient(135deg, var(--color-success) 0%, #0F766E 100%);
+  background: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
   color: white;
   border: none;
 }
@@ -1008,6 +1008,19 @@ select:focus {
   justify-content: center;
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
+}
+
+dialog.modal-backdrop {
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+}
+
+dialog.modal-backdrop:not([open]) {
+  display: none;
 }
 
 .modal-content {
