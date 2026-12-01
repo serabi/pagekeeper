@@ -37,6 +37,8 @@ class GrimmoryClient:
         self._book_file_cache = {}
         self._book_identity_cache = {}
         self._filename_identities = {}
+        self._identity_filenames = {}
+        self._book_identities = {}
         self._cache_timestamp = 0
 
         self._token = None
@@ -44,7 +46,7 @@ class GrimmoryClient:
         self._token_max_age = 300
         self.session = requests.Session()
 
-        # Load cache from DB (and migrate legacy JSON if needed)
+        # Load cache from DB
         if self.is_configured():
             self._load_cache()
 
@@ -85,54 +87,8 @@ class GrimmoryClient:
     def target_library_id(self) -> str | None:
         return os.environ.get(f"{self.env_prefix}_LIBRARY_ID")
 
-    @property
-    def legacy_cache_files(self) -> list[Path]:
-        """Return legacy cache file paths to check during migration (newest naming first)."""
-        data_dir = Path(os.environ.get("DATA_DIR", "/data"))
-        return [
-            data_dir / "grimmory_cache.json",
-            data_dir / "booklore_cache.json",
-        ]
-
     def _load_cache(self):
-        """Load cache from DB, migrating legacy JSON if needed."""
-        # 1. Migrate Legacy JSON if it exists and DB is empty
-        for legacy_cache_file in self.legacy_cache_files:
-            if not legacy_cache_file.exists():
-                continue
-            try:
-                if self.db and not self.db.get_all_grimmory_books(server_id=self.instance_id):
-                    logger.info("Grimmory: Migrating legacy JSON cache to SQLite...")
-                    with open(legacy_cache_file, encoding="utf-8") as f:
-                        data = json.load(f)
-                        books = data.get("books", {})
-                        count = 0
-                        for filename, book_info in books.items():
-                            try:
-                                b_model = GrimmoryBook(
-                                    filename=filename,
-                                    title=book_info.get("title"),
-                                    authors=book_info.get("authors"),
-                                    raw_metadata=json.dumps(book_info),
-                                    server_id=self.instance_id,
-                                )
-                                self.db.save_grimmory_book(b_model)
-                                count += 1
-                            except (KeyError, TypeError, ValueError) as e:
-                                logger.warning(f"Failed to migrate book {filename}: {e}")
-
-                        logger.info(f"Grimmory: Migrated {count} books to database.")
-
-                    try:
-                        legacy_cache_file.rename(legacy_cache_file.with_suffix(".json.bak"))
-                        logger.info("Grimmory: Legacy cache file renamed to .bak")
-                    except Exception as e:
-                        logger.warning(f"Could not rename legacy cache file: {e}")
-                break  # Only migrate from the first file found
-            except Exception as e:
-                logger.error(f"Grimmory migration failed: {e}")
-
-        # 2. Load from DB into memory
+        """Load the database cache after startup migrations."""
         if self.db:
             try:
                 db_books = self.db.get_all_grimmory_books(server_id=self.instance_id)
@@ -166,6 +122,8 @@ class GrimmoryClient:
         self._book_file_cache = {}
         self._book_identity_cache = {}
         self._filename_identities = {}
+        self._identity_filenames = {}
+        self._book_identities = {}
 
     def _cache_book_info(self, filename, book_info, legacy_row_id=None):
         cache_key = str(filename)
@@ -176,9 +134,16 @@ class GrimmoryClient:
         else:
             identity = ("legacy", str(legacy_row_id if legacy_row_id is not None else id(book_info)))
 
-        if identity in self._book_identity_cache:
+        previous = self._book_identity_cache.get(identity)
+        previous_filename = self._identity_filenames.get(identity)
+        if previous_filename == cache_key and previous == book_info:
+            return
+        if previous is not None:
             self._remove_cached_identity(identity)
         self._book_identity_cache[identity] = book_info
+        self._identity_filenames[identity] = cache_key
+        if bid is not None:
+            self._book_identities.setdefault(bid, {})[identity] = book_info
         if bid is not None and file_id is not None:
             self._book_file_cache[(str(bid), str(file_id))] = book_info
         self._filename_identities.setdefault(cache_key, set()).add(identity)
@@ -188,21 +153,26 @@ class GrimmoryClient:
             self._book_id_cache[bid] = book_info
 
     def _refresh_filename_cache(self, filename):
-        identities = self._filename_identities.get(filename, set())
-        books = [self._book_identity_cache[identity] for identity in identities if identity in self._book_identity_cache]
-        if len(books) == 1:
-            self._book_cache[filename] = books[0]
+        identities = self._filename_identities.get(filename, ())
+        if len(identities) == 1:
+            self._book_cache[filename] = self._book_identity_cache[next(iter(identities))]
         else:
             self._book_cache.pop(filename, None)
         lookup_key = filename.lower()
-        self._book_case_insensitive_filenames.setdefault(lookup_key, set()).add(filename)
+        filenames = self._book_case_insensitive_filenames.setdefault(lookup_key, set())
+        if identities:
+            filenames.add(filename)
+        else:
+            filenames.discard(filename)
+            if not filenames:
+                self._book_case_insensitive_filenames.pop(lookup_key)
         self._update_case_insensitive_cache_entry(lookup_key)
 
     def _remove_cached_identity(self, identity):
         removed = self._book_identity_cache.pop(identity, None)
         if not removed:
             return
-        filename = str(removed.get("fileName", ""))
+        filename = self._identity_filenames.pop(identity)
         identities = self._filename_identities.get(filename)
         if identities is not None:
             identities.discard(identity)
@@ -212,15 +182,17 @@ class GrimmoryClient:
         file_id = removed.get("bookFileId")
         if bid is not None and file_id is not None:
             self._book_file_cache.pop((str(bid), str(file_id)), None)
-        if bid is not None and self._book_id_cache.get(bid) is removed:
-            replacement = next(
-                (book for book in self._book_identity_cache.values() if book.get("id") == bid),
-                None,
-            )
-            if replacement:
-                self._book_id_cache[bid] = replacement
-            else:
+        if bid is not None:
+            siblings = self._book_identities[bid]
+            siblings.pop(identity)
+            if not siblings:
+                self._book_identities.pop(bid)
                 self._book_id_cache.pop(bid, None)
+            elif self._book_id_cache.get(bid) is removed:
+                self._book_id_cache[bid] = next(
+                    (book for book in siblings.values() if book.get("isPrimary")),
+                    next(iter(siblings.values())),
+                )
         self._refresh_filename_cache(filename)
 
     def _remove_cached_filename(self, filename):
@@ -689,6 +661,15 @@ class GrimmoryClient:
             return
         if not self._book_identity_cache or time.time() - self._cache_timestamp > 3600:
             self._refresh_book_cache()
+
+    def find_unambiguous_file(self, filename, allow_refresh=True):
+        if not filename:
+            return None
+        self._ensure_fresh_cache(allow_refresh)
+        names = self._book_case_insensitive_filenames.get(Path(filename).name.lower(), ())
+        if len(names) == 1:
+            return self._book_cache.get(next(iter(names)))
+        return None
 
     def find_book_by_filename(self, ebook_filename, allow_refresh=True):
         """Find a book by its filename using exact, stem, or normalized matching."""

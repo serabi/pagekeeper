@@ -112,6 +112,7 @@ class BookIntakeService:
             bl_book, bl_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
             if ebook_source_id and not bl_book:
                 return IntakeResult(error="Selected Grimmory book was not found", status_code=404)
+            ebook_filename = (bl_book or {}).get("fileName") or ebook_filename
             kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_book, bl_client)
             if not kosync_doc_id:
                 return IntakeResult(error="Could not compute KOSync ID for ebook", status_code=404)
@@ -153,6 +154,7 @@ class BookIntakeService:
         bl_book, bl_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
         if ebook_source_id and not bl_book:
             return IntakeResult(error="Selected Grimmory book was not found", status_code=404)
+        ebook_filename = (bl_book or {}).get("fileName") or ebook_filename
         kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_book, bl_client)
         if not kosync_doc_id:
             return IntakeResult(error="Could not compute KOSync ID for ebook", status_code=404)
@@ -448,6 +450,7 @@ class BookIntakeService:
         bl_match, bl_match_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
         if ebook_source_id and not bl_match:
             return IntakeResult(error="Selected Grimmory book was not found", status_code=404)
+        ebook_filename = (bl_match or {}).get("fileName") or ebook_filename
         kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_match, bl_match_client)
         if not kosync_doc_id:
             logger.warning("Cannot compute KOSync ID for '%s'", sanitize_log_data(ebook_filename))
@@ -752,10 +755,19 @@ class BookIntakeService:
         if not ebook_source_id or ":" not in str(ebook_source_id):
             self.database_service.resolve_suggestion(ebook_filename, source="grimmory")
             return
-        instance_id = str(ebook_source_id).split(":", 1)[0]
-        detected_source_id = f"{instance_id}:{ebook_filename}"
-        self.database_service.resolve_suggestion(detected_source_id, source="grimmory")
-        self.database_service.resolve_detected_book(detected_source_id, source="grimmory")
+        source_id = str(ebook_source_id)
+        self.database_service.resolve_suggestion(source_id, source="grimmory")
+        self.database_service.resolve_detected_book(source_id, source="grimmory")
+
+        instance_id = source_id.split(":", 1)[0]
+        legacy_id = f"{instance_id}:{ebook_filename}"
+        if legacy_id != source_id:
+            legacy_book, _ = self.find_in_grimmory(ebook_filename, legacy_id)
+            if legacy_book and (not legacy_book.get("bookFileId") or source_id.endswith(
+                f":{legacy_book.get('id')}:{legacy_book['bookFileId']}"
+            )):
+                self.database_service.resolve_suggestion(legacy_id, source="grimmory")
+                self.database_service.resolve_detected_book(legacy_id, source="grimmory")
 
     @staticmethod
     def _copy_book_merge_metadata(existing_book, overrides=None):

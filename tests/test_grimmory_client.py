@@ -3,8 +3,7 @@ import os
 
 # Adjust path to import src
 import sys
-from pathlib import Path
-from unittest.mock import MagicMock, mock_open, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -195,38 +194,22 @@ def test_refresh_migrates_cached_book_id_to_live_filename_casing(mock_db):
     assert saved_book.filename == "Book.epub"
 
 
-def test_migration_from_legacy_json(mock_db):
-    # Setup: DB is empty, Legacy JSON exists
-    mock_db.get_all_grimmory_books.side_effect = [[], []]  # First call empty, second call empty
+def test_migration_from_legacy_json(tmp_path):
+    from src.db.database_service import DatabaseService
+    from src.services.migration_service import MigrationService
 
-    legacy_data = {"books": {"legacy.epub": {"id": "999", "title": "Legacy Book", "authors": "Old Author"}}}
+    db = DatabaseService(str(tmp_path / "fixture.db"))
+    path = tmp_path / "grimmory_cache.json"
+    path.write_text(json.dumps({"books": {
+        "legacy.epub": {"id": "999", "title": "Legacy Book", "authors": "Old Author"},
+    }}))
+    MigrationService(db, None, tmp_path).migrate_legacy_data()
 
-    # Mock open AND json.load to ensure data is returned correctly
-    with patch("builtins.open", mock_open(read_data=json.dumps(legacy_data))):
-        # Need to ensure json.load reads from the mock
-        with patch("json.load", return_value=legacy_data):
-            with patch.object(Path, "exists", return_value=True):
-                with patch.object(Path, "rename") as mock_rename:
-                    with patch.dict(
-                        os.environ,
-                        {
-                            "GRIMMORY_SERVER": "http://mock",
-                            "GRIMMORY_USER": "u",
-                            "GRIMMORY_PASSWORD": "p",
-                            "DATA_DIR": "/tmp/data",
-                        },
-                    ):
-                        GrimmoryClient(database_service=mock_db)
-
-                        # Verification
-                        mock_db.save_grimmory_book.assert_called_once()
-                        call_args = mock_db.save_grimmory_book.call_args[0][0]
-                        assert isinstance(call_args, GrimmoryBook)
-                        assert call_args.filename == "legacy.epub"
-                        assert call_args.title == "Legacy Book"
-
-                        # Verify rename was called
-                        mock_rename.assert_called()
+    (book,) = db.get_all_grimmory_books(server_id="default")
+    assert book.filename == "legacy.epub"
+    assert book.title == "Legacy Book"
+    assert not path.exists()
+    assert path.with_suffix(".json.bak").exists()
 
 
 def test_save_to_db_on_fetch(mock_db):

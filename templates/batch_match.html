@@ -31,6 +31,10 @@
             <p class="subtitle">Build mappings quickly, review them in one place, then process the batch.</p>
         </div>
 
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+        <p class="flash-message {{ category }}" role="status">{{ message }}</p>
+        {% endfor %}
+
         <section class="search-section batch-search-section">
             <form method="GET" action="/batch-match" class="batch-search-form">
                 <input type="text" name="search" placeholder="Search by title, author, or filename..."
