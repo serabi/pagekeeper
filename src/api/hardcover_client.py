@@ -784,6 +784,7 @@ class HardcoverClient(JsonHttpClientBase):
                 id
                 started_at
                 finished_at
+                edition_id
                 progress_pages
                 progress_seconds
             }
