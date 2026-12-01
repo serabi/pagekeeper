@@ -2,7 +2,6 @@ import logging
 import os
 import threading
 import time
-import traceback
 
 from src.db.models import State
 from src.sync_clients.sync_client_interface import (
@@ -34,116 +33,64 @@ class ProgressResetService:
         self._pending_clears_lock = pending_clears_lock
 
     def clear_progress(self, book_id):
-        """
-        Clear progress data for a specific book and reset all sync clients to 0%.
+        """Reset immediately under the sync lock, or queue the canonical book ID."""
+        book = self.database_service.get_book_by_ref(book_id)
+        if not book:
+            raise RuntimeError(f"Failed to clear progress for book {sanitize_log_data(str(book_id))}")
 
-        Phase 1 (immediate, no lock): clears local DB states and reading dates.
-        Phase 2 (lock required): resets external clients to 0% and handles book status.
-        If the sync lock is busy, Phase 1 still takes effect and 0% states are saved
-        with a recent timestamp so the sync daemon won't overwrite them.
+        with self._pending_clears_lock:
+            self._pending_clears.add(book.id)
+        if not self._sync_lock.acquire(blocking=False):
+            return {"book_id": book_id, "book_title": book.title, "deferred": True}
 
-        Args:
-            book_id: The book ID to clear progress for
-
-        Returns:
-            dict: Summary of cleared data
-        """
         try:
-            logger.info(f"Clearing progress for book {sanitize_log_data(str(book_id))}...")
+            return self._clear_under_lock(book.id, book_id)
+        finally:
+            self._sync_lock.release()
 
-            book = self.database_service.get_book_by_ref(book_id)
-            if not book:
-                raise ValueError(f"Book not found: {book_id}")
-
-            # Mark book so the sync daemon skips it while we're clearing
-            with self._pending_clears_lock:
-                self._pending_clears.add(book_id)
-
-            # ── Phase 1: Immediate DB cleanup (no lock needed) ──
-            cleared_count = self.database_service.delete_states_for_book(book.id)
-            logger.info(f"Cleared {cleared_count} state records from database")
-
-            # Save 0% states with a fresh timestamp so the sync daemon sees
-            # "already up to date" and won't pull stale progress from external services
-            now = time.time()
-            for client_name in self.sync_clients:
-                if client_name == "ABS" and book.sync_mode == "ebook_only":
-                    continue
-                state = State(
-                    abs_id=book.abs_id,
-                    book_id=book.id,
-                    client_name=client_name.lower(),
-                    percentage=0.0,
-                    timestamp=now,
-                    last_updated=now,
-                )
-                self.database_service.save_state(state)
-
-            # Clear reading timestamps so the book appears as "not started"
-            self.database_service.update_book_reading_fields(book.id, started_at=None, finished_at=None)
-
-            # Set not_started immediately so the sync daemon won't pick this book up
-            if book.status not in ("pending", "processing"):
-                book.status = "not_started"
-                self.database_service.save_book(book)
-
-            logger.info("Phase 1 complete: local states cleared, 0% states saved")
-
-            # ── Phase 2: Reset external clients (needs sync lock) ──
-            acquired = self._sync_lock.acquire(timeout=30)
-            if not acquired:
-                logger.warning(
-                    f"Sync lock busy — external clients will be reset on next clear attempt. "
-                    f"Local progress already cleared for '{sanitize_log_data(str(book_id))}'"
-                )
-                # Delete KOSync docs only after all save_book status writes so they
-                # are not resurrected by _ensure_book_kosync_document.
-                self._delete_kosync_documents(book)
-                # Keep book_id in _pending_clears so _process_deferred_clears picks it up
-                return {
-                    "book_id": book_id,
-                    "book_title": book.title,
-                    "database_states_cleared": cleared_count,
-                    "client_reset_results": {},
-                    "successful_resets": 0,
-                    "total_clients": 0,
-                    "note": "Local DB cleared; external client reset deferred (sync cycle running)",
-                }
+    def process_deferred_clears(self):
+        """Drain queued requests while the sync cycle still holds the lock."""
+        with self._pending_clears_lock:
+            pending = tuple(self._pending_clears)
+        for book_id in pending:
             try:
-                reset_results = self._reset_external_clients(book_id)
+                self._clear_under_lock(book_id, book_id)
+            except Exception:
+                logger.exception("Deferred clear failed for book %s", book_id)
 
-                summary = {
-                    "book_id": book_id,
-                    "book_title": book.title,
-                    "database_states_cleared": cleared_count,
-                    "client_reset_results": reset_results,
-                    "successful_resets": sum(1 for r in reset_results.values() if r["success"]),
-                    "total_clients": len(reset_results),
-                }
+    def _clear_under_lock(self, book_id, requested_ref):
+        try:
+            book = self.database_service.get_book_by_id(book_id)
+            if not book:
+                return {"book_id": requested_ref, "missing": True}
 
-                # Handle alignment-based re-processing (status already set to not_started in Phase 1)
-                self._finalize_clear_status(book_id)
-
-                # Delete KOSync docs only after all save_book status writes so they
-                # are not resurrected by _ensure_book_kosync_document.
-                self._delete_kosync_documents(book)
-
-                logger.info(f"Progress clearing completed for '{sanitize_log_data(book.title)}'")
-                logger.info(f"   Database states cleared: {cleared_count}")
-                logger.info(f"   Client resets: {summary['successful_resets']}/{summary['total_clients']} successful")
-
-                return summary
-            finally:
-                self._sync_lock.release()
-                with self._pending_clears_lock:
-                    self._pending_clears.discard(book_id)
-
-        except Exception as e:
+            now = time.time()
+            states = [
+                State(
+                    abs_id=book.abs_id, book_id=book.id, client_name=name.lower(),
+                    percentage=0.0, timestamp=now, last_updated=now,
+                )
+                for name in self.sync_clients
+                if name != "ABS" or book.sync_mode != "ebook_only"
+            ]
+            cleared = self.database_service.reset_book_reading_progress(book.id, states)
+            reset_results = self._reset_external_clients(book.id)
+            self._finalize_clear_status(book.id)
+            self._delete_kosync_documents(book)
+            return {
+                "book_id": requested_ref,
+                "book_title": book.title,
+                "database_states_cleared": cleared,
+                "client_reset_results": reset_results,
+                "successful_resets": sum(result["success"] for result in reset_results.values()),
+                "total_clients": len(reset_results),
+            }
+        except Exception as exc:
+            logger.exception("Failed to clear progress for book %s", book_id)
+            raise RuntimeError(f"Failed to clear progress for book {book_id}") from exc
+        finally:
             with self._pending_clears_lock:
                 self._pending_clears.discard(book_id)
-            logger.error(f"Error clearing progress for {sanitize_log_data(str(book_id))}: {type(e).__name__}")
-            logger.debug(traceback.format_exc())
-            raise RuntimeError(f"Failed to clear progress for book {sanitize_log_data(str(book_id))}") from e
 
     def _delete_kosync_documents(self, book):
         """Delete KOSync document records for a book to prevent stale re-sync.

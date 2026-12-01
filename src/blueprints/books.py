@@ -51,12 +51,16 @@ def clear_progress(book_ref):
     def _run():
         try:
             logger.info(f"Clearing progress for {title}")
-            manager.clear_progress(book.id)
-            logger.info(f"Progress cleared successfully for {title}")
+            result = manager.clear_progress(book.id)
+            if result.get("deferred"):
+                logger.info("Progress clear queued for %s", title)
+            else:
+                logger.info("Progress clear completed for %s", title)
         except Exception as e:
             logger.error(f"Failed to clear progress for book {book.id}: {e}")
 
     threading.Thread(target=_run, daemon=True).start()
+    flash("Progress reset requested. It will run after any ongoing sync.", "info")
     return redirect(url_for("dashboard.index"))
 
 

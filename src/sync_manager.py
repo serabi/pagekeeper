@@ -385,7 +385,10 @@ class SyncManager:
             logger.error(f"Sync cycle internal error: {type(e).__name__}")
             logger.debug(traceback.format_exc())
         finally:
-            self._sync_lock.release()
+            try:
+                self._process_deferred_clears()
+            finally:
+                self._sync_lock.release()
 
     def _sync_cycle_internal(self, target_book_id=None):
         # Clear caches at start of cycle
@@ -409,7 +412,6 @@ class SyncManager:
 
         active_books, bulk_states_per_client = self._prepare_sync_books(target_book_id)
         if not active_books:
-            self._process_deferred_clears()
             return
 
         # Main sync loop - process each active book
@@ -430,7 +432,6 @@ class SyncManager:
                 logger.debug(traceback.format_exc())
 
         logger.debug("End of sync cycle for active books")
-        self._process_deferred_clears()
 
     def _promote_discovered_ebooks(self):
         """Promote not_started books with a mapped ebook to active once Grimmory reports progress.
@@ -787,19 +788,7 @@ class SyncManager:
                 handler.flush()
 
     def _process_deferred_clears(self):
-        """Process any pending clears that couldn't acquire the lock earlier."""
-        with self._pending_clears_lock:
-            pending = list(self._pending_clears)
-        if pending:
-            logger.info(f"Processing {len(pending)} deferred clear(s): {pending}")
-            for pending_id in pending:
-                try:
-                    self.progress_reset_service._reset_external_clients(pending_id)
-                    self.progress_reset_service._finalize_clear_status(pending_id)
-                    with self._pending_clears_lock:
-                        self._pending_clears.discard(pending_id)
-                except Exception as e:
-                    logger.warning(f"Deferred clear failed for '{sanitize_log_data(pending_id)}': {type(e).__name__}")
+        self.progress_reset_service.process_deferred_clears()
 
     # ── Progress reset delegation (implementation in ProgressResetService) ──
 
