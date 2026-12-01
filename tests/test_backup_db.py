@@ -20,6 +20,7 @@ def test_backup_includes_committed_wal_and_reports_failure(tmp_path):
         live.commit()
         result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
-        [backup] = (tmp_path / "backups").glob("*.db")
+        [backup] = (tmp_path / "backups").iterdir()
+        assert backup.suffix == ".db"
         with closing(sqlite3.connect(backup)) as snapshot:
             assert snapshot.execute("SELECT value FROM check_wal").fetchall() == [("committed in WAL",)]

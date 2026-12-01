@@ -23,7 +23,7 @@ with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as live:
     try:
         with closing(sqlite3.connect(snapshot)) as target:
             live.backup(target)
-        with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as target:
+        with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro&immutable=1", uri=True)) as target:
             if target.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise RuntimeError("SQLite backup failed integrity check")
         backup = snapshot.with_suffix(".db")
