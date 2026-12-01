@@ -2,8 +2,10 @@
 
 import re
 
+from sqlalchemy import case, delete, update
+
 from .base_repository import BaseRepository
-from .models import Book, BookfusionHighlight, ReadingGoal, ReadingJournal
+from .models import Book, BookfusionHighlight, ReadingGoal, ReadingJournal, State
 
 VALID_JOURNAL_EVENTS = {"started", "progress", "finished", "paused", "dnf", "resumed", "note", "highlight"}
 BOOKFUSION_IMPORT_PREFIX = "\U0001f4d6 "
@@ -27,6 +29,23 @@ class ReadingRepository(BaseRepository):
             session.refresh(obj)
             session.expunge(obj)
             return obj
+
+    def reset_book_reading_progress(self, book_id, zero_states=()):
+        with self.get_session() as session:
+            cleared = session.execute(delete(State).where(State.book_id == book_id)).rowcount
+            session.add_all(zero_states)
+            session.execute(
+                update(Book).where(Book.id == book_id).values(
+                    started_at=None,
+                    finished_at=None,
+                    status=case(
+                        (Book.status.in_(("pending", "processing")), Book.status),
+                        else_="not_started",
+                    ),
+                )
+            )
+
+            return cleared
 
     def update_book_reading_fields(self, book_id, **kwargs):
         """Update reading-specific fields on a book (started_at, finished_at, rating, read_count)."""
