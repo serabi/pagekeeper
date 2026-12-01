@@ -214,6 +214,20 @@ def test_clear_progress_is_not_undone_by_the_same_libby_sample(db, monkeypatch):
     assert db.get_book_by_id(book.id).status == "not_started"
     assert [promoted.id for promoted in manager._promote_libby_loans({"card-title": {"pct": 0.45}})] == [book.id]
 
+
+def test_clear_progress_zeroes_libby_and_keeps_its_cached_sample_as_marker(db, monkeypatch):
+    monkeypatch.setenv("REPROCESS_ON_CLEAR_IF_NO_ALIGNMENT", "false")
+    book = db.save_book(Book(abs_id="libby-cached", title="Cached", libby_psn_key="card-title", status="active"))
+    manager, _ = _libby_hardcover_manager(db)
+    manager._pending_clears, manager._pending_clears_lock = set(), Lock()
+    manager.container = None
+    manager._sync_single_book(book, {"Libby": {"card-title": {"pct": 0.42}}})
+    manager.sync_clients["Libby"]._positions = {"card-title": {"pct": 0.45}}
+    ProgressResetService(db, None, manager.sync_clients, Lock(), set(), Lock()).clear_progress(book.id)
+
+    assert db.get_state(book.id, "libby").percentage == 0.0
+    assert manager._promote_libby_loans({"card-title": {"pct": 0.45}}) == []
+
 def test_libby_led_sync_never_finishes_a_book(db):
     book = db.save_book(Book(abs_id="libby-end", title="End", libby_psn_key="card-title", status="active"))
     db.save_state(State(book_id=book.id, abs_id=book.abs_id, client_name="libby", percentage=0.9))

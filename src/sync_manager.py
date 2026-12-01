@@ -473,8 +473,9 @@ class SyncManager:
             if book.id in pending:
                 continue
             seen = self.database_service.get_state(book.id, "libby")
+            seen_pcts = [p for p in ((seen.percentage, seen.timestamp) if seen else ()) if p is not None]
             state = self.sync_clients["Libby"].get_service_state(book, None, bulk_context=libby_positions)
-            if not state or (seen and seen.percentage is not None and state.current["pct"] <= seen.percentage):
+            if not state or state.current["pct"] <= max(seen_pcts, default=0):
                 continue
             result = status_machine.promote_not_started(
                 book, state.current["pct"], container=self.container, source_label="Libby"
