@@ -817,19 +817,9 @@ class HardcoverClient(JsonHttpClientBase):
         today = self._get_today_date()
         should_start = current_percentage > 0.02
 
-        existing_read = None
-        read_query = """
-        query ($userBookId: Int!) {
-            user_book_reads(where: { user_book_id: { _eq: $userBookId }}, order_by: {id: desc}, limit: 1) {
-                id
-                started_at
-                finished_at
-            }
-        }
-        """
-        read_result = self.query(read_query, {"userBookId": user_book_id})
-        if read_result and read_result.get("user_book_reads") and len(read_result["user_book_reads"]) > 0:
-            existing_read = read_result["user_book_reads"][0]
+        existing_read = self.get_latest_read(user_book_id)
+        if existing_read is None:
+            return None
 
         if existing_read:
             # --- UPDATE EXISTING READ ---
