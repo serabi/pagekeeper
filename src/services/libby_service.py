@@ -56,7 +56,7 @@ class LibbyService:
             with self.db.get_session() as session:
                 prior = retained.get(psn)
                 book_id = (
-                    self._find_book_for_loan(session, loan, isbns)
+                    self._find_book_for_loan(session, isbns)
                     if prior not in ("dismissed", "hidden", "pending") else None
                 )
                 session.execute(insert(LibbyLoan).values(psn_key=psn, book_id=book_id).on_conflict_do_nothing())
@@ -73,24 +73,11 @@ class LibbyService:
     def _isbn(value):
         return str(value or "").replace("-", "").replace(" ", "").upper()
 
-    def _find_book_for_loan(self, session, loan, isbns):
-        books = session.query(Book).all()
+    def _find_book_for_loan(self, session, isbns):
         editions = {book_id for model in (HardcoverDetails, TbrItem)
                     for book_id, isbn in session.query(model.book_id, model.isbn)
                     if book_id and isbn and self._isbn(isbn) in isbns}
-        if editions:
-            return next(iter(editions)) if len(editions) == 1 else None
-        if isbns:
-            return None
-        title = (loan.get("title") or "").strip().casefold()
-        author = (loan.get("authors") or "").split(",")[0].strip().casefold()
-        if not title or not author:
-            return None
-        matches = [
-            book.id for book in books if (book.title or "").strip().casefold() == title
-            and (book.author or "").split(",")[0].strip().casefold() == author
-        ]
-        return matches[0] if len(matches) == 1 else None
+        return next(iter(editions)) if len(editions) == 1 else None
 
     @staticmethod
     def _queue_suggestion(session, source, source_id, title, author, cover=None, status="pending"):

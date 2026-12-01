@@ -82,10 +82,11 @@ def test_different_author_and_hold_decisions_stay_resolved(libby_service):
 def test_journal_accumulates_across_restarts_and_ends_once(libby_service):
     db = libby_service.db
     book = db.save_book(Book(title="The Namesake", author="The Author", status="active"))
-    shelf = [loan("a", "one")]
+    db.save_hardcover_details(HardcoverDetails(book_id=book.id, isbn="123456"))
+    shelf = [loan("a", "isbn")]
     for seconds in (0, 120, 240, 360, 360):
         restarted = LibbyService(db, libby_service.libby, libby_service.thunder)
-        restarted.refresh(shelf, {"a-one": {"reading_time": seconds}})
+        restarted.refresh(shelf, {"a-isbn": {"reading_time": seconds}})
     restarted.refresh([])
     restarted.refresh([])
     assert restarted.loan_keys(book.id) == []
@@ -94,3 +95,11 @@ def test_journal_accumulates_across_restarts_and_ends_once(libby_service):
     assert any("~6 min" in entry for entry in entries)
     assert any("loan ended" in entry for entry in entries)
     assert db.get_book_by_id(book.id).status == "active"
+
+
+def test_title_and_author_without_isbn_waits_for_review(libby_service):
+    book = libby_service.db.save_book(Book(title="The Namesake", author="The Author"))
+    libby_service.refresh([loan("a", "no-isbn")])
+    assert libby_service.loan_keys(book.id) == []
+    items, _ = libby_service.review_items()
+    assert [(item[2], item[-1]) for item in items] == [("The Namesake", None)]
