@@ -129,7 +129,10 @@ function initDashboard() {
                         break;
                     }
 
-                    anyStillProcessing = true;
+                    // Cancelled and permanently failed jobs only change through a user action, which reloads.
+                    if (info.status !== 'failed_permanent' && info.status !== 'transcription_cancelled') {
+                        anyStillProcessing = true;
+                    }
 
                     if (info.status === 'processing') {
                         const progress = card.querySelector('progress');
