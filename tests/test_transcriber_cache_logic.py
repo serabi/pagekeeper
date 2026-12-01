@@ -1,4 +1,5 @@
 import io
+import json
 import shutil
 import subprocess
 import wave
@@ -117,3 +118,31 @@ def test_chunks_follow_decoded_length_not_estimate(audio_pipeline, monkeypatch, 
     provider.transcribe.side_effect = lambda path: heard.append(transcriber.get_audio_duration(path)) or []
     transcriber.process_audio("book-vbr", [{"stream_url": "https://example.invalid/vbr"}])
     assert sum(heard) == pytest.approx(12, abs=0.1)
+
+
+def test_tiny_tail_joins_last_chunk_and_saved_tail_is_replanned(audio_pipeline, monkeypatch):
+    make_transcriber, _, provider, _ = audio_pipeline
+    content = io.BytesIO()
+    with wave.open(content, "wb") as output:
+        output.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        output.writeframes(bytes(6 * 32000 + 2))
+
+    @contextmanager
+    def download(url, **kwargs):
+        yield Mock(headers={}, iter_content=Mock(return_value=[content.getvalue()]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    audio = [{"stream_url": "https://example.invalid/tail"}]
+    transcriber = make_transcriber()
+    provider.transcribe.return_value = []
+    transcriber.process_audio("book-tail", audio)
+    assert provider.transcribe.call_count == 2
+
+    path = transcriber._job_cache("book-tail") / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["parts"][0]["chunks"] = [{"duration": 3, "segments": []}, {"duration": 3, "segments": []},
+                                      {"duration": 6.25e-05}]
+    path.write_text(json.dumps(manifest))
+    provider.reset_mock()
+    transcriber.process_audio("book-tail", audio)
+    assert provider.transcribe.call_count == 2

@@ -281,6 +281,11 @@ class AudioTranscriber:
                     process.kill()
         check_current()
 
+    def _plan(self, duration):
+        # The last chunk takes any sub-second remainder; FFmpeg rejects a near-empty cut.
+        count = max(1, math.ceil((duration - 1) / self.CHUNK_SECONDS))
+        return [self.CHUNK_SECONDS] * (count - 1) + [duration - self.CHUNK_SECONDS * (count - 1)]
+
     def _prepare_chunk(self, source, output, start, duration, check_current):
         self._ensure_space(source.parent, math.ceil(duration * 32000))
         self._run_ffmpeg(
@@ -314,6 +319,11 @@ class AudioTranscriber:
             saved = json.loads(path.read_text())
             if (saved["chunk_seconds"] == self.CHUNK_SECONDS
                     and [part["identity"] for part in saved["parts"]] == identities):
+                for part in saved["parts"]:
+                    # Replan anything this version would not have planned, such as a stuck tiny tail.
+                    if "chunks" in part and ([chunk["duration"] for chunk in part["chunks"]]
+                                             != self._plan(part.get("duration", 0))):
+                        del part["chunks"]
                 manifest = saved
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -358,9 +368,8 @@ class AudioTranscriber:
                     if not math.isfinite(duration) or duration <= 0:
                         source.unlink(missing_ok=True)
                         raise TranscriptionInterrupted(f"Audio part {index + 1} could not be decoded. Check the source and retry.")
-                    chunks = [{"duration": min(self.CHUNK_SECONDS, duration - offset)}
-                              for offset in range(0, math.ceil(duration), self.CHUNK_SECONDS)]
-                    part["chunks"] = chunks
+                    part["duration"] = duration
+                    chunks = part["chunks"] = [{"duration": planned} for planned in self._plan(duration)]
                 self._write_manifest(path, manifest)
             offset = 0.0
             for chunk_index, chunk in enumerate(chunks):
