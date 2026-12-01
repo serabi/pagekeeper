@@ -92,9 +92,11 @@ def realign_book(book_ref):
     alignment_service = container.alignment_service()
 
     logger.info(f"Re-aligning '{sanitize_log_data(book.title or str(book.id))}'")
-    # Stop a running job first so its late result cannot publish over the requeue.
-    get_manager().background_job_service.stop_job(book.id)
-    alignment_service.realign_book(book.id)
+    jobs = get_manager().background_job_service
+    # Hold the job lock so neither a late result nor a retry can land between the stop and the requeue.
+    with jobs._job_lock:
+        jobs.stop_job(book.id)
+        alignment_service.realign_book(book.id)
     return jsonify({"success": True})
 
 

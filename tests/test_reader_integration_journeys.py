@@ -313,6 +313,38 @@ def test_whisper_realign_waits_for_guarded_publish(flask_app, db, tmp_path, audi
     assert db.get_book_by_id(book.id).status == "pending"
 
 
+def test_whisper_retry_cannot_slip_into_realign(flask_app, db, tmp_path, audio_pipeline):
+    make_transcriber, audio, _, _ = audio_pipeline
+    book = db.save_book(Book(abs_id="fixture-audio", title="Fixture Book", status="failed_retry_later",
+                             ebook_filename="fixture.epub"))
+    worker, alignment = configure_worker(flask_app, db, tmp_path, make_transcriber, audio)
+    flask_app.config["container"].alignment_service = lambda: alignment
+    stopped, release = threading.Event(), threading.Event()
+    realign = alignment.realign_book
+
+    def paused_realign(book_id):
+        stopped.set()
+        assert release.wait(10)
+        realign(book_id)
+
+    alignment.realign_book = paused_realign
+    realign_request = threading.Thread(target=flask_app.test_client().post, args=(f"/api/realign/{book.id}",))
+    realign_request.start()
+    assert stopped.wait(10)
+    responses = []
+    retry_request = threading.Thread(
+        target=lambda: responses.append(flask_app.test_client().post(f"/api/retry-transcription/{book.id}"))
+    )
+    retry_request.start()
+    retry_request.join(0.5)
+    release.set()
+    realign_request.join(10)
+    retry_request.join(10)
+
+    assert responses[0].status_code == 409
+    assert db.get_book_by_id(book.id).status == "pending"
+
+
 def test_whisper_cancel_cannot_ack_after_rerun_publishes(flask_app, db, tmp_path, audio_pipeline):
     make_transcriber, audio, provider, _ = audio_pipeline
     provider.transcribe.return_value = [{"start": 0.25, "end": 1, "text": "First middle audio part"}]
