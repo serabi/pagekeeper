@@ -259,19 +259,17 @@ class AudioTranscriber:
         finally:
             staging.unlink(missing_ok=True)
 
-    def _prepare_chunk(self, source, output, start, duration, check_current):
-        self._ensure_space(source.parent, math.ceil(duration * 32000))
-        command = [
-            "ffmpeg", "-nostdin", "-y", "-ss", str(start), "-i", str(source), "-t", str(duration),
-            "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-loglevel", "error", str(output),
-        ]
-        deadline = time.monotonic() + 300
+    PCM = ["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"]
+
+    def _run_ffmpeg(self, arguments, check_current, timeout=300):
+        command = ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", *arguments]
+        deadline = time.monotonic() + timeout
         with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
                 while process.poll() is None:
                     check_current()
                     if time.monotonic() >= deadline:
-                        raise subprocess.TimeoutExpired(command, 300)
+                        raise subprocess.TimeoutExpired(command, timeout)
                     try:
                         process.wait(timeout=0.5)
                     except subprocess.TimeoutExpired:
@@ -282,6 +280,12 @@ class AudioTranscriber:
                 if process.poll() is None:
                     process.kill()
         check_current()
+
+    def _prepare_chunk(self, source, output, start, duration, check_current):
+        self._ensure_space(source.parent, math.ceil(duration * 32000))
+        self._run_ffmpeg(
+            ["-ss", str(start), "-i", str(source), "-t", str(duration), *self.PCM, str(output)], check_current
+        )
         if self.get_audio_duration(output) <= 0:
             raise TranscriptionInterrupted("An audio chunk could not be decoded. Check the source and retry.")
 
@@ -313,13 +317,15 @@ class AudioTranscriber:
                 manifest = saved
         except (OSError, ValueError, KeyError, TypeError):
             pass
+        download = directory / "source.audio"
+        source = directory / "source.wav"
         if not any("chunks" in part for part in manifest["parts"]):
             # A legacy or changed manifest cannot prove that any old file belongs to this input.
-            (directory / "source.audio").unlink(missing_ok=True)
+            download.unlink(missing_ok=True)
+            source.unlink(missing_ok=True)
         provider = None
         cumulative = 0.0
         transcript = []
-        source = directory / "source.audio"
         output = directory / "chunk.wav"
         for index, (part, audio) in enumerate(zip(manifest["parts"], audio_urls, strict=True)):
             check_current()
@@ -328,11 +334,24 @@ class AudioTranscriber:
                 if manifest.get("source_part") != index or not source.exists():
                     report(f"Preparing audio part {index + 1} of {len(audio_urls)}")
                     try:
-                        self._download_part(audio, source, check_current)
+                        self._download_part(audio, download, check_current)
                     except requests.RequestException:
                         raise TranscriptionInterrupted(
                             f"Could not download audio part {index + 1} of {len(audio_urls)}. Check the source and retry."
                         ) from None
+                    # Compressed sources can misreport their length and seek inexactly, so decode once.
+                    staging = directory / "decoding.wav"
+                    try:
+                        self._run_ffmpeg(["-i", str(download), *self.PCM, "-rf64", "auto", str(staging)],
+                                         check_current, timeout=3600)
+                        staging.replace(source)
+                    except (OSError, subprocess.SubprocessError):
+                        raise TranscriptionInterrupted(
+                            f"Audio part {index + 1} could not be decoded. Check the source and retry."
+                        ) from None
+                    finally:
+                        download.unlink(missing_ok=True)
+                        staging.unlink(missing_ok=True)
                     manifest["source_part"] = index
                 if chunks is None:
                     duration = self.get_audio_duration(source)

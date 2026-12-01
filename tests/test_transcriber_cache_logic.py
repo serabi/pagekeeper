@@ -1,5 +1,6 @@
 import io
 import shutil
+import subprocess
 import wave
 from contextlib import contextmanager
 from unittest.mock import MagicMock, Mock
@@ -48,7 +49,7 @@ def test_interrupted_mixed_parts_resume_in_order_and_keep_transcript(audio_pipel
         transcriber.process_audio("book-42", audio, progress_callback=progress.append)
     assert progress == [pytest.approx(1 / 3)]
     assert downloads == ["one", "two"]
-    assert not list(transcriber._job_cache("book-42").glob("*.wav"))
+    assert not (transcriber._job_cache("book-42") / "chunk.wav").exists()
 
     provider.reset_mock()
     provider.transcribe.side_effect = [
@@ -89,3 +90,30 @@ def test_cancel_during_decode_stops_owned_process(audio_pipeline, monkeypatch, t
         make_transcriber()._prepare_chunk(tmp_path / "source", tmp_path / "output", 0, 1,
                                           Mock(side_effect=TranscriptionInterrupted("Cancelled")))
     process.kill.assert_called_once()
+
+
+def test_chunks_follow_decoded_length_not_estimate(audio_pipeline, monkeypatch, tmp_path):
+    make_transcriber, _, provider, _ = audio_pipeline
+    # Noise then a tone with no Xing header: ffprobe estimates about 9 s for 12 s of audio.
+    mp3 = tmp_path / "vbr.mp3"
+    encoded = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=6", "-f", "lavfi", "-i", "sine=d=6",
+         "-filter_complex", "[0][1]concat=n=2:v=0:a=1", "-ar", "16000", "-ac", "1",
+         "-c:a", "libmp3lame", "-q:a", "2", "-write_xing", "0", "-f", "mp3", str(mp3)],
+        capture_output=True,
+    )
+    if encoded.returncode:
+        pytest.skip("FFmpeg was built without an MP3 encoder")
+    content = mp3.read_bytes()
+
+    @contextmanager
+    def download(url, **kwargs):
+        yield Mock(headers={}, iter_content=Mock(return_value=[content]))
+
+    monkeypatch.setattr("src.utils.transcriber.requests.get", download)
+    monkeypatch.setattr(AudioTranscriber, "CHUNK_SECONDS", 5)
+    transcriber = make_transcriber()
+    heard = []
+    provider.transcribe.side_effect = lambda path: heard.append(transcriber.get_audio_duration(path)) or []
+    transcriber.process_audio("book-vbr", [{"stream_url": "https://example.invalid/vbr"}])
+    assert sum(heard) == pytest.approx(12, abs=0.1)
