@@ -821,6 +821,19 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.assertLess(self.mock_hardcover_client.update_progress.call_args.args[1], 98)
 
     @patch("src.sync_clients.hardcover_sync_client.record_write")
+    def test_libby_update_keeps_the_edition_of_a_read_without_progress(self, mock_record_write):
+        self._link_page_edition(pages=100)
+        self.mock_hardcover_client.get_latest_read.return_value = {
+            "id": 5, "edition_id": 999, "progress_pages": 0, "edition": {"pages": 200, "audio_seconds": None},
+        }
+
+        request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.42), from_libby=True)
+        self.hardcover_sync_client.update_progress(self.test_book, request)
+
+        args, kwargs = self.mock_hardcover_client.update_progress.call_args
+        self.assertEqual((args[1], kwargs["edition_id"]), (84, 999))
+
+    @patch("src.sync_clients.hardcover_sync_client.record_write")
     def test_libby_status_change_uses_the_live_read_edition(self, mock_record_write):
         self._link_page_edition(pages=100)
         details = self.database_service.get_hardcover_details(self.test_book.id)

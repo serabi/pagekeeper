@@ -315,7 +315,7 @@ class HardcoverSyncClient(SyncClient):
         same_edition = bool(edition_id) and live_edition == int(edition_id)
         if same_edition and live_size and live_size > 0:
             size = live_size
-        if not read.get(unit) or same_edition:
+        if same_edition or not (live_edition or read.get(unit)):
             return read, edition_id, size
         if not live_edition:
             return None
