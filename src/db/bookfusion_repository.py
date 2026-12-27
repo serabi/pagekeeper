@@ -164,15 +164,6 @@ class BookFusionRepository(BaseRepository):
             if bf_book:
                 bf_book.matched_book_id = book_id
 
-    def set_bookfusion_books_hidden(self, bookfusion_ids, hidden):
-        with self.get_session() as session:
-            session.query(BookfusionBook).filter(BookfusionBook.bookfusion_id.in_(bookfusion_ids)).update(
-                {BookfusionBook.hidden: hidden}, synchronize_session=False
-            )
-
-    def get_bookfusion_book(self, bookfusion_id):
-        return self._get_one(BookfusionBook, BookfusionBook.bookfusion_id == bookfusion_id)
-
     def get_bookfusion_book_by_book_id(self, book_id):
         return self._get_one(BookfusionBook, BookfusionBook.matched_book_id == book_id)
 

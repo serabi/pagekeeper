@@ -196,12 +196,6 @@ class GrimmoryClient:
                 )
         self._refresh_filename_cache(filename)
 
-    def _remove_cached_filename(self, filename):
-        cache_key = str(filename)
-        identities = self._filename_identities.get(cache_key, set())
-        if len(identities) == 1:
-            self._remove_cached_identity(next(iter(identities)))
-
     def _update_case_insensitive_cache_entry(self, lookup_key):
         filenames = self._book_case_insensitive_filenames.get(lookup_key, set())
         cached_filenames = [filename for filename in filenames if filename in self._book_cache]
@@ -921,18 +915,6 @@ class GrimmoryClient:
                 f"Grimmory: Failed to set read status for {sanitize_log_data(ebook_filename)}: {resp_status}"
             )
             return False
-
-    def get_recent_activity(self, min_progress=0.01):
-        if not self._book_identity_cache:
-            self._refresh_book_cache()
-        results = []
-        for book in list(self._book_identity_cache.values()):
-            progress, _ = self.extract_progress(book)
-            if progress is not None and progress >= min_progress:
-                results.append(
-                    {"id": book["id"], "filename": book["fileName"], "progress": progress, "source": "grimmory"}
-                )
-        return results
 
     def add_to_shelf(self, ebook_filename, shelf_name=None):
         """Add a book to a shelf, creating the shelf if it doesn't exist."""

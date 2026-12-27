@@ -8,8 +8,6 @@ import html
 import logging
 import os
 import re
-import signal
-import time
 from pathlib import Path
 
 from flask import abort, current_app, request
@@ -76,16 +74,6 @@ def get_grimmory_client():
 
 def find_in_grimmory(filename, source_id=None, *, container=None):
     return ebook_lookup.find_in_grimmory(filename, source_id, container=container or get_container())
-
-
-def _resolve_grimmory_instance(instance_id):
-    """Return the single GrimmoryClient for the given instance_id."""
-    container = get_container()
-    if instance_id == "2":
-        return container.grimmory_client_2()
-    if instance_id == "default":
-        return container.grimmory_client()
-    return None
 
 
 def get_enabled_grimmory_server_ids():
@@ -342,16 +330,6 @@ def cleanup_mapping_resources(book):
         grimmory_client=get_grimmory_client(),
         collection_name=os.environ.get("ABS_COLLECTION_NAME", "Synced with KOReader"),
     )
-
-
-def restart_server():
-    """Triggers a graceful restart by sending SIGTERM to the current process.
-    The start.sh supervisor loop will catch the exit and restart the application.
-    """
-    logger.info("Stopping application (Supervisor will restart it)...")
-    time.sleep(1.0)
-    logger.info("Sending SIGTERM to trigger restart...")
-    os.kill(os.getpid(), signal.SIGTERM)
 
 
 def _has_bookfusion_evidence(match_dict):
