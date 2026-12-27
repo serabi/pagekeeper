@@ -16,7 +16,6 @@ def get_service_web_url(service_prefix):
         "ABS": os.environ.get("ABS_SERVER", ""),
         "GRIMMORY": os.environ.get("GRIMMORY_SERVER", ""),
         "STORYTELLER": os.environ.get("STORYTELLER_API_URL", ""),
-        "CWA": os.environ.get("CWA_SERVER", ""),
     }
     internal_url = os.environ.get(f"{prefix}_WEB_URL_INTERNAL", "") or legacy_fallbacks.get(prefix, "")
     external_url = os.environ.get(f"{prefix}_WEB_URL_EXTERNAL", "") or os.environ.get(f"{prefix}_WEB_URL", "")

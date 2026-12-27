@@ -5,7 +5,7 @@ import os
 import tempfile
 import wave
 from pathlib import Path
-from urllib.parse import quote, quote_plus, urlsplit
+from urllib.parse import urlsplit
 
 import requests as http_requests
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
@@ -22,18 +22,15 @@ logger = logging.getLogger(__name__)
 settings_bp = Blueprint("settings_page", __name__)
 
 URL_SETTING_KEYS = {
-    "WHISPER_CPP_URL",
     "ABS_SERVER",
     "GRIMMORY_SERVER",
     "GRIMMORY_2_SERVER",
     "STORYTELLER_API_URL",
-    "CWA_SERVER",
     "KOSYNC_SERVER",
     "ABS_WEB_URL",
     "GRIMMORY_WEB_URL",
     "GRIMMORY_2_WEB_URL",
     "STORYTELLER_WEB_URL",
-    "CWA_WEB_URL",
     "HARDCOVER_WEB_URL",
     "ABS_WEB_URL_INTERNAL",
     "ABS_WEB_URL_EXTERNAL",
@@ -43,8 +40,6 @@ URL_SETTING_KEYS = {
     "GRIMMORY_WEB_URL_EXTERNAL",
     "GRIMMORY_2_WEB_URL_INTERNAL",
     "GRIMMORY_2_WEB_URL_EXTERNAL",
-    "CWA_WEB_URL_INTERNAL",
-    "CWA_WEB_URL_EXTERNAL",
     "HARDCOVER_WEB_URL_EXTERNAL",
     "KOSYNC_PUBLIC_URL",
 }
@@ -59,9 +54,7 @@ BOOL_SETTING_KEYS = [
     "STORYTELLER_FORCE_MODE",
     "GRIMMORY_ENABLED",
     "GRIMMORY_2_ENABLED",
-    "CWA_ENABLED",
     "HARDCOVER_ENABLED",
-    "TELEGRAM_ENABLED",
     "SUGGESTIONS_ENABLED",
     "REPROCESS_ON_CLEAR_IF_NO_ALIGNMENT",
     "INSTANT_SYNC_ENABLED",
@@ -72,19 +65,19 @@ BOOL_SETTING_KEYS = [
 
 TEXT_SETTING_KEYS = {
     "ABS_COLLECTION_NAME", "ABS_LIBRARY_IDS", "ABS_PROGRESS_OFFSET_SECONDS", "ABS_SOCKET_DEBOUNCE_SECONDS",
-    "CWA_USERNAME", "DEEPGRAM_MODEL", "FUZZY_MATCH_THRESHOLD", "JOB_MAX_RETRIES", "JOB_RETRY_DELAY_MINS",
+    "FUZZY_MATCH_THRESHOLD", "JOB_MAX_RETRIES", "JOB_RETRY_DELAY_MINS",
     "KOSYNC_HASH_METHOD", "KOSYNC_SERVER_USER", "KOSYNC_USER", "LIBBY_POLL_MINS", "LOG_LEVEL", "SMIL_VALIDATION_THRESHOLD",
     "STORYTELLER_ASSETS_DIR", "STORYTELLER_IMPORT_DETECT_TIMEOUT", "STORYTELLER_IMPORT_DIR",
     "STORYTELLER_POLL_MODE", "STORYTELLER_POLL_SECONDS", "STORYTELLER_USER",
     "SYNC_DELTA_ABS_SECONDS", "SYNC_DELTA_BETWEEN_CLIENTS_PERCENT", "SYNC_DELTA_KOSYNC_PERCENT",
-    "SYNC_PERIOD_MINS", "TELEGRAM_CHAT_ID", "TELEGRAM_LOG_LEVEL", "TRANSCRIPTION_PROVIDER", "TZ",
-    "WHISPER_COMPUTE_TYPE", "WHISPER_CPP_URL", "WHISPER_DEVICE", "WHISPER_MODEL",
+    "SYNC_PERIOD_MINS", "TZ",
+    "WHISPER_COMPUTE_TYPE", "WHISPER_DEVICE", "WHISPER_MODEL",
 } | {
     f"{prefix}_{field}"
     for prefix in ("GRIMMORY", "GRIMMORY_2")
     for field in ("LABEL", "LIBRARY_ID", "POLL_MODE", "POLL_SECONDS", "SHELF_NAME", "USER")
 } | {
-    f"{prefix}_HEADER_URL_MODE" for prefix in ("ABS", "STORYTELLER", "GRIMMORY", "GRIMMORY_2", "CWA")
+    f"{prefix}_HEADER_URL_MODE" for prefix in ("ABS", "STORYTELLER", "GRIMMORY", "GRIMMORY_2")
 } | URL_SETTING_KEYS | (SECRET_SETTING_KEYS - PAIRING_ONLY_SETTINGS)
 
 CONNECTION_CREDENTIALS = {
@@ -93,7 +86,6 @@ CONNECTION_CREDENTIALS = {
     "STORYTELLER_API_URL": ("STORYTELLER_PASSWORD",),
     "GRIMMORY_SERVER": ("GRIMMORY_PASSWORD",),
     "GRIMMORY_2_SERVER": ("GRIMMORY_2_PASSWORD",),
-    "CWA_SERVER": ("CWA_PASSWORD",),
 }
 
 
@@ -249,62 +241,32 @@ def _render_settings(*, message=None, is_error=False, form_values=None, timezone
     )
 
 
-_TRANSCRIPTION_SETTINGS = {
-    "TRANSCRIPTION_PROVIDER", "WHISPER_CPP_URL", "WHISPER_MODEL", "WHISPER_DEVICE",
-    "WHISPER_COMPUTE_TYPE", "DEEPGRAM_API_KEY", "DEEPGRAM_MODEL",
-}
-
-
-def _transcription_settings(values):
-    settings = dict(os.environ)
-    for key in _TRANSCRIPTION_SETTINGS:
-        if key in values and (key != "DEEPGRAM_API_KEY" or values[key].strip()):
-            settings[key] = str(values[key]).strip()
-    return settings
-
-
-def _validate_transcription(settings):
-    provider = settings.get("TRANSCRIPTION_PROVIDER", "local")
-    if provider == "whispercpp" and not _origin(settings.get("WHISPER_CPP_URL", "")):
-        return "Enter the Whisper server's full HTTP or HTTPS transcription endpoint."
-    if provider == "deepgram" and not settings.get("DEEPGRAM_API_KEY"):
-        return "Enter a Deepgram API key."
-    if provider not in {"whispercpp", "deepgram", "local"}:
-        return "Choose a supported transcription backend."
-    return None
+_TRANSCRIPTION_SETTINGS = ("WHISPER_MODEL", "WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE")
 
 
 @settings_bp.route("/api/transcription/test", methods=["POST"])
 def test_transcription():
     if not dashboard_admin_allowed():
         return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
-    from src.utils.transcription_providers import LocalWhisperProvider, get_transcription_provider
+    from src.utils.transcription_providers import LocalWhisperProvider
 
     values = request.get_json(silent=True)
     if not isinstance(values, dict) or any(not isinstance(value, str) for value in values.values()):
         return jsonify({"success": False, "detail": "Invalid transcription settings."}), 400
-    settings = _transcription_settings(values)
-    error = _validate_transcription(settings)
-    if error:
-        return jsonify({"success": False, "detail": error}), 400
+    settings = dict(os.environ)
+    settings.update({key: values[key].strip() for key in _TRANSCRIPTION_SETTINGS if key in values})
     try:
-        backend = get_transcription_provider(settings)
+        backend = LocalWhisperProvider(settings)
         with tempfile.TemporaryDirectory() as directory:
             sample = Path(directory) / "pagekeeper-test.wav"
             with wave.open(str(sample), "wb") as wav:
                 wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
                 wav.writeframes(bytes(16000 * 2))
             backend.transcribe(sample)
-        name = backend.backend_description() if isinstance(backend, LocalWhisperProvider) else backend.get_name()
+        name = backend.backend_description()
     except Exception as exc:
-        # A draft key is not in the environment yet, so the log redactor cannot know it.
-        detail = sanitize_exception(exc)
-        key = settings.get("DEEPGRAM_API_KEY")
-        if key:
-            for form in sorted({key, quote(key, safe=""), quote_plus(key)}, key=len, reverse=True):
-                detail = detail.replace(form, "***")
-        logger.warning("Transcription test failed (%s)", detail)
-        return jsonify({"success": False, "detail": "The sample failed. Check the selected backend and try again."}), 502
+        logger.warning("Transcription test failed (%s)", sanitize_exception(exc))
+        return jsonify({"success": False, "detail": "The sample failed. Check the Whisper settings and try again."}), 502
     return jsonify({"success": True, "detail": f"Sample processed by {name}."})
 
 
@@ -358,11 +320,6 @@ def settings():
                 timezone_error=error,
                 status=400,
             )
-
-        if _TRANSCRIPTION_SETTINGS.intersection(request.form):
-            transcription_error = _validate_transcription(_transcription_settings(request.form))
-            if transcription_error:
-                return _render_settings(message=transcription_error, is_error=True, form_values=request.form, status=400)
 
         current_settings = database_service.get_all_settings()
 
@@ -535,9 +492,7 @@ def test_connection(service):
         "storyteller": _test_storyteller,
         "grimmory": _test_grimmory,
         "grimmory2": _test_grimmory2,
-        "cwa": _test_cwa,
         "hardcover": _test_hardcover,
-        "telegram": _test_telegram,
         "bookfusion": _test_bookfusion,
         "bookfusion_upload": _test_bookfusion_upload,
         "libby": _test_libby,
@@ -670,26 +625,6 @@ def _test_grimmory_instance(prefix: str) -> tuple[bool, str]:
     return False, _http_error(resp.status_code)
 
 
-def _test_cwa() -> tuple[bool, str]:
-    url, user, pw = _connection_credentials(
-        "server", "CWA_SERVER", ("user", "CWA_USERNAME"), ("password", "CWA_PASSWORD")
-    )
-    if not url or not user or not pw:
-        return False, "Server URL or credentials not configured"
-    resp = http_requests.get(
-        f"{url}/opds",
-        auth=(user, pw),
-        timeout=10,
-        allow_redirects=False,
-    )
-    # CWA redirects to login page on auth failure
-    if resp.status_code == 200 and "login" not in resp.text[:500].lower():
-        return True, "Connected"
-    if resp.status_code in (301, 302):
-        return False, "Redirected to login — check credentials"
-    return False, _http_error(resp.status_code)
-
-
 def _test_hardcover() -> tuple[bool, str]:
     token = _request_value("token", "HARDCOVER_TOKEN", secret=True)
     if not token:
@@ -719,46 +654,6 @@ def _test_hardcover() -> tuple[bool, str]:
         username = me.get("username", "unknown")
         return True, f"Connected as {username}"
     return False, _http_error(resp.status_code)
-
-
-def _test_telegram() -> tuple[bool, str]:
-    token = _request_value("bot_token", "TELEGRAM_BOT_TOKEN", secret=True)
-    chat_id = _request_value("chat_id", "TELEGRAM_CHAT_ID")
-    if not token:
-        return False, "Bot token not configured"
-    if not chat_id:
-        return False, "Chat ID not configured"
-
-    me_resp = http_requests.get(
-        f"https://api.telegram.org/bot{token}/getMe",
-        timeout=10,
-        allow_redirects=False,
-    )
-    if me_resp.status_code != 200:
-        return False, _http_error(me_resp.status_code)
-
-    data = me_resp.json()
-    bot_name = data.get("result", {}).get("first_name", "Bot")
-
-    send_resp = http_requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        data={
-            "chat_id": chat_id,
-            "text": "PageKeeper test message: Telegram notifications are configured correctly.",
-        },
-        timeout=10,
-        allow_redirects=False,
-    )
-    if send_resp.status_code == 200:
-        return True, f"Test message sent via {bot_name}"
-
-    try:
-        description = send_resp.json().get("description", "")
-    except Exception:
-        description = ""
-    if description:
-        return False, redact_log_secrets(description)
-    return False, _http_error(send_resp.status_code)
 
 
 def _test_bookfusion() -> tuple[bool, str]:

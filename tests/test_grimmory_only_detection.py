@@ -26,7 +26,6 @@ def _make_service(grimmory_client, database_service):
         abs_client=Mock(),
         grimmory_client=grimmory_client,
         storyteller_client=None,
-        library_service=Mock(),
         books_dir=Path("/tmp"),
         ebook_parser=Mock(),
     )

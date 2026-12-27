@@ -103,7 +103,6 @@ class SyncManager:
                 abs_client=abs_client,
                 grimmory_client=grimmory_client,
                 storyteller_client=storyteller_client,
-                library_service=library_service,
                 books_dir=books_dir,
                 ebook_parser=ebook_parser,
             )
@@ -145,7 +144,6 @@ class SyncManager:
 
         self._startup = SyncManagerStartup(
             sync_clients=self.sync_clients,
-            library_service=self.library_service,
             abs_client=self.abs_client,
             migration_service=self.migration_service,
         )
