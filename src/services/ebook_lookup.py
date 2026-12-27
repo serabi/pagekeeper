@@ -132,49 +132,6 @@ def get_kosync_id_for_ebook(
         except Exception as e:
             logger.error(f"   Failed ABS on-demand download: {e}")
 
-    # On-Demand Fetching: CWA
-    if "_cwa." in ebook_filename or ebook_filename.startswith("cwa_"):
-        try:
-            if ebook_filename.startswith("cwa_"):
-                cwa_id = ebook_filename[4:].rsplit(".", 1)[0]
-            else:
-                cwa_id = ebook_filename.split("_cwa.")[0]
-                if "_" in cwa_id and not ebook_filename.startswith("cwa_"):
-                    pass
-
-            if cwa_id:
-                cwa_client = container.cwa_client()
-                if cwa_client and cwa_client.is_configured():
-                    logger.info(f"Attempting on-demand CWA download for ID '{cwa_id}'")
-
-                    target = None
-                    results = cwa_client.search_ebooks(cwa_id)
-
-                    for res in results:
-                        if str(res.get("id")) == cwa_id:
-                            target = res
-                            break
-
-                    if not target and len(results) == 1:
-                        target = results[0]
-
-                    if target and target.get("download_url"):
-                        logger.info(f"Using direct download link from search for '{target.get('title', 'Unknown')}'")
-                    else:
-                        logger.debug("Search did not return a usable result, trying direct ID lookup")
-                        target = cwa_client.get_book_by_id(cwa_id)
-
-                    if target and target.get("download_url"):
-                        if not epub_cache.exists():
-                            epub_cache.mkdir(parents=True, exist_ok=True)
-                        if cwa_client.download_ebook(target["download_url"], cached_path):
-                            logger.info(f"   Downloaded CWA ebook to '{cached_path}'")
-                            return container.ebook_parser().get_kosync_id(cached_path)
-                    else:
-                        logger.warning(f"   Could not find CWA book for ID '{cwa_id}'")
-        except Exception as e:
-            logger.error(f"   Failed CWA on-demand download: {e}")
-
     # Neither source available
     if not container.grimmory_client_group().is_configured() and not ebook_dir.exists():
         logger.warning(

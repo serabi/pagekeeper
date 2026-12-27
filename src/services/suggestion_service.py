@@ -46,7 +46,6 @@ class SuggestionService:
         abs_client,
         grimmory_client,
         storyteller_client,
-        library_service,
         books_dir,
         ebook_parser,
     ):
@@ -54,7 +53,6 @@ class SuggestionService:
         self.abs_client = abs_client
         self.grimmory_client = grimmory_client
         self.storyteller_client = storyteller_client
-        self.library_service = library_service
         self.books_dir = books_dir
         self.ebook_parser = ebook_parser
         self.auto_link = None  # set by create_app
@@ -81,7 +79,6 @@ class SuggestionService:
 
     SOURCE_PRIORITY = {
         "grimmory": 0.06,
-        "cwa": 0.03,
         "filesystem": 0.0,
         "bookfusion": -0.03,
     }
@@ -1432,7 +1429,7 @@ class SuggestionService:
         bookfusion_context: dict | None = None,
         source_media_format: str | None = None,
     ) -> list[dict]:
-        """Search Grimmory and CWA live APIs for opposite-format candidates."""
+        """Search the Grimmory live API for opposite-format candidates."""
         matches = []
         query = f"{title} {author}".strip() if author else title
 
@@ -1472,31 +1469,6 @@ class SuggestionService:
             except Exception as e:
                 logger.warning(f"Grimmory live search failed during suggestion: {e}")
 
-        if self.library_service and self.library_service.cwa_client and self.library_service.cwa_client.is_configured():
-            try:
-                cwa_results = self.library_service.cwa_client.search_ebooks(query)
-                for cr in cwa_results or []:
-                    cwa_candidate = {
-                        "source_family": "cwa",
-                        "source": "cwa",
-                        "source_key": f"cwa:{cr.get('id')}",
-                        "title": cr.get("title"),
-                        "author": cr.get("author"),
-                        "filename": f"cwa_{cr.get('id', 'unknown')}.{cr.get('ext', 'epub')}",
-                        "action_kind": "create_mapping",
-                        "media_format": "ebook",
-                    }
-                    cwa_ranked = self._rank_candidates_for_book(
-                        title,
-                        author,
-                        [cwa_candidate],
-                        bookfusion_context=bookfusion_context,
-                        source_media_format=source_media_format,
-                    )
-                    matches.extend(cwa_ranked)
-            except Exception as e:
-                logger.warning(f"CWA search failed during suggestion: {e}")
-
         return matches
 
     def _dedupe_matches(self, matches: list[dict], limit: int = 6) -> list[dict]:
@@ -1522,7 +1494,7 @@ class SuggestionService:
         supported_sources = (
             {"abs_audiobook", "abs", "grimmory"}
             if source_media_format == "ebook"
-            else {"grimmory", "kosync", "filesystem", "cwa", "abs_ebook"}
+            else {"grimmory", "kosync", "filesystem", "abs_ebook"}
         )
         ranked = self._rank_candidates_for_book(
             title,

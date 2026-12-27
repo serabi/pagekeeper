@@ -238,7 +238,7 @@ class DatabaseService:
 
         If migrations failed or were skipped, the schema may be missing key
         columns like books.id or states.book_id. Log a prominent error so
-        the user (and Telegram notifications) can see it.
+        the user can see it.
         """
         try:
             from sqlalchemy import inspect as sa_inspect

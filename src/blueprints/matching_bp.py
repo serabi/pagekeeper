@@ -40,7 +40,7 @@ _RECENT_ACTIVITY_CUTOFF = timedelta(days=30)
 
 _AUDIOBOOK_REVIEW_SOURCES = frozenset({"abs", "grimmory"})
 _EBOOK_REVIEW_SOURCES = frozenset({"grimmory", "kosync"})
-_EBOOK_MATCH_SOURCES = frozenset({"grimmory", "kosync", "filesystem", "cwa", "abs_ebook"})
+_EBOOK_MATCH_SOURCES = frozenset({"grimmory", "kosync", "filesystem", "abs_ebook"})
 _AUDIO_MATCH_SOURCES = frozenset({"abs", "abs_audiobook", "grimmory"})
 
 matching_bp = Blueprint("matching", __name__)
@@ -154,7 +154,6 @@ _SOURCE_LABELS = {
     "abs": "Audiobookshelf",
     "abs_audiobook": "Audiobookshelf",
     "bookfusion": "BookFusion",
-    "cwa": "Calibre-Web Automated",
     "filesystem": "Local library",
     "grimmory": "Grimmory",
     "kosync": "KoSync",
@@ -702,7 +701,6 @@ def _match_page_capabilities(container, abs_service):
     except Exception as e:
         logger.debug("Storyteller submission availability check failed: %s", e)
 
-    cwa_provider = getattr(container, "cwa_client", None)
     has_abs_ebooks = getattr(abs_service, "has_ebook_libraries", lambda: False)
     return {
         "storyteller_submit_available": storyteller_submit_available,
@@ -711,7 +709,6 @@ def _match_page_capabilities(container, abs_service):
         "abs_configured": abs_service.is_available(),
         "has_ebook_sources": (
             any_grimmory_configured()
-            or bool(cwa_provider and cwa_provider().is_configured())
             or has_abs_ebooks()
             or get_ebook_dir().exists()
         ),
@@ -1506,7 +1503,6 @@ def batch_match():
     abs_configured = abs_service.is_available()
     has_ebook_sources = (
         any_grimmory_configured()
-        or container.cwa_client().is_configured()
         or abs_service.has_ebook_libraries()
         or get_ebook_dir().exists()
     )
