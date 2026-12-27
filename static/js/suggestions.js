@@ -203,6 +203,20 @@
             });
         });
 
+        document.querySelectorAll('[data-undo-link]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                var title = button.closest('li').querySelector('strong').textContent;
+                PKModal.confirmForm({
+                    title: 'Undo link?',
+                    message: '"' + title + '" and its PageKeeper history will be removed. You can still link it yourself.',
+                    formAction: button.dataset.undoLink,
+                    hiddenFields: { next: '/suggestions' },
+                    confirmLabel: 'Undo',
+                    confirmClass: 'btn btn-warning'
+                });
+            });
+        });
+
         document.querySelectorAll('[data-libby-confirm]').forEach(function (button) {
             button.addEventListener('click', function () {
                 var title = button.closest('li').querySelector('strong').textContent;

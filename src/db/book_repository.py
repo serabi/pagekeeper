@@ -13,6 +13,7 @@ from .models import (
     BookAlignment,
     BookfusionBook,
     BookfusionHighlight,
+    DetectedBook,
     HardcoverDetails,
     HardcoverSyncLog,
     Job,
@@ -287,6 +288,9 @@ class BookRepository(BaseRepository):
             ).update({"status": "pending"}, synchronize_session=False)
             session.query(LibbyLoan).filter(LibbyLoan.book_id == book_id).update(
                 {LibbyLoan.book_id: None, LibbyLoan.journalled_seconds: None}, synchronize_session=False
+            )
+            session.query(DetectedBook).filter(DetectedBook.auto_linked_book_id == book_id).update(
+                {DetectedBook.auto_linked_book_id: 0, DetectedBook.status: "detected"}, synchronize_session=False
             )
             book = session.query(Book).filter(Book.id == book_id).first()
             if book:

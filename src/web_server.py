@@ -3,6 +3,7 @@
 import logging
 import os
 import signal
+from functools import partial
 
 from flask import Flask
 
@@ -20,6 +21,7 @@ from src.app_setup import setup_dependencies as _setup_dependencies
 from src.app_template_context import inject_global_vars
 from src.blueprints import register_blueprints
 from src.blueprints.helpers import safe_folder_name
+from src.blueprints.matching_bp import auto_link_exact_matches
 from src.utils.markdown import render_markdown_markup, sanitize_html
 
 logger = logging.getLogger(__name__)
@@ -73,6 +75,7 @@ def create_app(test_container=None):
     app.jinja_env.filters["markdown"] = render_markdown_markup
 
     register_blueprints(app)
+    app.config["sync_manager"].suggestion_service.auto_link = partial(auto_link_exact_matches, app)
 
     @app.after_request
     def set_security_headers(response):

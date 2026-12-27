@@ -57,6 +57,7 @@ class SuggestionService:
         self.library_service = library_service
         self.books_dir = books_dir
         self.ebook_parser = ebook_parser
+        self.auto_link = None  # set by create_app
 
         self._suggestion_lock = threading.Lock()
         self._suggestion_in_flight: set[str] = set()
@@ -680,6 +681,12 @@ class SuggestionService:
         except Exception as e:
             logger.warning(f"Cross-ebook suggestions check failed: {e}")
             errors.add("ebook sources")
+
+        if self.auto_link:
+            try:
+                self.auto_link()
+            except Exception as e:
+                logger.warning(f"Automatic linking failed: {e}")
         return errors
 
     def _detected_book_is_terminal(self, source_id: str, source: str = "abs") -> bool:
