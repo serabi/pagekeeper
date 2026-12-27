@@ -94,10 +94,6 @@ class SettingsRepository(BaseRepository):
                     logger.error("Skipping secret setting '%s': %s", s.key, e)
             return result
 
-    def delete_setting(self, key):
-        """Delete a setting by key."""
-        return self._delete_one(Setting, Setting.key == key)
-
     def get_undecryptable_secret_keys(self):
         """Return the names of secret settings that fail to decrypt.
 

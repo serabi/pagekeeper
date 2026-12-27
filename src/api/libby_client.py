@@ -132,15 +132,6 @@ class LibbyClient:
         self._persist_settings(ENABLED="true", DEVICE_ID=self.device_id or str(uuid.uuid4()), **credentials)
         self._last_sync_state = None
 
-    def ensure_device_id(self) -> str:
-        existing = self.device_id
-        if existing:
-            return existing
-        generated = str(uuid.uuid4())
-        self._persist_settings(DEVICE_ID=generated)
-        logger.info("Libby: generated device id %s", sanitize_log_data(generated))
-        return generated
-
     # ── HTTP helpers ───────────────────────────────────────────────
 
     def _sentry_request(self, method, path, json_body=None, form_body=None, bearer=True, token=None):

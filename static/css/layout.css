@@ -228,18 +228,6 @@ body {
   color: var(--color-text);
 }
 
-.section-link {
-  color: var(--color-primary-hover);
-  font-size: 16px;
-  font-weight: 600;
-  text-decoration: none;
-  transition: color var(--transition-smooth);
-}
-
-.section-link:hover {
-  color: var(--color-primary);
-}
-
 /* ─── Page Header ─── */
 .page-header {
   margin-bottom: 32px;
@@ -472,9 +460,5 @@ body {
 
   .page-header h2 {
     font-size: 24px;
-  }
-
-  .mt-80 {
-    margin-top: 40px !important;
   }
 }
