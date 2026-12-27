@@ -15,7 +15,6 @@ This guide walks you through installing, configuring, and running PageKeeper fro
   - [KOReader (KoSync)](#koreader-kosync)
   - [Storyteller](#storyteller)
   - [Grimmory](#grimmory)
-  - [Calibre-Web Automated (CWA)](#calibre-web-automated-cwa)
   - [Hardcover](#hardcover)
   - [BookFusion](#bookfusion)
   - [Libby](#libby)
@@ -23,16 +22,13 @@ This guide walks you through installing, configuring, and running PageKeeper fro
   - [Ebook Sources](#ebook-sources)
   - [Whisper Transcription](#whisper-transcription)
   - [GPU Acceleration](#gpu-acceleration)
-  - [Deepgram (Cloud Transcription)](#deepgram-cloud-transcription)
-  - [Whisper.cpp (External Server)](#whispercpp-external-server)
   - [Storyteller Native Alignment](#storyteller-native-alignment)
 - [6. Split-Port Mode (Exposing KoSync)](#6-split-port-mode-exposing-kosync)
-- [7. Telegram Notifications](#7-telegram-notifications)
-- [8. Environment Variable Reference](#8-environment-variable-reference)
-- [9. Volume Reference](#9-volume-reference)
-- [10. Updating](#10-updating)
-- [11. Troubleshooting](#11-troubleshooting)
-- [12. Local Development (Non-Docker)](#12-local-development-non-docker)
+- [7. Environment Variable Reference](#7-environment-variable-reference)
+- [8. Volume Reference](#8-volume-reference)
+- [9. Updating](#9-updating)
+- [10. Troubleshooting](#10-troubleshooting)
+- [11. Local Development (Non-Docker)](#11-local-development-non-docker)
 
 ---
 
@@ -94,7 +90,7 @@ services:
       - ./data:/data                              # App data (database, cache, logs)
 
       # === OPTIONAL — Ebook Sources ===
-      # Only needed for cross-format sync if you're NOT using Grimmory or CWA
+      # Only needed for cross-format sync if you're NOT using Grimmory
       # - /path/to/ebooks:/books:ro
 
       # === OPTIONAL — Storyteller ===
@@ -201,7 +197,7 @@ Configure in **Settings > KoSync**:
 Then in KOReader on your e-reader:
 1. Go to **Settings > Cloud storage > Progress sync**
 2. Choose **Custom sync server**
-3. Enter `http://<pagekeeper-ip>:4477` (or the split-port URL — see [Section 7](#7-split-port-mode-exposing-kosync))
+3. Enter `http://<pagekeeper-ip>:4477` (or the split-port URL — see [Section 6](#6-split-port-mode-exposing-kosync))
 4. Enter the same username and password
 
 ### Storyteller
@@ -248,18 +244,6 @@ Configure in **Settings > Grimmory**:
 | **Shelf Name** | Shelf to use for tracking (default: `Kobo`) |
 | **Label** | Display name in PageKeeper UI (default: `Grimmory`) |
 
-### Calibre-Web Automated (CWA)
-
-An alternative ebook source. PageKeeper searches CWA via its OPDS feed.
-
-Configure in **Settings > CWA**:
-
-| Field | Description |
-|---|---|
-| **Server URL** | e.g. `http://calibre-web:8083` |
-| **Username** | CWA login |
-| **Password** | CWA password |
-
 ### Hardcover
 
 A social book tracking service. PageKeeper syncs reading status and progress bidirectionally with Hardcover, and can push journal notes.
@@ -297,13 +281,11 @@ The cross-format sync aligns your position between audiobooks and ebooks. This p
 
 ### Ebook Sources
 
-PageKeeper needs access to your EPUB files to build alignment maps. Three options, in order of simplicity:
+PageKeeper needs access to your EPUB files to build alignment maps. Two options, in order of simplicity:
 
 1. **Grimmory** — PageKeeper fetches EPUBs through the Grimmory API. No volume mount needed. Just configure the Grimmory integration.
 
-2. **CWA** — Same idea as Grimmory - PageKeeper fetches EPUBs through CWA's OPDS API.
-
-3. **Mount a volume** — If you don't want to run a book server, you can point `/books` at your EPUB directory:
+2. **Mount a volume** — If you don't want to run a book server, you can point `/books` at your EPUB directory:
    ```yaml
    volumes:
      - /path/to/your/ebooks:/books:ro
@@ -313,7 +295,7 @@ PageKeeper needs access to your EPUB files to build alignment maps. Three option
 
 When Storyteller native alignment and SMIL data aren't available, PageKeeper falls back to transcribing a segment of the audiobook using Whisper, then fuzzy-matching it against the EPUB text.
 
-Choose where to process audio in the **Transcription Engine** settings. Select **On this server** for local processing, **Use a Whisper server** for your own endpoint, or **Deepgram (Cloud)**. Choose **Test with audio sample** to try the selected backend with one second of silence. The local model may download on first use.
+Transcription runs on your own server. In the **Transcription** settings, choose **Test with audio sample** to try it with one second of silence. The model may download on first use.
 
 The dashboard book card shows which phase is running. If processing stops, open the card menu and choose **Retry Transcription**. PageKeeper reuses verified completed parts. Older jobs without a usable checkpoint start from the beginning. To stop a running job and keep the book, choose **Cancel transcription**.
 
@@ -355,23 +337,6 @@ To use an NVIDIA GPU for Whisper transcription:
 3. Set the device to `cuda` in Settings, or let `auto` detect it.
 
 > **Note:** The published Docker image does not include NVIDIA CUDA libraries. For GPU support, you'll need to build the image yourself with `docker build --build-arg INSTALL_GPU=true -t ghcr.io/serabi/pagekeeper:latest .` (adds ~800 MB).
-
-### Deepgram (Cloud Transcription)
-
-As an alternative to local Whisper, you can use Deepgram's cloud transcription API:
-
-| Setting | Env Var | Default |
-|---|---|---|
-| **API Key** | `DEEPGRAM_API_KEY` | (none) |
-| **Model** | `DEEPGRAM_MODEL` | `nova-2` |
-
-### Whisper.cpp (External Server)
-
-You can also offload transcription to an external [Whisper.cpp](https://github.com/ggerganov/whisper.cpp) server:
-
-| Setting | Env Var | Description |
-|---|---|---|
-| **Server URL** | `WHISPER_CPP_URL` | URL of your Whisper.cpp server |
 
 ### Storyteller Alignment
 
@@ -457,21 +422,7 @@ server {
 
 ---
 
-## 7. Telegram Notifications
-
-PageKeeper can send log notifications to a Telegram chat.
-
-Configure in **Settings > Telegram**:
-
-| Setting | Env Var | Description |
-|---|---|---|
-| **Bot Token** | `TELEGRAM_BOT_TOKEN` | Token from [@BotFather](https://t.me/botfather) |
-| **Chat ID** | `TELEGRAM_CHAT_ID` | Your Telegram chat or group ID |
-| **Log Level** | `TELEGRAM_LOG_LEVEL` | Minimum level to send: `ERROR` (default), `WARNING`, `INFO` |
-
----
-
-## 8. Environment Variable Reference
+## 7. Environment Variable Reference
 
 All settings are configurable from the web UI and persist in the database. Environment variables are **optional overrides** — if set, they take precedence over database values.
 
@@ -533,15 +484,6 @@ All settings are configurable from the web UI and persist in the database. Envir
 | `GRIMMORY_SHELF_NAME` | `Kobo` | Shelf name for tracking |
 | `GRIMMORY_LABEL` | `Grimmory` | Display label in UI |
 
-### Calibre-Web Automated (CWA)
-
-| Variable | Default | Description |
-|---|---|---|
-| `CWA_ENABLED` | `false` | Enable CWA integration |
-| `CWA_SERVER` | (none) | CWA server URL |
-| `CWA_USERNAME` | (none) | CWA username |
-| `CWA_PASSWORD` | (none) | CWA password |
-
 ### Hardcover
 
 | Variable | Default | Description |
@@ -564,18 +506,6 @@ All settings are configurable from the web UI and persist in the database. Envir
 | `WHISPER_MODEL` | `tiny` | Whisper model size |
 | `WHISPER_DEVICE` | `auto` | `auto`, `cpu`, or `cuda` |
 | `WHISPER_COMPUTE_TYPE` | `auto` | Compute precision |
-| `DEEPGRAM_API_KEY` | (none) | Deepgram cloud API key |
-| `DEEPGRAM_MODEL` | `nova-2` | Deepgram model |
-| `WHISPER_CPP_URL` | (none) | External Whisper.cpp server URL |
-
-### Telegram
-
-| Variable | Default | Description |
-|---|---|---|
-| `TELEGRAM_ENABLED` | `false` | Enable Telegram notifications |
-| `TELEGRAM_BOT_TOKEN` | (none) | Telegram bot token |
-| `TELEGRAM_CHAT_ID` | (none) | Telegram chat ID |
-| `TELEGRAM_LOG_LEVEL` | `ERROR` | Minimum log level to send |
 
 ### Sync Tuning
 
@@ -602,7 +532,7 @@ All settings are configurable from the web UI and persist in the database. Envir
 
 ---
 
-## 9. Volume Reference
+## 8. Volume Reference
 
 | Container Path | Purpose | Required | Mode |
 |---|---|---|---|
@@ -611,7 +541,7 @@ All settings are configurable from the web UI and persist in the database. Envir
 | `/storyteller-import` | Storyteller import directory (for book submissions) | No | `rw` |
 | `/storyteller-data` | Storyteller data directory (for completion detection and native alignment) | No | `ro` |
 
-\* Not needed if you use Grimmory or CWA to fetch ebooks via API.
+\* Not needed if you use Grimmory to fetch ebooks via API.
 
 ### What lives in `/data`
 
@@ -626,7 +556,7 @@ All settings are configurable from the web UI and persist in the database. Envir
 
 ---
 
-## 10. Updating
+## 9. Updating
 
 ```bash
 cd pagekeeper
@@ -638,7 +568,7 @@ Database migrations run automatically on startup. Your data in `./data` is prese
 
 ---
 
-## 11. Troubleshooting
+## 10. Troubleshooting
 
 ### Container won't start
 
@@ -665,7 +595,7 @@ docker compose logs --tail=100 | grep -A 10 "ERROR"
 
 ### Alignment fails
 
-- Ensure PageKeeper can access the EPUB file (via `/books` mount, Grimmory, or CWA)
+- Ensure PageKeeper can access the EPUB file (via `/books` mount or Grimmory)
 - Check that `ffmpeg` is working: `docker exec pagekeeper ffmpeg -version`
 - Try a larger Whisper model if transcription quality is poor
 - Check `/data/logs/` for detailed error output
@@ -689,7 +619,7 @@ This will lose all settings and data. Migrations will recreate the schema on nex
 
 ---
 
-## 12. Local Development (Non-Docker)
+## 11. Local Development (Non-Docker)
 
 For development without Docker:
 

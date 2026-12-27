@@ -13,7 +13,6 @@ from dependency_injector import containers, providers
 # Import all the classes we'll be using
 from src.api.api_clients import ABSClient, KoSyncClient
 from src.api.bookfusion_client import BookFusionClient
-from src.api.cwa_client import CWAClient
 from src.api.grimmory_client import GrimmoryClient, GrimmoryClientGroup
 from src.api.hardcover_client import HardcoverClient
 from src.api.libby_client import LibbyClient
@@ -106,7 +105,6 @@ class Container(containers.DeclarativeContainer):
 
     libby_client = providers.Singleton(LibbyClient, database_service=database_service)
 
-    cwa_client = providers.Singleton(CWAClient)
 
     bookfusion_client = providers.Singleton(BookFusionClient)
 
@@ -124,7 +122,6 @@ class Container(containers.DeclarativeContainer):
         LibraryService,
         database_service=database_service,
         grimmory_client=grimmory_client_group,
-        cwa_client=cwa_client,
         abs_client=abs_client,
         epub_cache_dir=epub_cache_dir,
     )
@@ -205,7 +202,6 @@ class Container(containers.DeclarativeContainer):
         abs_client=abs_client,
         grimmory_client=grimmory_client_group,
         storyteller_client=storyteller_client,
-        library_service=library_service,
         books_dir=books_dir,
         ebook_parser=ebook_parser,
     )

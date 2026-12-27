@@ -85,21 +85,6 @@ def test_get_kosync_id_abs_download_raises(flask_app, mock_container):
     assert result is None
 
 
-def test_get_kosync_id_cwa_download_raises(flask_app, mock_container):
-    """When CWA on-demand download raises, should return None gracefully."""
-    mock_cwa = Mock()
-    mock_cwa.is_configured.return_value = True
-    mock_cwa.search_ebooks.side_effect = Exception("CWA error")
-    mock_container.cwa_client = lambda: mock_cwa
-
-    with flask_app.app_context():
-        from src.blueprints.helpers import get_kosync_id_for_ebook
-
-        result = get_kosync_id_for_ebook("cwa_123.epub")
-
-    assert result is None
-
-
 # ── find_in_grimmory: API raises ──────────────────────────────────
 
 

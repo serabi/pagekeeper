@@ -23,21 +23,17 @@ class TestApplySettingsHelpers:
             "_abs_listener_key": "",
         }
 
-        with (
-            patch.dict(
-                "os.environ",
-                {
-                    "SYNC_PERIOD_MINS": "7",
-                    "LOG_LEVEL": "INFO",
-                    "ABS_COLLECTION_NAME": "Shelf Sync",
-                    "SUGGESTIONS_ENABLED": "true",
-                    "INSTANT_SYNC_ENABLED": "false",
-                    "ABS_SOCKET_ENABLED": "false",
-                    "TELEGRAM_ENABLED": "false",
-                },
-                clear=False,
-            ),
-            patch("src.utils.logging_utils.reconcile_telegram_logging"),
+        with patch.dict(
+            "os.environ",
+            {
+                "SYNC_PERIOD_MINS": "7",
+                "LOG_LEVEL": "INFO",
+                "ABS_COLLECTION_NAME": "Shelf Sync",
+                "SUGGESTIONS_ENABLED": "true",
+                "INSTANT_SYNC_ENABLED": "false",
+                "ABS_SOCKET_ENABLED": "false",
+            },
+            clear=False,
         ):
             apply_settings(app)
 

@@ -16,7 +16,6 @@ def _service(db, *, abs_client=None, grimmory=None, storyteller=None):
         abs_client=abs_client,
         grimmory_client=grimmory,
         storyteller_client=storyteller,
-        library_service=None,
         books_dir=Path("/missing"),
         ebook_parser=None,
     )

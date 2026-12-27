@@ -28,7 +28,7 @@ import requests
 
 from src.utils.logging_utils import sanitize_exception, sanitize_log_data, time_execution
 from src.utils.polisher import Polisher
-from src.utils.transcription_providers import get_transcription_provider
+from src.utils.transcription_providers import LocalWhisperProvider
 
 # We keep the import for type hinting, but we don't instantiate it directly anymore
 
@@ -322,10 +322,7 @@ class AudioTranscriber:
         for audio in audio_urls:
             url = urlsplit(audio["stream_url"])
             identities.append(hashlib.sha256(f"{url.netloc}{url.path}".encode()).hexdigest())
-        try:
-            provider = get_transcription_provider()
-        except ValueError as exc:
-            raise TranscriptionInterrupted(str(exc)) from None
+        provider = LocalWhisperProvider()
         backend = provider.get_name()
         manifest = {"parts": [{"identity": identity} for identity in identities],
                     "chunk_seconds": self.CHUNK_SECONDS, "backend": backend}

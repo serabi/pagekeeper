@@ -9,9 +9,8 @@ logger = logging.getLogger(__name__)
 class SyncManagerStartup:
     """Startup checks and one-time initialization for SyncManager."""
 
-    def __init__(self, sync_clients, library_service, abs_client, migration_service):
+    def __init__(self, sync_clients, abs_client, migration_service):
         self.sync_clients = sync_clients
-        self.library_service = library_service
         self.abs_client = abs_client
         self.migration_service = migration_service
 
@@ -40,21 +39,6 @@ class SyncManagerStartup:
                     sanitize_exception(exc),
                     sanitize_exception(first_err),
                 )
-
-        if self.library_service and self.library_service.cwa_client:
-            cwa = self.library_service.cwa_client
-            if cwa.is_configured():
-                try:
-                    if cwa.check_connection():
-                        template = cwa._get_search_template()
-                        if template:
-                            logger.info("   CWA search template: %s", template)
-                except Exception as exc:
-                    logger.warning("CWA connection check failed (non-fatal): %s", sanitize_exception(exc))
-            else:
-                logger.debug("CWA not configured (disabled or missing server URL)")
-        else:
-            logger.debug("CWA not available (library_service or cwa_client missing)")
 
         if self.abs_client and self.abs_client.is_configured():
             if hasattr(self.abs_client, "get_ebook_files") and hasattr(self.abs_client, "search_ebooks"):

@@ -39,7 +39,7 @@ def audio_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(AudioTranscriber, "CHUNK_SECONDS", 3)
     provider = Mock(spec=["transcribe", "get_name"])
     provider.get_name.return_value = "LocalWhisper (base)"
-    monkeypatch.setattr("src.utils.transcriber.get_transcription_provider", lambda: provider)
+    monkeypatch.setattr("src.utils.transcriber.LocalWhisperProvider", lambda: provider)
     return lambda: AudioTranscriber(tmp_path, Mock(), Mock()), audio, provider, downloads
 
 
@@ -184,7 +184,7 @@ def test_saved_chunks_are_dropped_when_backend_or_audio_changes(audio_pipeline, 
     with pytest.raises(TranscriptionInterrupted):
         make_transcriber().process_audio("book-42", audio)
 
-    provider.get_name.return_value = "Deepgram (nova-2)"
+    provider.get_name.return_value = "LocalWhisper (small)"
     provider.transcribe.side_effect = [[{"start": 0, "end": 1, "text": "nova"}], TimeoutError()]
     with pytest.raises(TranscriptionInterrupted):
         make_transcriber().process_audio("book-42", audio)

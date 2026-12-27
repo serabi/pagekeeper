@@ -506,14 +506,12 @@ def test_storyteller_cancel_before_publish_keeps_earlier_map(flask_app, db, tmp_
     assert db.get_book_by_id(book.id).status == "active"
 
 
-def test_whisper_settings_sample_uses_draft_and_rejects_incomplete_save(flask_app, monkeypatch):
+def test_whisper_settings_sample_uses_draft(flask_app, monkeypatch):
     import wave
 
-    monkeypatch.setenv("TRANSCRIPTION_PROVIDER", "local")
-    monkeypatch.setenv("WHISPER_CPP_URL", "")
-    monkeypatch.setattr("src.blueprints.settings_bp.get_update_status", lambda: (None, False))
+    monkeypatch.setenv("WHISPER_MODEL", "tiny")
     backend = Mock()
-    backend.get_name.return_value = "Whisper fixture"
+    backend.backend_description.return_value = "Whisper fixture"
 
     def transcribe(path):
         with wave.open(str(path)) as sample:
@@ -522,54 +520,12 @@ def test_whisper_settings_sample_uses_draft_and_rejects_incomplete_save(flask_ap
 
     backend.transcribe.side_effect = transcribe
     factory = Mock(return_value=backend)
-    monkeypatch.setattr("src.utils.transcription_providers.get_transcription_provider", factory)
+    monkeypatch.setattr("src.utils.transcription_providers.LocalWhisperProvider", factory)
 
-    web = flask_app.test_client()
-    response = web.post("/api/transcription/test", json={
-        "TRANSCRIPTION_PROVIDER": "whispercpp",
-        "WHISPER_CPP_URL": "http://whisper-fixture.invalid/audio/transcriptions",
-    })
+    response = flask_app.test_client().post("/api/transcription/test", json={"WHISPER_MODEL": "small"})
     assert response.json == {"success": True, "detail": "Sample processed by Whisper fixture."}
-    assert factory.call_args.args[0]["TRANSCRIPTION_PROVIDER"] == "whispercpp"
+    assert factory.call_args.args[0]["WHISPER_MODEL"] == "small"
     backend.transcribe.assert_called_once()
-    db = flask_app.config["container"].mock_database_service
-    db.set_setting.reset_mock()
-    response = web.post("/settings", data={"TRANSCRIPTION_PROVIDER": "whispercpp", "WHISPER_CPP_URL": ""})
-    assert response.status_code == 400
-    db.set_setting.assert_not_called()
-    settings = BeautifulSoup(response.data, "html.parser")
-    assert settings.select_one('select[name=WHISPER_DEVICE] option[value=auto]')
-    assert "full HTTP or HTTPS" in settings.get_text()
-
-
-def test_whisper_sample_failure_log_hides_draft_key(flask_app, monkeypatch, caplog):
-    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
-    backend = Mock()
-    backend.transcribe.side_effect = RuntimeError("rejected key dg-draft-fixture")
-    monkeypatch.setattr("src.utils.transcription_providers.get_transcription_provider", Mock(return_value=backend))
-
-    response = flask_app.test_client().post("/api/transcription/test", json={
-        "TRANSCRIPTION_PROVIDER": "deepgram", "DEEPGRAM_API_KEY": "dg-draft-fixture",
-    })
-
-    assert response.status_code == 502
-    assert "rejected key ***" in caplog.text
-    assert "dg-draft-fixture" not in caplog.text
-
-
-def test_whisper_sample_failure_log_hides_url_encoded_draft_key(flask_app, monkeypatch, caplog):
-    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
-    backend = Mock()
-    backend.transcribe.side_effect = RuntimeError("rejected key dg%2Bdraft%2Ffixture")
-    monkeypatch.setattr("src.utils.transcription_providers.get_transcription_provider", Mock(return_value=backend))
-
-    response = flask_app.test_client().post("/api/transcription/test", json={
-        "TRANSCRIPTION_PROVIDER": "deepgram", "DEEPGRAM_API_KEY": "dg+draft/fixture",
-    })
-
-    assert response.status_code == 502
-    assert "rejected key ***" in caplog.text
-    assert "dg%2Bdraft%2Ffixture" not in caplog.text
 
 
 def test_reader_migration_preserves_legacy_libby_match_and_job(tmp_path):

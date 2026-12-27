@@ -28,12 +28,6 @@
         </a>
         {% endif %}
 
-        {% if cwa_url %}
-        <a href="{{ cwa_url }}" class="nav-icon-link" target="_blank" rel="noopener noreferrer" title="Calibre-Web Automated">
-            <img src="/static/cwa.svg" alt="CWA" class="nav-service-icon">
-        </a>
-        {% endif %}
-
         {% if hardcover_url %}
         <a href="{{ hardcover_url }}" class="nav-icon-link" target="_blank" rel="noopener noreferrer" title="Hardcover">
             <img src="/static/hardcover.svg" alt="Hardcover" class="nav-service-icon">
@@ -52,10 +46,9 @@
 {% set storyteller_url = get_header_service_url('STORYTELLER') %}
 {% set grimmory_url = get_header_service_url('GRIMMORY') %}
 {% set grimmory2_url = get_header_service_url('GRIMMORY_2') %}
-{% set cwa_url = get_header_service_url('CWA') %}
 {% set hardcover_url = get_header_service_url('HARDCOVER') %}
 {% set show_bookfusion_icon = get_bool('BOOKFUSION_ENABLED') %}
-{% set has_any_link = abs_url or storyteller_url or grimmory_url or grimmory2_url or cwa_url or hardcover_url or show_bookfusion_icon %}
+{% set has_any_link = abs_url or storyteller_url or grimmory_url or grimmory2_url or hardcover_url or show_bookfusion_icon %}
 {% set pairings_active = is_active_path('/suggestions') or is_active_path('/match') or is_active_path('/batch-match') %}
 
 <a class="skip-link" href="#main">Skip to content</a>

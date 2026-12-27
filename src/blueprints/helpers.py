@@ -174,7 +174,7 @@ def get_kosync_id_for_ebook(
 
 
 class EbookResult:
-    """Wrapper to provide consistent interface for ebooks from Grimmory, CWA, ABS, or filesystem."""
+    """Wrapper to provide consistent interface for ebooks from Grimmory, ABS, or filesystem."""
 
     def __init__(
         self,
@@ -220,9 +220,8 @@ class EbookResult:
 
 
 def get_searchable_ebooks(search_term):
-    """Get ebooks from Grimmory API, filesystem, ABS, and CWA.
+    """Get ebooks from Grimmory API, ABS, and filesystem.
     Returns list of EbookResult objects for consistent interface."""
-    container = get_container()
     EBOOK_DIR = get_ebook_dir()
 
     results = []
@@ -298,32 +297,7 @@ def get_searchable_ebooks(search_term):
         except Exception as e:
             logger.warning(f"ABS ebook search failed: {e}")
 
-    # 3. CWA (Calibre-Web Automated)
-    if search_term:
-        try:
-            library_service = container.library_service()
-            if library_service and library_service.cwa_client and library_service.cwa_client.is_configured():
-                cwa_results = library_service.cwa_client.search_ebooks(search_term)
-                if cwa_results:
-                    for cr in cwa_results:
-                        fname = f"cwa_{cr.get('id', 'unknown')}.{cr.get('ext', 'epub')}"
-                        if fname.lower() not in found_filenames:
-                            results.append(
-                                EbookResult(
-                                    name=fname,
-                                    title=cr.get("title"),
-                                    authors=cr.get("author"),
-                                    source="CWA",
-                                    source_id=cr.get("id"),
-                                )
-                            )
-                            found_filenames.add(fname.lower())
-                            if cr.get("title"):
-                                found_stems.add(cr["title"].lower().strip())
-        except Exception as e:
-            logger.warning(f"CWA search failed: {e}")
-
-    # 4. Search filesystem (Local) - LOW PRIORITY
+    # 3. Search filesystem (Local) - LOW PRIORITY
     if EBOOK_DIR.exists():
         try:
             all_epubs = list(EBOOK_DIR.glob("**/*.epub"))
