@@ -3,7 +3,6 @@
 import logging
 import os
 import time
-from datetime import date
 
 from src.db.models import State
 from src.services.mapping_cleanup_service import cleanup_mapping_resources
@@ -32,15 +31,6 @@ class ReadingService:
         if as_percent:
             return min(round(raw * 100, 1), 100.0)
         return raw
-
-    def pull_started_at(self, book_id, container):
-        """Pull started_at from Hardcover/ABS before falling back to today."""
-        try:
-            dates = container.reading_date_service().pull_reading_dates(book_id)
-            return dates.get("started_at", date.today().isoformat())
-        except Exception as e:
-            logger.warning("Could not pull started_at for book_id=%s, defaulting to today: %s", book_id, e)
-            return date.today().isoformat()
 
     def update_status(self, book_id, new_status, container, *, allowed_from=None):
         """Transition a book's status with all appropriate side effects.

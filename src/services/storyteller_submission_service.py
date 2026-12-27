@@ -314,13 +314,6 @@ class StorytellerSubmissionService:
             storyteller_uuid=submission.storyteller_uuid,
         )
 
-    def get_submission(self, abs_id: str):
-        """Get the most recent submission for a book, if any."""
-        book = self.database_service.get_book_by_abs_id(abs_id)
-        if book:
-            return self.database_service.get_storyteller_submission_by_book_id(book.id)
-        return None
-
     def _trigger_processing_after_import(self, title: str, submission) -> str | None:
         """Wait for Storyteller to detect imported files, then trigger processing.
 

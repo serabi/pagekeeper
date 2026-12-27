@@ -60,8 +60,6 @@ class Container(containers.DeclarativeContainer):
 
     books_dir = providers.Factory(lambda: Path(os.environ.get("BOOKS_DIR", "/books")))
 
-    db_file = providers.Factory(lambda data_dir: data_dir / "mapping_db.json", data_dir=data_dir)
-    state_file = providers.Factory(lambda data_dir: data_dir / "last_state.json", data_dir=data_dir)
     epub_cache_dir = providers.Factory(lambda data_dir: data_dir / "epub_cache", data_dir=data_dir)
 
     # Lazy load specific config values
