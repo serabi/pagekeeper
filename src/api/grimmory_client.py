@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 GRIMMORY_AUDIO_BOOK_TYPES = {"AUDIOBOOK"}
 GRIMMORY_MAX_PAGES = 1000
+PROGRESS_MAX_AGE = 60  # seconds; synced positions must not lag the server
 
 
 def _is_audio_book(book_info: dict) -> bool:
@@ -645,6 +646,7 @@ class GrimmoryClient:
         return self.extract_progress(book) if book else (None, None)
 
     def get_audiobook_progress(self, source_id):
+        self._ensure_fresh_cache(max_age=PROGRESS_MAX_AGE)
         book = self.find_audiobook_by_source_id(source_id)
         return self.extract_progress(book) if book else (None, None)
 
@@ -654,11 +656,11 @@ class GrimmoryClient:
             return ""
         return re.sub(r"[\W_]+", "", s.lower())
 
-    def _ensure_fresh_cache(self, allow_refresh=True):
-        """Refresh the in-memory book cache if it is empty or older than an hour."""
+    def _ensure_fresh_cache(self, allow_refresh=True, max_age=3600):
+        """Refresh the in-memory book cache if it is empty or older than max_age seconds."""
         if not allow_refresh:
             return
-        if not self._book_identity_cache or time.time() - self._cache_timestamp > 3600:
+        if not self._book_identity_cache or time.time() - self._cache_timestamp > max_age:
             self._refresh_book_cache()
 
     def has_cached_filename(self, filename):
@@ -733,8 +735,8 @@ class GrimmoryClient:
         return None
 
     def get_all_books(self):
-        """Get all books from cache, refreshing if necessary."""
-        self._ensure_fresh_cache()
+        """Get all books with recent progress, refreshing if necessary."""
+        self._ensure_fresh_cache(max_age=PROGRESS_MAX_AGE)
         return list(self._book_identity_cache.values())
 
     def search_books(self, search_term):
@@ -813,6 +815,7 @@ class GrimmoryClient:
     def get_progress(self, ebook_filename, instance_id=None):
         if instance_id is not None and str(instance_id) != str(getattr(self, "instance_id", "default")):
             return None, None
+        self._ensure_fresh_cache(max_age=PROGRESS_MAX_AGE)
         book = self.find_book_by_filename(ebook_filename)
         if not book:
             return None, None
