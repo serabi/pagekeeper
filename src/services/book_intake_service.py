@@ -269,7 +269,6 @@ class BookIntakeService:
                 storyteller_submit=storyteller_submit,
                 author=author,
                 subtitle=subtitle,
-                resolve_detected=not processing_token,
                 renew_claim=renew_claim,
                 complete_claim=complete_claim,
             )
@@ -511,7 +510,6 @@ class BookIntakeService:
         storyteller_submit,
         author,
         subtitle,
-        resolve_detected,
         renew_claim,
         complete_claim,
     ):
@@ -611,7 +609,6 @@ class BookIntakeService:
                 prepared.kosync_doc_id,
                 prepared.ebook_filename,
                 prepared.ebook_source_id,
-                resolve_detected=resolve_detected,
             )
         except Exception as exc:
             logger.warning("Pairing committed but local follow-up failed: %s", exc)
@@ -717,22 +714,18 @@ class BookIntakeService:
         kosync_doc_id,
         ebook_filename,
         ebook_source_id=None,
-        *,
-        resolve_detected=True,
     ):
         self.database_service.resolve_suggestion(abs_id)
         self.database_service.resolve_suggestion(kosync_doc_id)
-        if resolve_detected:
-            self.database_service.resolve_detected_book(abs_id, source="abs")
-            if kosync_doc_id:
-                self.database_service.resolve_detected_book(kosync_doc_id, source="kosync")
-            self._resolve_grimmory_detection(ebook_filename, ebook_source_id)
+        self.database_service.resolve_detected_book(abs_id, source="abs")
+        if kosync_doc_id:
+            self.database_service.resolve_detected_book(kosync_doc_id, source="kosync")
+        self._resolve_grimmory_detection(ebook_filename, ebook_source_id)
         try:
             device_doc = self.database_service.get_kosync_doc_by_filename(ebook_filename)
             if device_doc and device_doc.document_hash != kosync_doc_id:
                 self.database_service.resolve_suggestion(device_doc.document_hash)
-                if resolve_detected:
-                    self.database_service.resolve_detected_book(device_doc.document_hash, source="kosync")
+                self.database_service.resolve_detected_book(device_doc.document_hash, source="kosync")
         except Exception as e:
             logger.warning("Failed to check/resolve device hash: %s", e)
 
