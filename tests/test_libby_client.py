@@ -226,6 +226,10 @@ class TestSyncState:
         with patch.object(client, "get_sync_state", return_value={"loans": [], "cards": [], "holds": holds}):
             assert client.get_holds() is None
 
+    def test_missing_holds_are_unreadable(self, client):
+        with patch.object(client, "get_sync_state", return_value={"loans": [], "cards": []}):
+            assert client.get_holds() is None
+
     def test_get_sync_state_failure_returns_none(self, client):
         with (
             patch.dict(os.environ, {"LIBBY_IDENTITY_TOKEN": "tok"}),
