@@ -6,7 +6,7 @@ from collections import Counter
 from sqlalchemy.dialects.sqlite import insert
 
 from src.api.thunder_client import ThunderClient
-from src.db.models import Book, HardcoverDetails, LibbyLoan, PendingSuggestion, ReadingJournal, TbrItem
+from src.db.models import Book, HardcoverDetails, LibbyLoan, PendingSuggestion, ReadingJournal, State, TbrItem
 
 logger = logging.getLogger(__name__)
 READING_TIME_DELTA_THRESHOLD = 300
@@ -174,6 +174,11 @@ class LibbyService:
                 return False
             if book_id != loan.book_id:
                 loan.journalled_seconds = None
+                others = session.query(LibbyLoan).filter(
+                    LibbyLoan.book_id == loan.book_id, LibbyLoan.active.is_(True), LibbyLoan.psn_key != loan.psn_key,
+                )
+                if loan.book_id and not others.count():
+                    session.query(State).filter_by(book_id=loan.book_id, client_name="libby").delete()
             loan.book_id = book_id
             item.status = "matched" if book_id else "dismissed"
             return True

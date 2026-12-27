@@ -317,7 +317,7 @@ class LibbySyncClient(SyncClient):
         # Targeted syncs read the last poll instead of polling Libby inside the state-fetch timeout.
         context = (bulk_context if bulk_context is not None else self._positions) or {}
         positions = [context.get(key) for key in keys if key]
-        return next((position["pct"] for position in positions if position and position.get("pct") is not None), None)
+        return max((p["pct"] for p in positions if p and p.get("pct") is not None), default=None)
 
     def get_text_from_current_state(self, book: Book, state: ServiceState) -> str | None:
         # Percentage-only locator: text extraction happens via the shared
