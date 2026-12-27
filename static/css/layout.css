@@ -337,7 +337,18 @@ body {
 /* Bottom navigation: automatic on phones and small tablets. */
 @media (max-width: 768px) {
   body {
-    padding: 0 0 76px;
+    padding: env(safe-area-inset-top) 0 calc(76px + env(safe-area-inset-bottom));
+  }
+
+  /* Finger-sized tap targets; "body" outranks the page stylesheets loaded later */
+  body :is(.btn, .attach-action-btn, .r-back-link, .r-change-cover-btn, .r-filter-chip, .r-hero-action-btn,
+    .r-inline-pct-save, .r-main-tab-btn, .r-match-mode-btn, .r-metadata-edit-btn, .r-mobile-control-btn,
+    .card-menu-trigger, input[type="search"], select) {
+    min-height: 44px;
+  }
+
+  body :is(.card-menu-trigger, .r-inline-pct-save) {
+    min-width: 44px;
   }
 
   .app-sidebar {

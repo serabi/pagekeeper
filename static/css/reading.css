@@ -779,12 +779,13 @@
   }
 
   .r-toolbar-top {
-    flex-direction: column;
+    flex-flow: column nowrap;
     align-items: stretch;
   }
 
   .r-mobile-control-btn {
     display: inline-flex;
+    align-items: center;
     align-self: flex-start;
   }
 
