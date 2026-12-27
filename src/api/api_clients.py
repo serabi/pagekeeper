@@ -437,10 +437,8 @@ class ABSClient:
         try:
             r = self.session.get(url, timeout=self.timeout)
             if r.status_code == 200:
-                data = r.json()
-                items = data if isinstance(data, list) else data.get("libraryItemsInProgress", [])
-                mapped_items = {item.get("libraryItemId"): item for item in items if item.get("libraryItemId")}
-                return mapped_items
+                items = r.json()["mediaProgress"]
+                return {item.get("libraryItemId"): item for item in items if item.get("libraryItemId")}
             elif r.status_code == 404:
                 # Fallback to /api/me (normal for older ABS versions)
                 url_fallback = f"{self.base_url}/api/me"
@@ -463,54 +461,6 @@ class ABSClient:
         except Exception as e:
             logger.error(f"Error fetching all ABS progress: {e}")
             return {}
-
-    def get_in_progress(self, min_progress=0.01):
-        """Fetch in-progress items, optimized to avoid redundant detail fetches if possible."""
-        self._update_session_headers()
-        url = f"{self.base_url}/api/me/progress"
-        try:
-            r = self.session.get(url, timeout=self.timeout)
-            if r.status_code != 200:
-                return []
-            data = r.json()
-            items = data if isinstance(data, list) else data.get("libraryItemsInProgress", [])
-            active_items = []
-            for item in items:
-                # Filter for audiobooks only
-                if item.get("mediaType") and item.get("mediaType") != "audiobook":
-                    continue
-
-                duration = item.get("duration", 0)
-                current_time = item.get("currentTime", 0)
-                if duration == 0 or item.get("isFinished"):
-                    continue
-
-                pct = current_time / duration
-                if pct >= min_progress:
-                    lib_item_id = item.get("libraryItemId") or item.get("itemId")
-                    if not lib_item_id:
-                        continue
-
-                    # Return basic info without recursive detail fetch if possible
-                    # but if we need title/author we might still need it unless we have it in the list
-                    title = item.get("metadata", {}).get("title") or "Unknown"
-                    author = item.get("metadata", {}).get("authorName")
-
-                    active_items.append(
-                        {
-                            "id": lib_item_id,
-                            "title": title,
-                            "author": author,
-                            "progress": pct,
-                            "duration": duration,
-                            "source": "ABS",
-                            "currentTime": current_time,
-                        }
-                    )
-            return active_items
-        except Exception as e:
-            logger.error(f"Error fetching ABS in-progress: {e}")
-            return []
 
     def create_session(self, abs_id):
         """Create a new ABS session for the given abs_id (item id). Returns session_id or None."""
