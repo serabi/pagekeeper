@@ -21,7 +21,7 @@ def _make_sync_manager(sync_clients):
             storyteller_client=Mock(),
             sync_clients=sync_clients,
             alignment_service=Mock(),
-            library_service=Mock(cwa_client=None),
+            library_service=Mock(),
             migration_service=Mock(),
             suggestion_service=Mock(),
             background_job_service=Mock(),

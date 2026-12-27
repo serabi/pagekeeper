@@ -120,13 +120,6 @@ def apply_settings(app):
     app.config["ABS_COLLECTION_NAME"] = get_str("ABS_COLLECTION_NAME", "Synced with KOReader")
     app.config["SUGGESTIONS_ENABLED"] = get_bool("SUGGESTIONS_ENABLED", False)
 
-    try:
-        from src.utils.logging_utils import reconcile_telegram_logging
-
-        reconcile_telegram_logging()
-    except Exception as exc:
-        errors.append(f"telegram logging reconciliation failed: {exc}")
-
     if errors:
         error_message = "; ".join(errors)
         logger.error("Failed to apply one or more settings: %s", error_message)

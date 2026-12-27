@@ -320,11 +320,6 @@ input[aria-invalid="true"] {
   color: var(--color-grimmory);
 }
 
-.accent-dot-cwa {
-  background: var(--color-cwa);
-  color: var(--color-cwa);
-}
-
 .accent-dot-kosync {
   background: var(--color-kosync);
   color: var(--color-kosync);
@@ -343,11 +338,6 @@ input[aria-invalid="true"] {
 .accent-dot-libby {
   background: var(--color-libby);
   color: var(--color-libby);
-}
-
-.accent-dot-telegram {
-  background: var(--color-telegram);
-  color: var(--color-telegram);
 }
 
 .sub-section-body {
@@ -746,14 +736,6 @@ input:checked + .slider::before {
 
 .m-0 {
   margin: 0 !important;
-}
-
-.dynamic-group {
-  display: contents;
-}
-
-.dynamic-group.hidden {
-  display: none !important;
 }
 
 #kosync_external_group .input-row input {

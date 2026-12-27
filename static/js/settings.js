@@ -65,22 +65,9 @@ function getServiceTestPayload(service) {
             password: getInputValue('GRIMMORY_2_PASSWORD')
         };
     }
-    if (service === 'cwa') {
-        return {
-            server: getInputValue('CWA_SERVER'),
-            user: getInputValue('CWA_USERNAME'),
-            password: getInputValue('CWA_PASSWORD')
-        };
-    }
     if (service === 'hardcover') {
         return {
             token: getInputValue('HARDCOVER_TOKEN')
-        };
-    }
-    if (service === 'telegram') {
-        return {
-            bot_token: getInputValue('TELEGRAM_BOT_TOKEN'),
-            chat_id: getInputValue('TELEGRAM_CHAT_ID')
         };
     }
     if (service === 'bookfusion') {
@@ -343,38 +330,8 @@ function updateAbsLibraryIds() {
     document.getElementById('abs_library_ids_input').value = ids.join(',');
 }
 
-/* ─── Dynamic Provider / Device Forms ─── */
-function toggleProviderSettings() {
-    var provider = document.querySelector('select[name="TRANSCRIPTION_PROVIDER"]').value;
-
-    var groupLocal = document.getElementById('group_local');
-    var groupDeepgram = document.getElementById('group_deepgram');
-    var groupWhisperCpp = document.getElementById('group_whispercpp');
-    var groupWhisperModel = document.getElementById('group_whisper_model');
-
-    if (groupLocal) groupLocal.classList.add('hidden');
-    if (groupDeepgram) groupDeepgram.classList.add('hidden');
-    if (groupWhisperCpp) groupWhisperCpp.classList.add('hidden');
-    if (groupWhisperModel) groupWhisperModel.classList.add('hidden');
-
-    if (provider === 'local') {
-        if (groupLocal) groupLocal.classList.remove('hidden');
-        if (groupWhisperModel) groupWhisperModel.classList.remove('hidden');
-    } else if (provider === 'deepgram' && groupDeepgram) {
-        groupDeepgram.classList.remove('hidden');
-    } else if (provider === 'whispercpp') {
-        if (groupWhisperCpp) groupWhisperCpp.classList.remove('hidden');
-        if (groupWhisperModel) groupWhisperModel.classList.remove('hidden');
-    }
-}
-
+/* ─── GPU Notice ─── */
 function initDynamicForms() {
-    var providerSelect = document.querySelector('select[name="TRANSCRIPTION_PROVIDER"]');
-    if (providerSelect) {
-        providerSelect.addEventListener('change', toggleProviderSettings);
-        toggleProviderSettings();
-    }
-
     var deviceSelect = document.querySelector('select[name="WHISPER_DEVICE"]');
     if (deviceSelect) {
         deviceSelect.addEventListener('change', function () {
@@ -655,15 +612,12 @@ document.addEventListener('DOMContentLoaded', function() {
 async function testTranscription(btn) {
     var status = document.getElementById('transcription_test_result');
     var values = {};
-    ['TRANSCRIPTION_PROVIDER', 'WHISPER_CPP_URL', 'WHISPER_MODEL', 'WHISPER_DEVICE',
-        'WHISPER_COMPUTE_TYPE', 'DEEPGRAM_API_KEY', 'DEEPGRAM_MODEL'].forEach(function(key) {
+    ['WHISPER_MODEL', 'WHISPER_DEVICE', 'WHISPER_COMPUTE_TYPE'].forEach(function(key) {
         var field = btn.form.elements.namedItem(key);
         if (field) values[key] = field.value;
     });
     btn.disabled = true;
-    status.textContent = values.TRANSCRIPTION_PROVIDER === 'local'
-        ? 'Processing sample. The local model may download on first use.'
-        : 'Sending sample to the selected backend.';
+    status.textContent = 'Processing sample. The model may download on first use.';
     try {
         var response = await fetch('/api/transcription/test', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(values)
@@ -671,7 +625,7 @@ async function testTranscription(btn) {
         var result = await response.json();
         status.textContent = result.detail;
     } catch {
-        status.textContent = 'Could not check the backend. Try again.';
+        status.textContent = 'Could not run the sample. Try again.';
     } finally {
         btn.disabled = false;
     }

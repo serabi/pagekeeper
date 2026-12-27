@@ -173,7 +173,6 @@ Once basic sync is working, explore the Settings page for:
 - **Instant sync** — real-time sync via Audiobookshelf Socket.IO
 - **Force Storyteller** — automatically submit all books to Storyteller, skipping local Whisper
 - **Hardcover** — social reading tracking
-- **Telegram** — notifications for sync events
 
 See the full README.md for advanced features.
 
