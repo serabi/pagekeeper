@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -895,6 +896,120 @@ def _render_match_page(
     return (page, status_code) if status_code != 200 else page
 
 
+def _commit_pairing(container, manager, review, editions, confirm_combine=False, confirmed_merge_book_id=None):
+    detected = review["detected"]
+    ebook_filename = editions["ebook_filename"]
+    ebook_source_id = editions["ebook_source_id"]
+    intake = _get_book_intake_service(container)
+    if editions["audio_source"] == "grimmory":
+        return intake.link_grimmory_audiobook_ebook(
+            audio_source_id=editions["audio_source_id"],
+            ebook_filename=ebook_filename,
+            ebook_source_id=ebook_source_id,
+            expected_ebook_kosync_id=_expected_review_kosync_id(review, ebook_filename),
+            detected_source=detected.source,
+            detected_source_id=detected.source_id,
+        )
+
+    selected_ab = editions["audio"]
+    metadata = selected_ab.get("media", {}).get("metadata", {})
+    return intake.map_audiobook_ebook(
+        abs_id=editions["audio_source_id"],
+        title=manager.get_audiobook_title(selected_ab),
+        ebook_filename=ebook_filename,
+        ebook_source_id=ebook_source_id,
+        duration=manager.get_duration(selected_ab),
+        storyteller_uuid=None,
+        storyteller_submit=False,
+        author=get_audiobook_author(selected_ab),
+        subtitle=metadata.get("subtitle") or None,
+        detected_source=detected.source,
+        detected_source_id=detected.source_id,
+        expected_ebook_kosync_id=_expected_review_kosync_id(review, ebook_filename),
+        confirm_combine=confirm_combine,
+        confirmed_merge_book_id=confirmed_merge_book_id,
+    )
+
+
+def _exact_words(text):
+    return " ".join(re.sub(r"[\W_]+", " ", (text or "").casefold()).split())
+
+
+def _exact_edition(title, author):
+    """Title and authors for an exact comparison, or None when either is missing.
+
+    Subtitles and edition notes count: a shared series name is not the same book.
+    """
+    title_words = _exact_words(title)
+    authors = frozenset(filter(None, map(_exact_words, (author or "").split(","))))
+    return (title_words, authors) if title_words and authors else None
+
+
+def _exact_companion(detected, audiobooks, get_title):
+    """Return the only companion with exactly the same title and authors, if there is one."""
+
+    def audio_edition(abs_id):
+        audiobook = audiobooks.get(abs_id)
+        return audiobook and _exact_edition(get_title(audiobook), get_audiobook_author(audiobook))
+
+    from_audio = detected.source == "abs"
+    wanted = audio_edition(detected.source_id) if from_audio else _exact_edition(detected.title, detected.author)
+    if not wanted:
+        return None
+    exact = {}
+    for match in _supported_review_matches(detected):
+        source, source_id = _match_identity(match) or (None, None)
+        if from_audio:
+            edition = _exact_edition(match.get("title"), match.get("author"))
+        else:
+            edition = audio_edition(source_id) if source == "abs" else None
+        if edition == wanted:
+            exact[source, source_id] = match
+    return next(iter(exact.values())) if len(exact) == 1 else None
+
+
+def auto_link_exact_matches(app):
+    """Link detected books whose only companion has exactly the same title and author.
+
+    Anything else stays in Currently Reading. Only new entries are created, so undoing
+    a link never removes earlier reading history.
+    """
+    with app.app_context():
+        container, manager, database_service = get_container(), get_manager(), get_database_service()
+        # One automatic try per title, so an undone or deleted link never comes back by itself.
+        tried = set(map(_exact_words, database_service.get_auto_linked_titles()))
+        pending = [
+            detected
+            for detected in database_service.get_active_detected_books()
+            if (title := _exact_words(detected.title)) not in tried
+            and any(_exact_words(match.get("title")) == title for match in _supported_review_matches(detected))
+        ]
+        if not pending:
+            return
+        audiobooks = {audiobook["id"]: audiobook for audiobook in get_audiobooks_conditionally()}
+        for detected in pending:
+            try:
+                _auto_link(container, manager, database_service, detected, audiobooks)
+            except Exception as exc:
+                logger.warning("Automatic link failed for '%s': %s", sanitize_log_data(detected.title), exc)
+
+
+def _auto_link(container, manager, database_service, detected, audiobooks):
+    candidate = _exact_companion(detected, audiobooks, manager.get_audiobook_title)
+    if not candidate:
+        return
+    review = {"detected": detected, "candidate": candidate}
+    editions, error = _exact_review_editions(container, review)
+    if error or database_service.get_book_by_abs_id(editions["audio_source_id"]):
+        return
+    result = _commit_pairing(container, manager, review, editions)
+    if result.error:
+        logger.info("'%s' was left for review: %s", sanitize_log_data(detected.title), result.error)
+        return
+    database_service.mark_auto_linked(detected.source_id, detected.source, result.book.id)
+    logger.info("Linked '%s' automatically", sanitize_log_data(detected.title))
+
+
 def _post_pairing_review(container, manager, database_service, review):
     values = request.form
 
@@ -910,42 +1025,18 @@ def _post_pairing_review(container, manager, database_service, review):
             combine_conflict=combine_conflict,
         )
 
-    detected = review["detected"]
     editions, edition_error = _exact_review_editions(container, review)
     if edition_error:
         return render_error(edition_error, 409)
 
-    ebook_filename = editions["ebook_filename"]
-    ebook_source_id = editions["ebook_source_id"]
-    intake = _get_book_intake_service(container)
-    if editions["audio_source"] == "grimmory":
-        result = intake.link_grimmory_audiobook_ebook(
-            audio_source_id=editions["audio_source_id"],
-            ebook_filename=ebook_filename,
-            ebook_source_id=ebook_source_id,
-            expected_ebook_kosync_id=_expected_review_kosync_id(review, ebook_filename),
-            detected_source=detected.source,
-            detected_source_id=detected.source_id,
-        )
-    else:
-        selected_ab = editions["audio"]
-        metadata = selected_ab.get("media", {}).get("metadata", {})
-        result = intake.map_audiobook_ebook(
-            abs_id=editions["audio_source_id"],
-            title=manager.get_audiobook_title(selected_ab),
-            ebook_filename=ebook_filename,
-            ebook_source_id=ebook_source_id,
-            duration=manager.get_duration(selected_ab),
-            storyteller_uuid=None,
-            storyteller_submit=False,
-            author=get_audiobook_author(selected_ab),
-            subtitle=metadata.get("subtitle") or None,
-            detected_source=detected.source,
-            detected_source_id=detected.source_id,
-            expected_ebook_kosync_id=_expected_review_kosync_id(review, ebook_filename),
-            confirm_combine=values.get("confirm_combine") == "1",
-            confirmed_merge_book_id=values.get("combine_book_id"),
-        )
+    result = _commit_pairing(
+        container,
+        manager,
+        review,
+        editions,
+        confirm_combine=values.get("confirm_combine") == "1",
+        confirmed_merge_book_id=values.get("combine_book_id"),
+    )
     if result.error:
         return render_error(result.error, result.status_code, combine_conflict=result)
     return redirect(url_for("matching.suggestions"))
@@ -987,6 +1078,7 @@ def suggestions():
         if not isinstance(active_detected, (list, tuple)):
             active_detected = []
         pairings = _group_detected_pairings(active_detected)
+        auto_linked = database_service.get_auto_linked_books()
         total_detected = database_service.get_detected_book_count()
         libby_items, libby_books = [], {}
         libby_configured = hasattr(container, "libby_client") and container.libby_client().is_configured() is True
@@ -997,6 +1089,7 @@ def suggestions():
             library_view=False,
             libby_items=libby_items,
             libby_books=libby_books,
+            auto_linked=auto_linked if isinstance(auto_linked, list) else [],
             pairings=pairings,
             pairing_count=len(pairings),
             has_detected_history=isinstance(total_detected, int) and total_detected > 0,

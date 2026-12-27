@@ -600,6 +600,8 @@ class DetectedBook(Base):
     device = Column(String(128), nullable=True)
     ebook_filename = Column(String(500), nullable=True)
     media_format = Column(String(20), default="ebook", nullable=False)
+    # Book created by automatic linking; 0 once that book is deleted, so it is never linked again on its own.
+    auto_linked_book_id = Column(Integer, nullable=True)
 
     def __init__(
         self,
