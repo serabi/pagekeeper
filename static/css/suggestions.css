@@ -135,6 +135,23 @@
   gap: 12px;
 }
 
+.auto-linked-list {
+  margin: 12px 0 28px;
+  padding: 0;
+  list-style: none;
+}
+
+.auto-linked-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 18px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+}
+
 .pairing-card {
   display: grid;
   grid-template-columns: minmax(260px, 1fr) minmax(280px, 1.25fr) auto;
