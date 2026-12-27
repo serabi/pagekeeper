@@ -3,8 +3,9 @@ from unittest.mock import Mock
 import pytest
 
 from src.db.database_service import DatabaseService
-from src.db.models import Book, HardcoverDetails, PendingSuggestion
+from src.db.models import Book, HardcoverDetails, PendingSuggestion, State
 from src.services.libby_service import LibbyService
+from src.sync_clients.libby_sync_client import LibbySyncClient
 
 
 @pytest.fixture
@@ -53,6 +54,31 @@ def test_same_title_editions_and_two_cards_persist(libby_service):
     reread = LibbyService(db, libby_service.libby, libby_service.thunder)
     reread.refresh([loan(manual_key.split("-")[0], "isbn")])
     assert reread.loan_keys(first.id) == [manual_key]
+
+
+def test_moving_the_only_loan_clears_the_old_books_libby_progress(libby_service):
+    db = libby_service.db
+    old = db.save_book(Book(title="The Namesake", author="The Author"))
+    new = db.save_book(Book(title="The Namesake", author="The Author"))
+    libby_service.refresh([loan("a", "no-isbn")])
+    suggestion_id = libby_service.review_items()[0][0][0]
+    libby_service.review_loan(suggestion_id, old.id)
+    for client in ("libby", "abs"):
+        db.save_state(State(book_id=old.id, client_name=client, percentage=0.4))
+
+    libby_service.review_loan(suggestion_id, new.id)
+
+    assert [state.client_name for state in db.get_states_for_book(old.id)] == ["abs"]
+
+
+def test_book_with_two_loans_uses_the_furthest_position(libby_service):
+    book = libby_service.db.save_book(Book(title="The Namesake", author="The Author"))
+    libby_service.refresh([loan("a", "no-isbn"), loan("b", "no-isbn")])
+    for item in libby_service.review_items()[0]:
+        libby_service.review_loan(item[0], book.id)
+    client = LibbySyncClient(libby_service.libby, ebook_parser=None, libby_service=libby_service)
+
+    assert client.cached_pct(book, {"a-no-isbn": {"pct": 0.2}, "b-no-isbn": {"pct": 0.6}}) == 0.6
 
 
 def test_different_author_and_hold_decisions_stay_resolved(libby_service, tmp_path):
