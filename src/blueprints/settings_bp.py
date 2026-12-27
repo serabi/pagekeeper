@@ -112,14 +112,6 @@ def _is_secret_request_authorized() -> bool:
     return False
 
 
-def _mask_secret(value: str) -> str:
-    """Return a masked secret showing only the last 4 characters."""
-    if not value:
-        return ""
-    tail = value[-4:] if len(value) >= 4 else value
-    return f"{'*' * max(0, len(value) - len(tail))}{tail}"
-
-
 def secrets_compare(a: str, b: str) -> bool:
     """Constant-time secret comparison."""
     import hmac

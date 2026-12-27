@@ -1188,42 +1188,6 @@ class HardcoverClient(JsonHttpClientBase):
                 editions["audio"] = book["default_audio_edition"]
         return editions
 
-    def get_book_series(self, book_id: int) -> list[dict]:
-        """Fetch series info for a book (excluding compilations)."""
-        query = """
-        query ($bookId: Int!) {
-            books_by_pk(id: $bookId) {
-                book_series(where: {compilation: {_eq: false}}) {
-                    position
-                    details
-                    series {
-                        id
-                        name
-                        slug
-                        books_count
-                    }
-                }
-            }
-        }
-        """
-        result = self.query(query, {"bookId": book_id})
-        if not result or not result.get("books_by_pk"):
-            return []
-
-        entries = result["books_by_pk"].get("book_series", [])
-        return [
-            {
-                "position": bs.get("position"),
-                "details": bs.get("details"),
-                "series_id": bs["series"]["id"],
-                "series_name": bs["series"]["name"],
-                "series_slug": bs["series"].get("slug"),
-                "series_books_count": bs["series"].get("books_count"),
-            }
-            for bs in entries
-            if bs.get("series")
-        ]
-
     # ── TBR / Want-to-Read methods ──
 
     def get_want_to_read_books(self) -> list[dict]:

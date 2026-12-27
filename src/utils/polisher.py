@@ -62,30 +62,6 @@ class Polisher:
         text = re.sub(r"[^\w\s]", "", text)
         return text
 
-    def roman_to_int(self, text: str) -> str:
-        """
-        Converts Roman numerals to digits if the entire token is a Roman numeral.
-        Useful for chapter headers like "Chapter IV" -> "Chapter 4".
-        """
-        token = text.strip().upper()
-        if not token or not self.roman_pattern.match(token):
-            return text
-
-        # Simple conversion logic
-        roman_values = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
-        total = 0
-        prev_value = 0
-
-        for char in reversed(token):
-            value = roman_values.get(char, 0)
-            if value >= prev_value:
-                total += value
-            else:
-                total -= value
-            prev_value = value
-
-        return str(total)
-
     def text_to_digits(self, text: str) -> str:
         """
         Converts spelled-out numbers to digits ("twenty five" -> "25").

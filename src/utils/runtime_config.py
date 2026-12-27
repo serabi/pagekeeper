@@ -14,13 +14,6 @@ def get_bool(key, default=False):
     return value.strip().lower() in ("true", "1", "yes", "on")
 
 
-def get_int(key, default):
-    try:
-        return int(os.environ.get(key, str(default)))
-    except (TypeError, ValueError):
-        return int(default)
-
-
 def get_float(key, default):
     try:
         return float(os.environ.get(key, str(default)))

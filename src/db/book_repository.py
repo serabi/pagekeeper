@@ -180,9 +180,6 @@ class BookRepository(BaseRepository):
 
         return self._get_one(Book, or_(Book.ebook_filename == filename, Book.original_ebook_filename == filename))
 
-    def create_book(self, book):
-        return self._save_new(book)
-
     def save_book(self, book):
         if book.id:
             return self._upsert(Book, [Book.id == book.id], book, _BOOK_SAVE_ATTRS)
@@ -660,12 +657,6 @@ class BookRepository(BaseRepository):
                     continue
                 setattr(existing, attr, value)
 
-    def delete_states_for_book(self, book_id):
-        with self.get_session() as session:
-            count = session.query(State).filter(State.book_id == book_id).count()
-            session.query(State).filter(State.book_id == book_id).delete()
-            return count
-
     # ── Job CRUD ──
 
     def get_latest_job(self, book_id):
@@ -703,9 +694,6 @@ class BookRepository(BaseRepository):
 
     def get_jobs_for_book(self, book_id):
         return self._get_all(Job, Job.book_id == book_id, order_by=Job.last_attempt.desc())
-
-    def get_all_jobs(self):
-        return self._get_all(Job)
 
     def save_job(self, job, book_status=None):
         """Insert a job, moving its book to ``book_status`` in the same transaction."""
