@@ -8,7 +8,9 @@
 let autoRefreshInterval = null;
 let liveRefreshInterval = null;
 let currentOffset = 0;
-let shownLogs = new Set();
+const LIVE_LOG_LIMIT = 1000;
+const shownLogs = new Set();
+let liveRequestPending = false;
 
 // DOM elements
 const logContent = document.getElementById('logContent');
@@ -91,6 +93,8 @@ async function fetchLogs(offset = 0, append = false) {
 }
 
 async function fetchLiveLogs() {
+    if (liveRequestPending) return;
+    liveRequestPending = true;
     try {
         const params = new URLSearchParams({
             level: logLevel.value,
@@ -105,6 +109,8 @@ async function fetchLiveLogs() {
             throw new Error(data.error || 'Failed to fetch live logs');
         }
 
+        if (!liveMode.checked || params.get('level') !== logLevel.value || params.get('search') !== searchInput.value) return;
+        logContent.querySelector('.live-log-error')?.remove();
         if (data.logs && data.logs.length > 0) {
             appendNewLogs(data.logs, filterPending);
             updateLastUpdated();
@@ -115,19 +121,19 @@ async function fetchLiveLogs() {
 
         return data;
     } catch (error) {
-        console.error('Error fetching live logs:', error);
+        if (!liveMode.checked) return;
         filterPending = false;
-        var errDiv = document.createElement('div');
-        errDiv.className = 'log-line';
-        var errLevel = document.createElement('span');
-        errLevel.className = 'log-level ERROR';
-        errLevel.textContent = 'ERROR';
-        var errMsg = document.createElement('span');
-        errMsg.className = 'log-message';
-        errMsg.textContent = 'Failed to fetch live logs: ' + (error.message || error);
-        errDiv.appendChild(errLevel);
-        errDiv.appendChild(errMsg);
-        logContent.appendChild(errDiv);
+        logContent.querySelector('.loading')?.remove();
+        let errorRow = logContent.querySelector('.live-log-error');
+        if (!errorRow) {
+            errorRow = document.createElement('div');
+            errorRow.className = 'log-line live-log-error';
+            errorRow.setAttribute('role', 'status');
+            logContent.appendChild(errorRow);
+        }
+        errorRow.textContent = 'Failed to fetch live logs: ' + (error.message || error);
+    } finally {
+        liveRequestPending = false;
     }
 }
 
@@ -150,9 +156,9 @@ function appendNewLogs(logs, forceShow = false) {
     }
 
     logs.forEach(log => {
-        const logId = `${log.timestamp}|${log.message}`;
+        const logId = JSON.stringify([log.timestamp, log.level, log.module, log.message]);
 
-        if (forceShow || !shownLogs.has(logId)) {
+        if (!shownLogs.has(logId)) {
             const logLine = document.createElement('div');
             logLine.className = 'log-line';
 
@@ -183,11 +189,13 @@ function appendNewLogs(logs, forceShow = false) {
                 }, 2000);
             }
 
+            logLine.dataset.logId = logId;
             logContent.appendChild(logLine);
             shownLogs.add(logId);
         }
     });
 
+    trimLiveLogs();
     if (scrollToBottomAfter) {
         setTimeout(() => {
             logContent.scrollTop = logContent.scrollHeight;
@@ -196,6 +204,14 @@ function appendNewLogs(logs, forceShow = false) {
 
     const currentLines = logContent.children.length;
     displayedLinesStats.textContent = `Showing: ${currentLines} lines (live mode)`;
+}
+
+function trimLiveLogs() {
+    while (logContent.children.length > LIVE_LOG_LIMIT) {
+        const oldest = logContent.firstElementChild;
+        shownLogs.delete(oldest.dataset.logId);
+        oldest.remove();
+    }
 }
 
 function displayLogs(data, append = false) {
@@ -241,13 +257,14 @@ function displayLogs(data, append = false) {
         msgEl.textContent = log.message;
         logLine.appendChild(msgEl);
 
+        const logId = JSON.stringify([log.timestamp, log.level, log.module, log.message]);
+        logLine.dataset.logId = logId;
         logContent.appendChild(logLine);
-
-        const logId = `${log.timestamp}|${log.message}`;
-        shownLogs.add(logId);
+        if (liveMode.checked) shownLogs.add(logId);
     });
 
     if (liveMode.checked) {
+        trimLiveLogs();
         loadMore.style.display = 'none';
     } else if (data.has_more) {
         loadMore.style.display = 'block';

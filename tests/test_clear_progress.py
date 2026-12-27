@@ -135,6 +135,10 @@ class TestClearProgressMethod(unittest.TestCase):
         self.assertAlmostEqual(state_by_client["storyteller"].percentage, 0.42, places=2)
         self.assertAlmostEqual(state_by_client["abs"].percentage, 0.44, places=2)
 
+        self.db_service.update_book_reading_fields(
+            self.test_book.id, started_at="2025-01-02", finished_at="2025-01-12"
+        )
+
         # Call clear_progress
         result = self.sync_manager.clear_progress("test-book-123")
 
@@ -172,6 +176,8 @@ class TestClearProgressMethod(unittest.TestCase):
 
         # Verify book status was updated to 'pending'
         updated_book = self.db_service.get_book_by_abs_id("test-book-123")
+        self.assertIsNone(updated_book.started_at)
+        self.assertIsNone(updated_book.finished_at)
         self.assertEqual(updated_book.status, "pending", "Book status should be 'pending' for re-sync")
 
         # Verify sync clients were called correctly

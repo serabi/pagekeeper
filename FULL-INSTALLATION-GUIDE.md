@@ -18,6 +18,7 @@ This guide walks you through installing, configuring, and running PageKeeper fro
   - [Calibre-Web Automated (CWA)](#calibre-web-automated-cwa)
   - [Hardcover](#hardcover)
   - [BookFusion](#bookfusion)
+  - [Libby](#libby)
 - [5. Cross-Format Sync (Alignment)](#5-cross-format-sync-alignment)
   - [Ebook Sources](#ebook-sources)
   - [Whisper Transcription](#whisper-transcription)
@@ -41,7 +42,7 @@ This guide walks you through installing, configuring, and running PageKeeper fro
 - A machine on your local network (Linux, macOS, or Windows with WSL2)
 - (Optional) An NVIDIA GPU with [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for Whisper acceleration (**note:** I do not currently have access to an NVIDIA GPU, so I cannot test this feature thoroughly. If you test it and run into bugs, please let me know!)
 
-> **Security note:** PageKeeper's dashboard currently has no built-in authentication. Do not expose port 4477 to the internet. See [Split-Port Mode](#6-split-port-mode-exposing-kosync) if you need to expose the KoSync API.
+> **Security note:** PageKeeper's dashboard currently has no built-in authentication. Do not expose port 4477 to the internet. See [Split-Port Mode](#6-split-port-mode-exposing-kosync) if you need to expose the KoSync API. Settings writes, connection tests, and logs are available on a direct private-network dashboard. If you put that dashboard behind a reverse proxy, restrict access at the proxy and set `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true` to enable those routes for proxied dashboard users.
 
 ---
 
@@ -269,6 +270,14 @@ Configure in **Settings > Hardcover**:
 |---|---|
 | **API Token** | Your Hardcover API bearer token |
 
+### Libby
+
+1. In Libby, open **Copy To Another Device** and get the eight-digit Sonos setup code.
+2. In PageKeeper, open **Settings > Libby**, enter the code and choose **Connect shelf**. Use **Refresh shelf** to check the connection again.
+3. Open **Review loans and holds** to match a loan to the edition in your library or add a hold to Want to Read.
+
+To import reading percentages as well, expand **Optional reading progress access** and follow the browser token instructions. You can remove this access separately and keep your shelf connected. PageKeeper can share percentages with compatible configured services. Your reading position in Libby stays under your control. The first reading-time total for a matched loan establishes a baseline. PageKeeper journals additional time once at least five minutes have accumulated.
+
 ### BookFusion
 
 An eBook reader with EPUB3 support. Limited integration — PageKeeper can import highlights and reading data. BookFusion does not support bidirectional sync. They are working to bring KoSync to BookFusion so hopefully this will change in the future. 
@@ -304,7 +313,11 @@ PageKeeper needs access to your EPUB files to build alignment maps. Three option
 
 When Storyteller native alignment and SMIL data aren't available, PageKeeper falls back to transcribing a segment of the audiobook using Whisper, then fuzzy-matching it against the EPUB text.
 
-Configure in **Settings > Whisper**:
+Choose where to process audio in the **Transcription Engine** settings. Select **On this server** for local processing, **Use a Whisper server** for your own endpoint, or **Deepgram (Cloud)**. Choose **Test with audio sample** to try the selected backend with one second of silence. The local model may download on first use.
+
+The dashboard book card shows which phase is running. If processing stops, open the card menu and choose **Retry Transcription**. PageKeeper reuses verified completed parts. Older jobs without a usable checkpoint start from the beginning. To stop a running job and keep the book, choose **Cancel transcription**.
+
+Local model settings:
 
 | Setting | Env Var | Default | Description |
 |---|---|---|---|

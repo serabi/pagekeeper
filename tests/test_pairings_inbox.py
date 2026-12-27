@@ -79,7 +79,7 @@ def test_currently_reading_is_default_and_carries_pairing_identifiers(client, mo
 
     assert response.status_code == 200
     assert page.count("<h1") == 1
-    assert "Currently Reading" in page
+    assert "Reading Activity" in page
     assert "Library suggestions" in page and "Batch matching" in page
     assert "Ready to pair" not in page
     assert "Needs a companion" not in page
@@ -339,6 +339,12 @@ def test_currently_reading_empty_states_use_existing_configuration(client, mock_
     mock_container.mock_abs_service.is_available = lambda: False
     unconfigured = client.get("/suggestions").get_data(as_text=True)
     assert "Connect a reading source" in unconfigured
+
+    mock_container.mock_libby_client.is_configured.return_value = True
+    mock_container.mock_libby_service.review_items.return_value = ([], {})
+    libby_only = client.get("/suggestions").get_data(as_text=True)
+    assert "Nothing found yet" in libby_only
+    mock_container.mock_libby_client.is_configured.return_value = False
 
     db.get_detected_book_count.return_value = 3
     resolved = client.get("/suggestions").get_data(as_text=True)

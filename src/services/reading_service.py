@@ -77,7 +77,7 @@ class ReadingService:
         update_req = UpdateProgressRequest(locator_result=locator, txt="Book finished", previous_location=None)
 
         for client_name, client in container.sync_clients().items():
-            if client.is_configured():
+            if client_name != "Libby" and client.is_configured():
                 try:
                     if client_name.lower() == "abs":
                         client.abs_client.mark_finished(book.abs_id)
@@ -102,16 +102,17 @@ class ReadingService:
                 return result
 
         if perform_delete:
+            manager = container.sync_manager()
             cleanup_mapping_resources(
                 book,
                 container=container,
-                manager=container.sync_manager(),
+                manager=manager,
                 database_service=self.database_service,
                 abs_service=container.abs_service(),
                 grimmory_client=container.grimmory_client_group(),
                 collection_name=os.environ.get("ABS_COLLECTION_NAME", "Synced with KOReader"),
             )
-            self.database_service.delete_book(book.id)
+            manager.background_job_service.stop_job(book.id, deleting=True)
 
         return {"success": True}
 

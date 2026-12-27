@@ -6,6 +6,20 @@ const vm = require('node:vm');
 
 const handlers = {};
 const dismissHandlers = {};
+const libbyHandlers = {};
+const libbyButton = {
+    value: 'dismiss_hold',
+    textContent: 'Dismiss',
+    form: {
+        action: { value: 'add' },
+        getAttribute: function (name) { return name === 'action' ? '/suggestions/libby/7' : null; },
+        elements: { namedItem: function () { return { value: '1' }; } }
+    },
+    closest: function () {
+        return { querySelector: function () { return { textContent: 'A Libby Hold' }; } };
+    },
+    addEventListener: function (event, handler) { libbyHandlers[event] = handler; }
+};
 const button = {
     disabled: false,
     addEventListener: function (event, handler) { handlers[event] = handler; }
@@ -44,6 +58,7 @@ let reloads = 0;
 const fetchedUrls = [];
 const fetchedRequests = [];
 const confirmCalls = [];
+const formConfirmCalls = [];
 
 function response(data) {
     return Promise.resolve({ ok: true, json: function () { return Promise.resolve(data); } });
@@ -55,6 +70,7 @@ const context = {
         getElementById: function (id) { return id === 'rescan-btn' ? button : status; },
         querySelectorAll: function (selector) {
             if (selector === '.pairing-dismiss') return [dismissButton];
+            if (selector === '[data-libby-confirm]') return [libbyButton];
             if (selector === '.pairing-card') return [card];
             if (selector === '.nav-badge') return [badge];
             return [];
@@ -82,7 +98,8 @@ const context = {
         confirm: function (opts) {
             confirmCalls.push(opts);
             opts.onConfirm();
-        }
+        },
+        confirmForm: function (opts) { formConfirmCalls.push(opts); }
     },
     window: {
         PK_PAGE_DATA: { pairingsInbox: true },
@@ -142,6 +159,15 @@ function flush() {
     assert.equal(caughtUpAppended, true);
     assert.equal(caughtUpFocused, true);
     assert.match(script, /failures <= 3/);
+
+    const requestsBeforeLibbyDismiss = fetchedRequests.length;
+    libbyHandlers.click();
+    assert.equal(fetchedRequests.length, requestsBeforeLibbyDismiss, 'Libby dismissal waits for confirmation');
+    assert.equal(formConfirmCalls.length, 1);
+    assert.match(formConfirmCalls[0].message, /A Libby Hold/);
+    assert.equal(formConfirmCalls[0].formAction, '/suggestions/libby/7');
+    assert.equal(formConfirmCalls[0].hiddenFields.action, 'dismiss_hold');
+    assert.equal(formConfirmCalls[0].hiddenFields.unlinked, '1');
     console.log('pairings inbox JS checks passed');
 })().catch(function (error) {
     console.error(error);

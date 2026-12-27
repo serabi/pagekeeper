@@ -26,36 +26,11 @@ def _normalize_title(s):
 
 
 def ensure_kosync_document(book, database_service):
-    """Create a KosyncDocument for a book's kosync_doc_id if one doesn't exist.
-
-    Call after saving a book with a kosync_doc_id to prevent orphaned hashes
-    that cause 502 errors every sync cycle.
-    """
-    if not book or not book.kosync_doc_id or not book.id:
-        return
+    """Ensure the document through the shared repository write."""
     try:
-        existing = database_service.get_kosync_document(book.kosync_doc_id)
-        if existing:
-            if not existing.linked_book_id:
-                database_service.link_kosync_document(book.kosync_doc_id, book.id, book.abs_id)
-                logger.info(f"KOSync: Linked existing document {book.kosync_doc_id[:8]}... to '{book.title}'")
-            if not existing.filename and book.ebook_filename:
-                existing.filename = book.ebook_filename
-                database_service.save_kosync_document(existing)
-        else:
-            doc = KosyncDocument(
-                document_hash=book.kosync_doc_id,
-                linked_book_id=book.id,
-                linked_abs_id=book.abs_id,
-                filename=book.ebook_filename,
-            )
-            database_service.save_kosync_document(doc)
-            logger.debug(f"KOSync: Created document {book.kosync_doc_id[:8]}... for '{book.title}'")
+        database_service.ensure_kosync_document(book)
     except Exception:
-        logger.warning(
-            f"KOSync: Failed to ensure document for book {book.id} "
-            f"(hash {book.kosync_doc_id[:8]}...) — will retry on next sync cycle"
-        )
+        logger.warning("KOSync: Failed to ensure document for book %s", getattr(book, "id", None))
 
 
 class KosyncService:

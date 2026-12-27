@@ -24,6 +24,7 @@ for _mod_name in ("epubcfi",):
     if _mod_name not in sys.modules:
         sys.modules[_mod_name] = ModuleType(_mod_name)
 
+
 def _clean_html_stub(value, tags=None, attributes=None, **kwargs):
     return value
 
@@ -82,6 +83,18 @@ class MockContainer:
         self.mock_database_service.get_all_settings.return_value = {}
         self.mock_database_service.get_book_by_ref.return_value = None
         self.mock_database_service.get_all_books.return_value = []
+        db = self.mock_database_service
+        db.get_dashboard_page.side_effect = lambda **kwargs: (
+            db.get_all_books.return_value, len(db.get_all_books.return_value), kwargs["page"]
+        )
+        db.get_states_for_books.side_effect = lambda ids: db.get_states_by_book()
+        db.get_states_by_book.return_value = {}
+        db.get_all_hardcover_details.return_value = []
+        db.get_states_for_book.return_value = []
+        db.get_hardcover_details_for_books.side_effect = lambda ids: db.get_all_hardcover_details()
+        db.get_books_by_statuses.side_effect = lambda statuses: [
+            book for book in db.get_all_books.return_value if book.status in statuses
+        ]
         self.mock_database_service.get_books_by_status.return_value = []
         self.mock_database_service.get_all_pending_suggestions.return_value = []
         self.mock_database_service.get_all_actionable_suggestions.return_value = []
@@ -102,6 +115,12 @@ class MockContainer:
         self.mock_bookfusion_client.is_configured.return_value = False
         self.mock_bookfusion_client.highlights_api_key = ""
         self.mock_bookfusion_client.upload_api_key = ""
+        self.mock_libby_client = Mock()
+        self.mock_libby_client.is_configured.return_value = False
+        self.mock_libby_client.identity_token = None
+        self.mock_libby_sync_client = Mock()
+        self.mock_libby_sync_client.is_configured.return_value = False
+        self.mock_libby_service = Mock()
 
         # ── Services ──
         self.mock_abs_service = MockABSService()
@@ -160,6 +179,15 @@ class MockContainer:
     def hardcover_client(self):
         return self.mock_hardcover_client
 
+    def libby_client(self):
+        return self.mock_libby_client
+
+    def libby_sync_client(self):
+        return self.mock_libby_sync_client
+
+    def libby_service(self):
+        return self.mock_libby_service
+
     def hardcover_service(self):
         return self.mock_hardcover_service
 
@@ -215,9 +243,7 @@ def _reset_app_globals():
 
     tracked = ("container", "manager", "database_service", "SYNC_PERIOD_MINS")
     saved = {name: getattr(app_setup, name) for name in tracked}
-    web_server_baseline = {
-        name: vars(web_server).get(name) for name in (*tracked, "app")
-    }
+    web_server_baseline = {name: vars(web_server).get(name) for name in (*tracked, "app")}
     saved_env = os.environ.copy()
 
     try:

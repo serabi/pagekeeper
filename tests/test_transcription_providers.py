@@ -32,9 +32,8 @@ class TestLocalWhisperProvider(unittest.TestCase):
         """Test auto detection when CUDA is NOT available."""
         provider = LocalWhisperProvider()
 
-        # Mock torch to raise ImportError or return false for cuda
-        with patch.dict(sys.modules, {"torch": MagicMock()}):
-            sys.modules["torch"].cuda.is_available.return_value = False
+        with patch.dict(sys.modules, {"ctranslate2": MagicMock()}):
+            sys.modules["ctranslate2"].get_cuda_device_count.return_value = 0
 
             device, compute_type = provider._get_device_config()
 
@@ -46,17 +45,14 @@ class TestLocalWhisperProvider(unittest.TestCase):
         """Test auto detection when CUDA IS available."""
         provider = LocalWhisperProvider()
 
-        # Mock torch to have cuda available
-        mock_torch = MagicMock()
-        mock_torch.cuda.is_available.return_value = True
-        mock_torch.cuda.get_device_name.return_value = "Test GPU"
+        runtime = MagicMock()
+        runtime.get_cuda_device_count.return_value = 1
 
-        with patch.dict(sys.modules, {"torch": mock_torch}):
+        with patch.dict(sys.modules, {"ctranslate2": runtime}):
             device, compute_type = provider._get_device_config()
 
             self.assertEqual(device, "cuda")
             self.assertEqual(compute_type, "float16")  # Default for GPU in auto mode
-            mock_logger.info.assert_any_call("CUDA available: Test GPU")
 
     @patch("utils.transcription_providers.logger")
     def test_explicit_config(self, mock_logger):
@@ -147,6 +143,33 @@ class TestDeepgramProvider(unittest.TestCase):
                 self.assertEqual(segments[0]["start"], 0.5)
                 self.assertEqual(segments[0]["end"], 2.5)
 
+    def test_missing_results_is_an_error_not_silence(self):
+        mock_deepgram = MagicMock()
+        mock_deepgram.DeepgramClient.return_value.listen.v1.media.transcribe_file.return_value = MagicMock(results=None)
+        with patch.dict(sys.modules, {"deepgram": mock_deepgram}):
+            with patch.dict(os.environ, {"DEEPGRAM_API_KEY": DUMMY_API_KEY}):
+                with patch("builtins.open", new_callable=unittest.mock.mock_open, read_data=b"audio_data"):
+                    with self.assertRaises(ValueError):
+                        DeepgramProvider().transcribe(Path("test.wav"))
+
+    def test_reply_without_utterances_or_alternatives_is_an_error(self):
+        mock_deepgram = MagicMock()
+        results = MagicMock(utterances=None, channels=[])
+        mock_deepgram.DeepgramClient.return_value.listen.v1.media.transcribe_file.return_value = MagicMock(results=results)
+        with patch.dict(sys.modules, {"deepgram": mock_deepgram}):
+            with patch.dict(os.environ, {"DEEPGRAM_API_KEY": DUMMY_API_KEY}):
+                with patch("builtins.open", new_callable=unittest.mock.mock_open, read_data=b"audio_data"):
+                    with self.assertRaises(ValueError):
+                        DeepgramProvider().transcribe(Path("test.wav"))
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_whisper_cpp_url_without_scheme_defaults_to_http():
+    from utils.transcription_providers import WhisperCppServerProvider
+
+    provider = WhisperCppServerProvider({"WHISPER_CPP_URL": "whisper.local:8080/inference"})
+
+    assert provider.server_url == "http://whisper.local:8080/inference"

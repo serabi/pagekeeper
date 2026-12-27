@@ -157,7 +157,7 @@ def test_find_in_grimmory_uses_qualified_server_and_book_id(flask_app, mock_cont
     secondary = Mock()
     primary.is_configured.return_value = True
     secondary.is_configured.return_value = True
-    secondary.find_book_by_filename.return_value = {"id": 22, "fileName": "same.epub"}
+    secondary.find_unambiguous_file.return_value = {"id": 22, "fileName": "same.epub"}
     mock_container.grimmory_client_2 = lambda: secondary
 
     with flask_app.app_context():

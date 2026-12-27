@@ -151,13 +151,13 @@
                         Search / Sort
                     </button>
                     <div class="r-desktop-controls">
-                        <input type="text" id="reading-search" placeholder="Search title or author..." class="search-box">
-                        <select id="reading-sort" class="r-sort-select">
+                        <label class="r-control-field"><span>Search</span><input type="text" id="reading-search" placeholder="Search title or author..." class="search-box"></label>
+                        <label class="r-control-field"><span>Sort</span><select id="reading-sort" class="r-sort-select">
                             <option value="activity-desc">Recent activity</option>
                             <option value="title-asc">Title</option>
                             <option value="progress-desc">Progress</option>
                             <option value="finished-desc">Finish date</option>
-                        </select>
+                        </select></label>
                         <div class="r-view-toggle">
                             <button class="r-view-btn" data-view="grid" title="Grid view" type="button">
                                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6" height="6" rx="1"/><rect x="9" y="1" width="6" height="6" rx="1"/><rect x="1" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
@@ -174,16 +174,16 @@
             </div>
         </div>
 
-        <div class="r-mobile-controls-modal modal-backdrop" id="reading-controls-modal" style="display: none;">
+        <dialog class="r-mobile-controls-modal modal-backdrop" id="reading-controls-modal" aria-labelledby="reading-controls-modal-title">
             <div class="modal-content r-mobile-controls-panel">
                 <div class="modal-header">
-                    <h3>Browse Reading Log</h3>
-                    <button class="modal-close" id="reading-controls-close" type="button">&times;</button>
+                    <h3 id="reading-controls-modal-title">Browse Reading Log</h3>
+                    <button class="modal-close" id="reading-controls-close" type="button" aria-label="Close">&times;</button>
                 </div>
                 <div class="modal-body r-mobile-controls-body">
                     <label class="r-control-field">
                         <span>Search</span>
-                        <input type="text" id="reading-search-mobile" placeholder="Search title or author..." class="search-box">
+                        <input type="text" id="reading-search-mobile" autofocus placeholder="Search title or author..." class="search-box">
                     </label>
                     <label class="r-control-field">
                         <span>Sort</span>
@@ -196,7 +196,7 @@
                     </label>
                 </div>
             </div>
-        </div>
+        </dialog>
 
         <div class="r-sections" id="reading-sections">
             {% for section in reading_sections %}
@@ -325,15 +325,15 @@
         </div>
 
         <!-- TBR Add Book Modal -->
-        <div id="tbr-add-modal" class="modal-backdrop" style="display: none;">
+        <dialog id="tbr-add-modal" class="modal-backdrop" aria-labelledby="tbr-add-modal-title">
             <div class="modal-content r-tbr-modal-content">
                 <div class="modal-header">
-                    <h3>Add Book</h3>
-                    <button class="modal-close" id="tbr-add-close" type="button">&times;</button>
+                    <h3 id="tbr-add-modal-title">Add Book</h3>
+                    <button class="modal-close" id="tbr-add-close" type="button" aria-label="Close">&times;</button>
                 </div>
                 <div class="modal-body">
                     <div class="r-tbr-search-bar">
-                        <input type="text" id="tbr-search-input" placeholder="Search by title or author..." class="search-box" autocomplete="off">
+                        <label class="r-control-field"><span>Search</span><input type="text" id="tbr-search-input" placeholder="Search by title or author..." class="search-box" autocomplete="off" autofocus></label>
                         {% if hc_configured %}
                         <div class="r-tbr-provider-toggle">
                             <button class="r-tbr-provider-btn active" data-provider="hardcover" type="button">Hardcover</button>
@@ -345,22 +345,22 @@
                     <div class="r-tbr-manual-section">
                         <button class="r-tbr-manual-toggle" id="tbr-manual-toggle" type="button">Or add manually</button>
                         <div class="r-tbr-manual-form" id="tbr-manual-form" hidden>
-                            <input type="text" id="tbr-manual-title" placeholder="Title" class="search-box">
-                            <input type="text" id="tbr-manual-author" placeholder="Author (optional)" class="search-box">
-                            <textarea id="tbr-manual-notes" placeholder="Notes (optional)" class="search-box" rows="2"></textarea>
+                            <label class="r-control-field"><span>Title</span><input type="text" id="tbr-manual-title" placeholder="Title" class="search-box"></label>
+                            <label class="r-control-field"><span>Author (optional)</span><input type="text" id="tbr-manual-author" placeholder="Author (optional)" class="search-box"></label>
+                            <label class="r-control-field"><span>Notes (optional)</span><textarea id="tbr-manual-notes" placeholder="Notes (optional)" class="search-box" rows="2"></textarea></label>
                             <button class="btn btn-primary" id="tbr-manual-add" type="button">Add to List</button>
                         </div>
                     </div>
                 </div>
             </div>
-        </div>
+        </dialog>
 
         <!-- TBR Hardcover List Picker Modal -->
-        <div id="tbr-list-modal" class="modal-backdrop" style="display: none;">
+        <dialog id="tbr-list-modal" class="modal-backdrop" aria-labelledby="tbr-list-modal-title">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h3>Import from Hardcover List</h3>
-                    <button class="modal-close" id="tbr-list-close" type="button">&times;</button>
+                    <h3 id="tbr-list-modal-title">Import from Hardcover List</h3>
+                    <button class="modal-close" id="tbr-list-close" type="button" aria-label="Close">&times;</button>
                 </div>
                 <div class="modal-body">
                     <div class="r-tbr-list-picker" id="tbr-list-picker">
@@ -368,7 +368,7 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </dialog>
 
         <div class="r-main-panel" id="panel-stats" data-main-panel="stats" role="tabpanel" aria-labelledby="tab-stats"{% if effective_tab != 'stats' %} hidden{% endif %}>
             <section class="r-stats-shell" id="reading-stats-shell"
@@ -480,7 +480,7 @@
         </div>
     </div>
 
-    <script src="/static/js/reading.js?v=6"></script>
+    <script src="/static/js/reading.js?v=7"></script>
     <script>
         initReadingPage({{ current_year }}, '{{ effective_tab }}');
         initTbrTab({{ 'true' if hc_configured else 'false' }});
