@@ -133,10 +133,10 @@
         {% if auto_linked %}
         <section aria-labelledby="auto-linked-heading">
             <h2 id="auto-linked-heading">Linked automatically</h2>
-            <ul>
+            <ul class="pairing-list auto-linked-list">
                 {% for book in auto_linked %}
                 <li>
-                    <strong>{{ book.title }}</strong>{% if book.author %} · {{ book.author }}{% endif %}
+                    <span><strong>{{ book.title }}</strong>{% if book.author %}<br>{{ book.author }}{% endif %}</span>
                     <button type="button" class="btn btn-secondary" data-undo-link="{{ url_for('books.delete_mapping', book_ref=book.id) }}" aria-label="Undo link for {{ book.title }}">Undo</button>
                 </li>
                 {% endfor %}
