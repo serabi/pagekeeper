@@ -794,7 +794,7 @@ class GrimmoryClient:
         try:
             response = self.session.get(url, headers=headers, timeout=60)
 
-            if file_id is not None and response.status_code == 404 and selected.get("isPrimary") is True:
+            if file_id is not None and response.status_code in (400, 404) and selected.get("isPrimary") is True:
                 return self.download_book(book_id)
             if file_id is None and response.status_code == 404:
                 file_url = f"{self.base_url}/api/v1/books/{book_id}/file"
