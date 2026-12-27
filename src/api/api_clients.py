@@ -514,33 +514,26 @@ class ABSClient:
                 return False
 
             collections = r.json().get("collections", [])
-            target_collection = next((c for c in collections if c.get("name") == collection_name), None)
-
-            if not target_collection:
-                lib_url = f"{self.base_url}/api/libraries"
-                r_lib = self.session.get(lib_url, timeout=self.timeout)
-                if r_lib.status_code == 200:
-                    libraries = r_lib.json().get("libraries", [])
-                    if libraries:
-                        r_create = self.session.post(
-                            collections_url,
-                            json={"libraryId": libraries[0]["id"], "name": collection_name},
-                            timeout=self.timeout,
-                        )
-                        if r_create.status_code in [200, 201]:
-                            target_collection = r_create.json()
-
-            if not target_collection:
+            details = self.get_item_details(item_id)
+            library_id = details.get("libraryId") if details else None
+            if not library_id:
                 return False
 
-            add_url = f"{self.base_url}/api/collections/{target_collection['id']}/book"
-            r_add = self.session.post(add_url, json={"id": item_id}, timeout=self.timeout)
+            target_collection = next(
+                (c for c in collections if c.get("name") == collection_name and c.get("libraryId") == library_id), None
+            )
+            if target_collection:
+                add_url = f"{collections_url}/{target_collection['id']}/book"
+                r_add = self.session.post(add_url, json={"id": item_id}, timeout=self.timeout)
+            else:
+                # Audiobookshelf rejects empty collections, so create it with the book
+                r_add = self.session.post(
+                    collections_url,
+                    json={"libraryId": library_id, "name": collection_name, "books": [item_id]},
+                    timeout=self.timeout,
+                )
             if r_add.status_code in [200, 201, 204]:
-                try:
-                    details = self.get_item_details(item_id)
-                    title = details.get("media", {}).get("metadata", {}).get("title") if details else None
-                except Exception:
-                    title = None
+                title = details.get("media", {}).get("metadata", {}).get("title")
                 logger.info(f"Added '{sanitize_log_data(title or str(item_id))}' to ABS Collection: {collection_name}")
                 return True
             return False
@@ -562,7 +555,14 @@ class ABSClient:
                 return False
 
             collections = r.json().get("collections", [])
-            target_collection = next((c for c in collections if c.get("name") == collection_name), None)
+            target_collection = next(
+                (
+                    c
+                    for c in collections
+                    if c.get("name") == collection_name and any(b.get("id") == item_id for b in c.get("books", []))
+                ),
+                None,
+            )
 
             if not target_collection:
                 logger.warning(f"Collection '{collection_name}' not found, cannot remove item '{item_id}'")
