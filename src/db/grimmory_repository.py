@@ -3,6 +3,7 @@
 import json
 import logging
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .base_repository import BaseRepository
@@ -32,6 +33,12 @@ class GrimmoryRepository(BaseRepository):
             GrimmoryBook.remote_book_id == str(book_id),
             GrimmoryBook.remote_file_id == str(file_id),
         )
+
+    def get_grimmory_books_for_filenames(self, filenames):
+        names = {filename.lower() for filename in filenames if filename}
+        if not names:
+            return []
+        return self._get_all(GrimmoryBook, func.unicode_lower(GrimmoryBook.filename).in_(names))
 
     def get_all_grimmory_books(self, server_id=None):
         if server_id is None:
@@ -91,9 +98,7 @@ class GrimmoryRepository(BaseRepository):
                     session.delete(row)
 
             live_legacy_keys = {(book.remote_book_id, book.filename) for book in incoming_books}
-            legacy_rows = [
-                row for row in existing if row.remote_book_id is None or row.remote_file_id is None
-            ]
+            legacy_rows = [row for row in existing if row.remote_book_id is None or row.remote_file_id is None]
             legacy_filename_counts = {}
             for row in legacy_rows:
                 legacy_filename_counts[row.filename] = legacy_filename_counts.get(row.filename, 0) + 1

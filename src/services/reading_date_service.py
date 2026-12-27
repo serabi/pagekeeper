@@ -214,7 +214,9 @@ class ReadingDateService:
             if not updates:
                 return False, "Local dates already match Hardcover", {}
 
-            self.database_service.update_book_reading_fields(book_id, **updates)
+            updated_book = self.database_service.update_book_reading_dates(book_id, **updates)
+            if not updated_book:
+                return False, "Book not found", {}
 
             log_hardcover_action(
                 self.database_service,
@@ -226,7 +228,6 @@ class ReadingDateService:
             logger.info(f"Pulled dates from Hardcover for '{book.abs_id}': {updates}")
 
             # Return the full date state after update
-            updated_book = self.database_service.get_book_by_ref(book_id)
             result_dates = {
                 "started_at": updated_book.started_at,
                 "finished_at": updated_book.finished_at,
@@ -268,9 +269,9 @@ class ReadingDateService:
         return stats
 
     def _max_state_progress(self, book_id):
-        """Return the maximum percentage across all sync clients for a book."""
+        """Return the maximum percentage across sync clients that can finish a book (not Libby)."""
         states = self.database_service.get_states_for_book(book_id)
-        percentages = [s.percentage for s in states if s.percentage is not None]
+        percentages = [s.percentage for s in states if s.percentage is not None and s.client_name != "libby"]
         return max(percentages) if percentages else 0.0
 
     def _is_finished_by_state(self, book_id):
@@ -285,7 +286,7 @@ class ReadingDateService:
         update_req = UpdateProgressRequest(locator_result=locator, txt="Book finished", previous_location=None)
 
         for client_name, client in container.sync_clients().items():
-            if not client.is_configured():
+            if client_name == "Libby" or not client.is_configured():
                 continue
             try:
                 if client_name.lower() == "abs":

@@ -323,7 +323,7 @@ class TestPullDatesFromHardcover:
 
         assert ok is True
         # Verify DB was called with truncated dates
-        mock_db.update_book_reading_fields.assert_called_once_with(1, started_at="2025-03-15", finished_at="2025-04-20")
+        mock_db.update_book_reading_dates.assert_called_once_with(1, started_at="2025-03-15", finished_at="2025-04-20")
 
     def test_no_dates_on_hardcover(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True

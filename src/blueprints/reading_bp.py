@@ -164,8 +164,6 @@ def _get_cached_abs_reading_metadata_by_id():
 
 def _build_book_reading_data(
     book,
-    database_service,
-    abs_service,
     states_by_book,
     grimmory_by_filename=None,
     abs_metadata_by_id=None,
@@ -189,7 +187,7 @@ def _build_book_reading_data(
     max_progress = ReadingService.max_progress(states, as_percent=True)
 
     covers = resolve_book_covers(
-        book, abs_service, database_service, book_type, grimmory_meta=bl_meta, hardcover_details=hardcover_details
+        book, book_type, grimmory_meta=bl_meta, hardcover_details=hardcover_details
     )
 
     return {
@@ -263,8 +261,6 @@ def reading_index():
     all_book_data = [
         _build_book_reading_data(
             b,
-            database_service,
-            abs_service,
             states_by_book,
             grimmory_by_filename,
             abs_metadata_by_id,
@@ -396,18 +392,18 @@ def reading_detail(book_ref):
 
     book = get_book_or_404(book_ref)
 
-    states_by_book = database_service.get_states_by_book()
+    states_by_book = {book.id: database_service.get_states_for_book(book.id)}
 
     # Grimmory + warm ABS enrichment (same cached input as the reading log when available).
     enabled_bl_ids = get_enabled_grimmory_server_ids()
-    grimmory_by_filename = database_service.get_grimmory_by_filename(enabled_server_ids=enabled_bl_ids)
+    grimmory_by_filename = database_service.get_grimmory_by_filename(
+        enabled_server_ids=enabled_bl_ids, filenames=(book.ebook_filename, book.original_ebook_filename)
+    )
     abs_metadata_by_id = _get_cached_abs_reading_metadata_by_id()
 
     hc_details = database_service.get_hardcover_details(book.id)
     book_data = _build_book_reading_data(
         book,
-        database_service,
-        abs_service,
         states_by_book,
         grimmory_by_filename,
         abs_metadata_by_id=abs_metadata_by_id,
@@ -636,32 +632,19 @@ def update_dates(book_ref):
             if val:
                 try:
                     datetime.strptime(val, "%Y-%m-%d")
-                except ValueError:
+                except (TypeError, ValueError):
                     return json_error(f"Invalid date format for {field}", 400)
             updates[field] = val or None
 
     if not updates:
         return json_error("No date fields provided", 400)
 
-    effective_started = updates.get("started_at") or (book.started_at if "started_at" not in updates else None)
-    effective_finished = updates.get("finished_at") or (book.finished_at if "finished_at" not in updates else None)
-    if effective_started and effective_finished and effective_started > effective_finished:
-        return json_error("started_at cannot be after finished_at", 400)
-
-    book = database_service.update_book_reading_fields(book.id, **updates)
+    try:
+        book = database_service.update_book_reading_dates(book.id, **updates)
+    except ValueError as error:
+        return json_error(str(error), 400)
     if not book:
         return json_error("Book not found", 404)
-
-    # Sync corresponding journal entry timestamps to match the edited dates
-    event_map = {"started_at": "started", "finished_at": "finished"}
-    for field, event in event_map.items():
-        if field in updates:
-            journal = database_service.find_journal_by_event(book.id, event)
-            if journal:
-                new_date = updates[field]
-                if new_date:
-                    new_dt = datetime.strptime(new_date, "%Y-%m-%d")
-                    database_service.update_reading_journal(journal.id, created_at=new_dt)
 
     return jsonify(
         {

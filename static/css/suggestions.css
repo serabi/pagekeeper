@@ -36,6 +36,10 @@
   gap: 10px;
 }
 
+.pairing-actions form {
+  margin: 0;
+}
+
 .pairings-status {
   min-height: 24px;
   margin: 0 0 18px;
@@ -133,6 +137,23 @@
 .pairing-list {
   display: grid;
   gap: 12px;
+}
+
+.auto-linked-list {
+  margin: 12px 0 28px;
+  padding: 0;
+  list-style: none;
+}
+
+.auto-linked-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 18px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
 }
 
 .pairing-card {
@@ -265,7 +286,8 @@
   min-width: 145px;
 }
 
-.pairing-actions .btn {
+.pairing-actions .btn,
+.pairing-actions form {
   width: 100%;
 }
 

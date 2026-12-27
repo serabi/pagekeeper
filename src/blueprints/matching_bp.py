@@ -2,18 +2,22 @@
 
 import logging
 import os
+import re
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, session, url_for
 from markupsafe import Markup
 
 from src.blueprints.helpers import (
+    EbookResult,
     _grimmory_label,
     any_grimmory_configured,
     attempt_hardcover_automatch,
     audiobook_matches_search,
+    dashboard_origin_allowed,
     find_in_grimmory,
     get_abs_service,
     get_audiobook_author,
@@ -61,15 +65,19 @@ def _copy_book_merge_metadata(existing_book, overrides=None):
 
 def _get_book_intake_service(container=None):
     container = container or get_container()
+    books_dir = get_ebook_dir()
+    epub_cache = container.epub_cache_dir()
     return BookIntakeService(
         container=container,
         database_service=get_database_service(),
         abs_service=get_abs_service(),
         collection_name=current_app.config["ABS_COLLECTION_NAME"],
-        books_dir=current_app.config.get("BOOKS_DIR", ""),
-        epub_cache_dir=current_app.config.get("EPUB_CACHE_DIR", ""),
-        find_in_grimmory=find_in_grimmory,
-        get_kosync_id_for_ebook=get_kosync_id_for_ebook,
+        books_dir=books_dir,
+        epub_cache_dir=epub_cache,
+        find_in_grimmory=partial(find_in_grimmory, container=container),
+        get_kosync_id_for_ebook=partial(
+            get_kosync_id_for_ebook, container=container, ebook_dir=books_dir, epub_cache=epub_cache
+        ),
         attempt_hardcover_automatch=attempt_hardcover_automatch,
     )
 
@@ -179,7 +187,11 @@ def _effective_media_format(item):
 
 
 def _source_format(source, media_format=None):
-    return "Audiobook" if media_format == "audiobook" or (not media_format and source in {"abs", "abs_audiobook"}) else "Ebook"
+    return (
+        "Audiobook"
+        if media_format == "audiobook" or (not media_format and source in {"abs", "abs_audiobook"})
+        else "Ebook"
+    )
 
 
 def _candidate_source_id(match):
@@ -335,7 +347,8 @@ def _serialize_detected_pairing(detected, members=None):
             (
                 member
                 for member in members
-                if _declared_media_format(member) == "audiobook" and member.source in _AUDIOBOOK_REVIEW_SOURCES
+                if _declared_media_format(member) == "audiobook"
+                and member.source in _AUDIOBOOK_REVIEW_SOURCES
                 or (_declared_media_format(member) == "ebook" and member.source in _EBOOK_REVIEW_SOURCES)
             ),
             detected,
@@ -466,9 +479,7 @@ def _load_pairing_review(container, database_service, values, method="GET"):
     except ValueError:
         return None, "This match link is invalid.", 400, True
 
-    detected = database_service.get_detected_book(
-        values["detected_source_id"], source=values["detected_source"]
-    )
+    detected = database_service.get_detected_book(values["detected_source_id"], source=values["detected_source"])
     if not detected or getattr(detected, "id", None) != detected_id:
         return None, "This detected book is no longer available.", 409, True
     detected_format = _declared_media_format(detected)
@@ -617,33 +628,31 @@ def _exact_review_editions(container, review):
     if not audio:
         return None, "The selected audiobook edition is no longer available."
 
-    ebook_filename = (
-        detected.ebook_filename if ebook_item is detected else candidate.get("filename")
-    )
-    if not ebook_filename:
-        return None, "The selected ebook edition is no longer available."
-    ebooks = [ebook for ebook in get_searchable_ebooks(ebook_filename) if ebook.name == ebook_filename]
+    ebook_filename = detected.ebook_filename if ebook_item is detected else candidate.get("filename")
     ebook_source_id = None
+    grimmory_book, grimmory_client = None, None
     ebook_source = detected.source if ebook_item is detected else _match_source(candidate)
     if ebook_source == "grimmory":
         expected_id = candidate.get("id") if ebook_item is candidate else detected.source_id
-        ebook = next((item for item in ebooks if str(item.grimmory_id or "") == str(expected_id)), None)
-        if ebook:
-            ebook_source_id = str(ebook.grimmory_id)
+        grimmory_book, grimmory_client = find_in_grimmory(ebook_filename, expected_id)
+        ebook = None
+        if grimmory_book:
+            ebook_filename = grimmory_book.get("fileName") or ebook_filename
+            ebook_source_id = grimmory_client.book_file_source_id(grimmory_book) or str(expected_id)
+            ebook = EbookResult(
+                ebook_filename, title=grimmory_book.get("title"), grimmory_id=ebook_source_id,
+            )
     else:
-        ebook = ebooks[0] if ebooks else None
+        ebook = next(
+            (item for item in get_searchable_ebooks(ebook_filename) if item.name == ebook_filename), None
+        ) if ebook_filename else None
     if not ebook:
         return None, "The selected ebook edition is no longer available."
 
     expected_kosync_id = _expected_review_kosync_id(review, ebook_filename)
     if expected_kosync_id:
-        grimmory_book, grimmory_client = find_in_grimmory(ebook_filename, ebook_source_id)
         book_id = grimmory_book.get("id") if grimmory_book else None
-        file_id = (
-            grimmory_book.get("bookFileId")
-            if grimmory_book and grimmory_book.get("isPrimary") is False
-            else None
-        )
+        file_id = grimmory_book.get("bookFileId") if grimmory_book and grimmory_book.get("isPrimary") is False else None
         actual_kosync_id = get_kosync_id_for_ebook(
             ebook_filename,
             book_id,
@@ -723,11 +732,14 @@ def _render_match_page(
     review_editions = None
     manual_companions = []
     review_started = None
+    solo_track_supported = False
     if review:
+        detected = review["detected"]
+        solo_track_supported = not (detected.source == "grimmory" and _declared_media_format(detected) == "audiobook")
         review_started = {
-            "title": review["detected"].title or "Untitled book",
-            "format": _source_format(review["detected"].source, _declared_media_format(review["detected"])),
-            "source_label": _source_label(review["detected"].source, review["detected"].source_id),
+            "title": detected.title or "Untitled book",
+            "format": _source_format(detected.source, _declared_media_format(detected)),
+            "source_label": _source_label(detected.source, detected.source_id),
         }
         review_editions, edition_error = _exact_review_editions(container, review)
         if edition_error and not error:
@@ -766,9 +778,7 @@ def _render_match_page(
         if link_book:
             link_title = link_book.title or link_to
 
-    abs_service, audiobooks, ebooks, storyteller_books = _load_match_resources(
-        container, search, attach_to, link_to
-    )
+    abs_service, audiobooks, ebooks, storyteller_books = _load_match_resources(container, search, attach_to, link_to)
 
     if selected_abs_id and not attach_to and not any(ab["id"] == selected_abs_id for ab in audiobooks):
         selected = next((ab for ab in get_audiobooks_conditionally() if ab["id"] == selected_abs_id), None)
@@ -884,9 +894,124 @@ def _render_match_page(
         review_editions=review_editions,
         manual_companions=manual_companions,
         review_started=review_started,
+        solo_track_supported=solo_track_supported,
         combine_conflict=combine_conflict,
     )
     return (page, status_code) if status_code != 200 else page
+
+
+def _commit_pairing(container, manager, review, editions, confirm_combine=False, confirmed_merge_book_id=None):
+    detected = review["detected"]
+    ebook_filename = editions["ebook_filename"]
+    ebook_source_id = editions["ebook_source_id"]
+    intake = _get_book_intake_service(container)
+    if editions["audio_source"] == "grimmory":
+        return intake.link_grimmory_audiobook_ebook(
+            audio_source_id=editions["audio_source_id"],
+            ebook_filename=ebook_filename,
+            ebook_source_id=ebook_source_id,
+            expected_ebook_kosync_id=_expected_review_kosync_id(review, ebook_filename),
+            detected_source=detected.source,
+            detected_source_id=detected.source_id,
+        )
+
+    selected_ab = editions["audio"]
+    metadata = selected_ab.get("media", {}).get("metadata", {})
+    return intake.map_audiobook_ebook(
+        abs_id=editions["audio_source_id"],
+        title=manager.get_audiobook_title(selected_ab),
+        ebook_filename=ebook_filename,
+        ebook_source_id=ebook_source_id,
+        duration=manager.get_duration(selected_ab),
+        storyteller_uuid=None,
+        storyteller_submit=False,
+        author=get_audiobook_author(selected_ab),
+        subtitle=metadata.get("subtitle") or None,
+        detected_source=detected.source,
+        detected_source_id=detected.source_id,
+        expected_ebook_kosync_id=_expected_review_kosync_id(review, ebook_filename),
+        confirm_combine=confirm_combine,
+        confirmed_merge_book_id=confirmed_merge_book_id,
+    )
+
+
+def _exact_words(text):
+    return " ".join(re.sub(r"[\W_]+", " ", (text or "").casefold()).split())
+
+
+def _exact_edition(title, author):
+    """Title and authors for an exact comparison, or None when either is missing.
+
+    Subtitles and edition notes count: a shared series name is not the same book.
+    """
+    title_words = _exact_words(title)
+    authors = frozenset(filter(None, map(_exact_words, (author or "").split(","))))
+    return (title_words, authors) if title_words and authors else None
+
+
+def _exact_companion(detected, audiobooks, get_title):
+    """Return the only companion with exactly the same title and authors, if there is one."""
+
+    def audio_edition(abs_id):
+        audiobook = audiobooks.get(abs_id)
+        return audiobook and _exact_edition(get_title(audiobook), get_audiobook_author(audiobook))
+
+    from_audio = detected.source == "abs"
+    wanted = audio_edition(detected.source_id) if from_audio else _exact_edition(detected.title, detected.author)
+    if not wanted:
+        return None
+    exact = {}
+    for match in _supported_review_matches(detected):
+        source, source_id = _match_identity(match) or (None, None)
+        if from_audio:
+            edition = _exact_edition(match.get("title"), match.get("author"))
+        else:
+            edition = audio_edition(source_id) if source == "abs" else None
+        if edition == wanted:
+            exact[source, source_id] = match
+    return next(iter(exact.values())) if len(exact) == 1 else None
+
+
+def auto_link_exact_matches(app):
+    """Link detected books whose only companion has exactly the same title and author.
+
+    Anything else stays in Reading Activity. Only new entries are created, so undoing
+    a link never removes earlier reading history.
+    """
+    with app.app_context():
+        container, manager, database_service = get_container(), get_manager(), get_database_service()
+        # One automatic try per title, so an undone or deleted link never comes back by itself.
+        tried = set(map(_exact_words, database_service.get_auto_linked_titles()))
+        pending = [
+            detected
+            for detected in database_service.get_active_detected_books()
+            if (title := _exact_words(detected.title)) not in tried
+            and any(_exact_words(match.get("title")) == title for match in _supported_review_matches(detected))
+        ]
+        if not pending:
+            return
+        audiobooks = {audiobook["id"]: audiobook for audiobook in get_audiobooks_conditionally()}
+        for detected in pending:
+            try:
+                _auto_link(container, manager, database_service, detected, audiobooks)
+            except Exception as exc:
+                logger.warning("Automatic link failed for '%s': %s", sanitize_log_data(detected.title), exc)
+
+
+def _auto_link(container, manager, database_service, detected, audiobooks):
+    candidate = _exact_companion(detected, audiobooks, manager.get_audiobook_title)
+    if not candidate:
+        return
+    review = {"detected": detected, "candidate": candidate}
+    editions, error = _exact_review_editions(container, review)
+    if error or database_service.get_book_by_abs_id(editions["audio_source_id"]):
+        return
+    result = _commit_pairing(container, manager, review, editions)
+    if result.error:
+        logger.info("'%s' was left for review: %s", sanitize_log_data(detected.title), result.error)
+        return
+    database_service.mark_auto_linked(detected.source_id, detected.source, result.book.id)
+    logger.info("Linked '%s' automatically", sanitize_log_data(detected.title))
 
 
 def _post_pairing_review(container, manager, database_service, review):
@@ -904,45 +1029,103 @@ def _post_pairing_review(container, manager, database_service, review):
             combine_conflict=combine_conflict,
         )
 
-    detected = review["detected"]
     editions, edition_error = _exact_review_editions(container, review)
     if edition_error:
         return render_error(edition_error, 409)
 
-    ebook_filename = editions["ebook_filename"]
-    ebook_source_id = editions["ebook_source_id"]
-    intake = _get_book_intake_service(container)
-    if editions["audio_source"] == "grimmory":
-        result = intake.link_grimmory_audiobook_ebook(
-            audio_source_id=editions["audio_source_id"],
-            ebook_filename=ebook_filename,
-            ebook_source_id=ebook_source_id,
-            expected_ebook_kosync_id=_expected_review_kosync_id(review, ebook_filename),
-            detected_source=detected.source,
-            detected_source_id=detected.source_id,
-        )
-    else:
-        selected_ab = editions["audio"]
-        metadata = selected_ab.get("media", {}).get("metadata", {})
-        result = intake.map_audiobook_ebook(
-            abs_id=editions["audio_source_id"],
-            title=manager.get_audiobook_title(selected_ab),
-            ebook_filename=ebook_filename,
-            ebook_source_id=ebook_source_id,
-            duration=manager.get_duration(selected_ab),
-            storyteller_uuid=None,
-            storyteller_submit=False,
-            author=get_audiobook_author(selected_ab),
-            subtitle=metadata.get("subtitle") or None,
-            detected_source=detected.source,
-            detected_source_id=detected.source_id,
-            expected_ebook_kosync_id=_expected_review_kosync_id(review, ebook_filename),
-            confirm_combine=values.get("confirm_combine") == "1",
-            confirmed_merge_book_id=values.get("combine_book_id"),
-        )
+    result = _commit_pairing(
+        container,
+        manager,
+        review,
+        editions,
+        confirm_combine=values.get("confirm_combine") == "1",
+        confirmed_merge_book_id=values.get("combine_book_id"),
+    )
     if result.error:
         return render_error(result.error, result.status_code, combine_conflict=result)
     return redirect(url_for("matching.suggestions"))
+
+
+@matching_bp.route("/suggestions/libby/<int:suggestion_id>", methods=["POST"])
+def review_libby_suggestion(suggestion_id):
+    if not dashboard_origin_allowed():
+        abort(403)
+    service = get_container().libby_service()
+    action = request.form.get("action")
+    if action == "add":
+        updated = service.merge_tbr_items([suggestion_id])
+    elif action == "dismiss_hold":
+        updated = service.dismiss_tbr_items([suggestion_id])
+    elif action == "unlink":
+        updated = service.review_loan(suggestion_id, None)
+    elif action == "match":
+        book_id = request.form.get("book_id", type=int)
+        updated = book_id is not None and service.review_loan(suggestion_id, book_id)
+    else:
+        updated = False
+    if not updated:
+        flash("That Libby item could not be updated. Refresh the inbox and try again.", "error")
+    if request.form.get("unlinked") == "1":
+        return redirect(url_for("matching.suggestions", unlinked="1"))
+    return redirect(url_for("matching.suggestions"))
+
+
+def _post_track_solo(container, manager, database_service):
+    values = request.form
+    source = (values.get("detected_source") or "").strip()
+    source_id = (values.get("detected_source_id") or "").strip()
+    try:
+        detected_id = int(values.get("detected_id") or "")
+    except ValueError:
+        return _plain_error_response("This tracking link is incomplete.", 400)
+
+    detected = database_service.get_detected_book(source_id, source=source) if source and source_id else None
+    if not detected or getattr(detected, "id", None) != detected_id:
+        return _plain_error_response("This detected book is no longer available.", 409)
+    if getattr(detected, "status", "detected") not in {"detected", "processing"}:
+        return _plain_error_response("This match is not active.", 409)
+
+    intake_service = _get_book_intake_service(container)
+
+    if detected.source == "abs" and _declared_media_format(detected) == "audiobook":
+        abs_service = get_abs_service()
+        if not abs_service.is_available():
+            return _plain_error_response("ABS is not configured", 400)
+        selected_ab = next((ab for ab in abs_service.get_audiobooks() if ab["id"] == detected.source_id), None)
+        if not selected_ab:
+            return _plain_error_response("Audiobook not found", 404)
+        intake_service.import_audio_only(
+            abs_id=detected.source_id,
+            title=manager.get_audiobook_title(selected_ab),
+            duration=manager.get_duration(selected_ab),
+            author=get_audiobook_author(selected_ab),
+            subtitle=selected_ab.get("media", {}).get("metadata", {}).get("subtitle") or None,
+        )
+    elif detected.source in {"storyteller", "kosync"} or (detected.source == "grimmory" and detected.ebook_filename):
+        if detected.source == "storyteller":
+            kwargs = {
+                "storyteller_uuid": detected.source_id,
+                "storyteller_title": detected.title or "",
+            }
+        elif detected.source == "kosync":
+            kwargs = {
+                "kosync_doc_id": detected.source_id,
+                "ebook_display_name": detected.title or "",
+            }
+        else:
+            kwargs = {
+                "ebook_filename": sanitize_filename(detected.ebook_filename),
+                "ebook_source_id": detected.source_id,
+                "ebook_display_name": detected.title or "",
+            }
+        result = intake_service.import_ebook_only(**kwargs)
+        if result.error:
+            return _plain_error_response(result.error, result.status_code)
+    else:
+        return _plain_error_response("This edition can't be tracked on its own yet.", 409)
+
+    database_service.resolve_detected_book(detected.source_id, source=detected.source)
+    return redirect(url_for("dashboard.index"))
 
 
 @matching_bp.route("/suggestions")
@@ -957,18 +1140,26 @@ def suggestions():
         if not isinstance(active_detected, (list, tuple)):
             active_detected = []
         pairings = _group_detected_pairings(active_detected)
+        auto_linked = database_service.get_auto_linked_books()
         total_detected = database_service.get_detected_book_count()
+        libby_items, libby_books = [], {}
+        libby_configured = hasattr(container, "libby_client") and container.libby_client().is_configured() is True
+        if libby_configured:
+            libby_items, libby_books = container.libby_service().review_items(include_unlinked=request.args.get("unlinked") == "1")
         return render_template(
             "suggestions.html",
             library_view=False,
+            libby_items=libby_items,
+            libby_books=libby_books,
+            auto_linked=auto_linked if isinstance(auto_linked, list) else [],
             pairings=pairings,
             pairing_count=len(pairings),
             has_detected_history=isinstance(total_detected, int) and total_detected > 0,
-            progress_sources_configured=_progress_sources_configured(container),
+            progress_sources_configured=libby_configured or _progress_sources_configured(container),
         )
 
     raw_suggestions = database_service.get_all_actionable_suggestions()
-    suggestions_list = [serialize_suggestion(s) for s in raw_suggestions if s.matches]
+    suggestions_list = [serialize_suggestion(s) for s in raw_suggestions if s.source not in {"libby_loan", "libby_hold"} and s.matches]
     visible_count = sum(1 for s in suggestions_list if not s.get("hidden"))
     hidden_count = sum(1 for s in suggestions_list if s.get("hidden"))
     suggestions_enabled = current_app.config.get("SUGGESTIONS_ENABLED", False)
@@ -996,6 +1187,12 @@ def match():
     container = get_container()
     manager = get_manager()
     database_service = get_database_service()
+
+    # Track-solo bypasses pairing-review validation: it exists precisely for
+    # detections the pairing path rejects or that have no opposite format.
+    if request.method == "POST" and request.form.get("action") == "track_solo":
+        return _post_track_solo(container, manager, database_service)
+
     values = request.form if request.method == "POST" else request.args
     review_values = _pairing_review_values(values)
     pairing_review, review_error, review_status, terminal_error = _load_pairing_review(
@@ -1239,14 +1436,10 @@ def batch_match():
                 try:
                     if item.get("audio_only"):
                         intake_service.import_audio_only(
-                            abs_id=item["abs_id"],
-                            title=item["title"],
-                            duration=item["duration"],
-                            author=item.get("author"),
-                            subtitle=item.get("subtitle"),
+                            abs_id=item["abs_id"], title=item["title"], duration=item["duration"],
+                            author=item.get("author"), subtitle=item.get("subtitle"),
                         )
                         continue
-
                     if item.get("ebook_only"):
                         result = intake_service.import_ebook_only(
                             ebook_filename=item["ebook_filename"],
@@ -1255,38 +1448,31 @@ def batch_match():
                             storyteller_uuid=item.get("storyteller_uuid") or None,
                             storyteller_title=item.get("title", "Storyteller Book"),
                         )
-                        if result.error:
-                            failed_items.append(item.get("ebook_display_name") or item["ebook_filename"])
+                    elif item.get("ebook_filename"):
+                        result = intake_service.map_audiobook_ebook(
+                            abs_id=item["abs_id"], title=item["title"],
+                            ebook_filename=item["ebook_filename"],
+                            ebook_source_id=item.get("ebook_source_id") or None,
+                            duration=item["duration"],
+                            storyteller_uuid=item.get("storyteller_uuid", ""),
+                            storyteller_submit=bool(item.get("storyteller_submit")),
+                            author=item.get("author"), subtitle=item.get("subtitle"),
+                        )
+                    else:
+                        failed_items.append(item)
+                        flash(f"{item_label}: Choose an ebook edition.", "warning")
                         continue
+                    if result.error:
+                        failed_items.append(item)
+                        flash(f"{item_label}: {result.error}", "warning")
+                except Exception:
+                    logger.exception("Failed to process queue item %s", sanitize_log_data(item_label or ""))
+                    failed_items.append(item)
+                    flash(f"{item_label}: Could not finish importing this book.", "warning")
 
-                    if not item.get("ebook_filename"):
-                        failed_items.append(item_label)
-                        continue
-
-                    _book, error = _create_book_mapping(
-                        container,
-                        abs_id=item["abs_id"],
-                        title=item["title"],
-                        ebook_filename=item["ebook_filename"],
-                        ebook_source_id=item.get("ebook_source_id") or None,
-                        duration=item["duration"],
-                        storyteller_uuid=item.get("storyteller_uuid", ""),
-                        storyteller_submit=bool(item.get("storyteller_submit")),
-                        author=item.get("author"),
-                        subtitle=item.get("subtitle"),
-                    )
-                    if error:
-                        failed_items.append(item.get("ebook_display_name") or item["ebook_filename"])
-
-                except Exception as e:
-                    logger.error(f"Failed to process queue item '{sanitize_log_data(item_label)}': {e}")
-                    failed_items.append(item_label)
-
+            session["queue"] = failed_items
             if failed_items:
-                names = ", ".join(failed_items)
-                flash(f"Could not compute KOSync ID for: {names}", "warning")
-            session["queue"] = []
-            session.modified = True
+                return redirect(url_for("matching.batch_match"))
             return redirect(url_for("dashboard.index"))
 
     # GET request

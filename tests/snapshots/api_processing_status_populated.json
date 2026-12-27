@@ -1,5 +1,6 @@
 {
   "7": {
+    "job_phase": "str",
     "job_progress": "float",
     "retry_count": "int",
     "status": "str"

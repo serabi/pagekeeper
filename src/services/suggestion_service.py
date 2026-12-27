@@ -5,8 +5,10 @@ import re
 import threading
 import time
 import traceback
+from collections import Counter
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 
 from src.api.grimmory_client import GRIMMORY_AUDIO_BOOK_TYPES
@@ -55,6 +57,7 @@ class SuggestionService:
         self.library_service = library_service
         self.books_dir = books_dir
         self.ebook_parser = ebook_parser
+        self.auto_link = None  # set by create_app
 
         self._suggestion_lock = threading.Lock()
         self._suggestion_in_flight: set[str] = set()
@@ -86,7 +89,9 @@ class SuggestionService:
     def _suggestions_disabled(self) -> bool:
         return os.environ.get("SUGGESTIONS_ENABLED", "true").lower() != "true"
 
-    def _normalize_title(self, title: str | None) -> str:
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _normalize_title(title: str | None) -> str:
         if not title:
             return ""
         title = clean_book_title(title)
@@ -95,14 +100,40 @@ class SuggestionService:
         title = re.sub(r"[^\w\s]", " ", title.lower())
         return " ".join(title.split())
 
-    def _normalize_author(self, author: str | None) -> str:
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _normalize_author(author: str | None) -> str:
         if not author:
             return ""
         author = re.sub(r"[^\w\s,]", " ", author.lower())
         return " ".join(author.split())
 
-    def _extract_title_numbers(self, normalized_title: str) -> set[str]:
-        return {token for token in normalized_title.split() if token.isdigit()}
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _title_characters(title: str) -> Counter:
+        return Counter(title)
+
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _extract_title_numbers(normalized_title: str) -> frozenset[str]:
+        return frozenset(token for token in normalized_title.split() if token.isdigit())
+
+    def _can_reach_candidate_cutoff(self, source_title, source_author, title, author, priority):
+        if not source_title or not title:
+            return priority >= _MIN_CANDIDATE_SCORE
+        if source_title in title or title in source_title:
+            return True
+
+        # SequenceMatcher cannot match more than the shared character count.
+        source_characters = self._title_characters(source_title)
+        candidate_characters = self._title_characters(title)
+        shared = sum(min(count, candidate_characters[char]) for char, count in source_characters.items())
+        ceiling = 2 * shared / (len(source_title) + len(title))
+        if source_author and author:
+            ceiling = ceiling * _TITLE_WEIGHT + _AUTHOR_WEIGHT
+        if self._extract_title_numbers(source_title) != self._extract_title_numbers(title):
+            ceiling -= _SERIES_NUMBER_PENALTY
+        return max(0.0, ceiling) + priority + 1e-12 >= _MIN_CANDIDATE_SCORE
 
     def _compute_match_score(
         self, source_title: str, source_author: str, candidate_title: str, candidate_author: str
@@ -450,19 +481,24 @@ class SuggestionService:
         source_media_format: str | None = None,
     ) -> list[dict]:
         ranked = []
+        normalized_source_title = self._normalize_title(source_title)
+        normalized_source_author = self._normalize_author(source_author)
         for candidate in candidates:
             candidate_format = candidate.get("media_format")
             if source_media_format and (
                 candidate_format not in {"audiobook", "ebook"} or candidate_format == source_media_format
             ):
                 continue
-            score, evidence = self._compute_match_score(
-                source_title,
-                source_author,
-                candidate.get("title") or candidate.get("filename") or "",
-                candidate.get("author") or "",
-            )
-            score += self.SOURCE_PRIORITY.get(candidate.get("source_family", ""), 0.0)
+            title = candidate.get("title") or candidate.get("filename") or ""
+            author = candidate.get("author") or ""
+            priority = self.SOURCE_PRIORITY.get(candidate.get("source_family", ""), 0.0)
+            if not self._can_reach_candidate_cutoff(
+                normalized_source_title, normalized_source_author,
+                self._normalize_title(title), self._normalize_author(author), priority,
+            ):
+                continue
+            score, evidence = self._compute_match_score(source_title, source_author, title, author)
+            score += priority
             if score < _MIN_CANDIDATE_SCORE:
                 continue
 
@@ -645,6 +681,12 @@ class SuggestionService:
         except Exception as e:
             logger.warning(f"Cross-ebook suggestions check failed: {e}")
             errors.add("ebook sources")
+
+        if self.auto_link:
+            try:
+                self.auto_link()
+            except Exception as e:
+                logger.warning(f"Automatic linking failed: {e}")
         return errors
 
     def _detected_book_is_terminal(self, source_id: str, source: str = "abs") -> bool:
@@ -928,9 +970,7 @@ class SuggestionService:
                     pass
         return mapped
 
-    def _check_cross_ebook_suggestions(
-        self, errors: set[str] | None = None, abs_audiobooks: list[dict] | None = None
-    ):
+    def _check_cross_ebook_suggestions(self, errors: set[str] | None = None, abs_audiobooks: list[dict] | None = None):
         """Check for cross-ebook pairings (Storyteller<->Grimmory, Storyteller<->KoSync, KoSync<->Grimmory)."""
         all_books = self.database_service.get_all_books()
         mapped_st_uuids = {b.storyteller_uuid for b in all_books if b.storyteller_uuid}
@@ -940,7 +980,7 @@ class SuggestionService:
         # Build title-dedup index from existing suggestions to avoid duplicating ABS suggestions
         existing_titles = set()
         for s in self.database_service.get_all_actionable_suggestions():
-            if s.title:
+            if s.title and s.source not in {"libby_loan", "libby_hold"}:
                 existing_titles.add(self._normalize_title(s.title))
 
         ebook_candidates = self._build_ebook_source_candidates(errors)

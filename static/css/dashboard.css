@@ -1,26 +1,17 @@
 /* PageKeeper - Dashboard (index.html) specific styles */
 
-/* Sort direction toggle */
-.sort-direction {
-  font-size: 20px;
-  margin-left: 8px;
-  color: var(--color-primary-hover);
-  cursor: pointer;
-  -webkit-user-select: none;
-  user-select: none;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  transition: all var(--transition-bounce);
-  background: var(--color-surface);
+.dashboard-controls {
+  flex-wrap: wrap;
 }
 
-.sort-direction:hover {
-  background: var(--color-primary-light);
-  color: var(--color-text);
-  transform: scale(1.1);
+.dashboard-controls .control-group {
+  min-width: 0;
 }
 
-/* Dashboard search */
+.dashboard-controls .control-group :is(input, select) {
+  min-width: 0;
+}
+
 #dashboard-search {
   padding: 8px 16px;
   width: 250px;

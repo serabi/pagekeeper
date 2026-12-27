@@ -120,7 +120,7 @@ You should see the PageKeeper dashboard.
 2. Select an audiobook, ebook, or both depending on your setup
 3. Click **"Create Mapping"**
 
-That's it! Your mapping is saved and will appear on the dashboard immediately. The background sync picks it up within a few minutes (every 5 minutes by default, configurable in Settings). For audiobook+ebook linked books, an alignment step runs automatically first — either via Storyteller (if configured and selected) or local Whisper transcription. You can check progress in the container logs.
+That's it! Your mapping is saved and will appear on the dashboard immediately. The background sync picks it up within a few minutes (every 5 minutes by default, configurable in Settings). For audiobook+ebook linked books, an alignment step runs automatically first — either via Storyteller (if configured and selected) or local Whisper transcription. Follow progress on the dashboard book card. If transcription stops, open the card menu and choose **Retry Transcription**.
 
 ---
 

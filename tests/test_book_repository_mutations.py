@@ -33,9 +33,7 @@ def _save_book(db_service, abs_id="book-1", title="Title", author="Author"):
 
 
 def _save_job(db_service, book, last_attempt, **kwargs):
-    return db_service.save_job(
-        Job(abs_id=book.abs_id, book_id=book.id, last_attempt=last_attempt, **kwargs)
-    )
+    return db_service.save_job(Job(abs_id=book.abs_id, book_id=book.id, last_attempt=last_attempt, **kwargs))
 
 
 # ── update_book_metadata_overrides ──
@@ -58,9 +56,7 @@ def test_updates_title_and_author_overrides_independently(db_service):
 
 def test_unset_preserves_existing_override(db_service):
     book = _save_book(db_service)
-    db_service.update_book_metadata_overrides(
-        book.id, title_override="Keep Title", author_override="Keep Author"
-    )
+    db_service.update_book_metadata_overrides(book.id, title_override="Keep Title", author_override="Keep Author")
 
     updated = db_service.update_book_metadata_overrides(book.id, author_override="Changed Author")
 
@@ -199,3 +195,22 @@ def test_returned_job_is_detached_and_usable(db_service):
 
     assert updated.book_id == book.id
     assert updated.progress == 0.6
+
+
+# ── delete_book ──
+
+
+def test_delete_book_unlinks_libby_loan_and_requeues_review(db_service):
+    from src.db.models import LibbyLoan, PendingSuggestion
+
+    book = _save_book(db_service)
+    with db_service.get_session() as session:
+        session.add(LibbyLoan(psn_key="card-title", book_id=book.id, journalled_seconds=60))
+        session.add(PendingSuggestion(source="libby_loan", source_id="card-title", title="Title", status="matched"))
+
+    assert db_service.delete_book(book.id)
+
+    with db_service.get_session() as session:
+        loan = session.get(LibbyLoan, "card-title")
+        assert (loan.book_id, loan.journalled_seconds) == (None, None)
+        assert session.query(PendingSuggestion).filter_by(source_id="card-title").one().status == "pending"

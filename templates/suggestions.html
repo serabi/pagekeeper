@@ -40,6 +40,16 @@
         {% else %}
         <a class="btn btn-primary" href="{{ pairing.find_companion_url }}" aria-label="Find companion for {{ pairing.title }} from {{ pairing.source_summary }}">Find companion</a>
         {% endif %}
+        {% if not (pairing.source == 'grimmory' and pairing.media_format == 'audiobook') %}
+        <form method="POST" action="/match" class="pairing-solo-form">
+            <input type="hidden" name="action" value="track_solo">
+            <input type="hidden" name="detected_id" value="{{ pairing.id }}">
+            <input type="hidden" name="detected_source" value="{{ pairing.source }}">
+            <input type="hidden" name="detected_source_id" value="{{ pairing.source_id }}">
+            <button class="btn btn-secondary" type="submit"
+                aria-label="Track {{ pairing.title }} as {{ pairing.format|lower }} only, without a companion">Track as {{ pairing.format|lower }}</button>
+        </form>
+        {% endif %}
         <button class="btn btn-secondary pairing-dismiss" type="button" aria-label="Dismiss {{ pairing.title }} from {{ pairing.source_summary }}">Dismiss</button>
     </div>
 </article>
@@ -49,7 +59,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <title>{{ title_prefix }}{{ 'Library Suggestions' if library_view else 'Currently Reading' }} - PageKeeper</title>
+    <title>{{ title_prefix }}{{ 'Library Suggestions' if library_view else 'Reading Activity' }} - PageKeeper</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" type="image/png" href="/static/icon.png">
     <link rel="apple-touch-icon" href="/static/icon.png">
@@ -69,14 +79,14 @@
         <header class="pairings-header">
             <div>
                 <p class="sg-page-kicker">Reading activity</p>
-                <h1 class="sg-page-title">Currently Reading</h1>
-                <p class="sg-page-description">Link books already in progress with their audiobook or ebook companion.</p>
+                <h1 class="sg-page-title">Reading Activity</h1>
+                <p class="sg-page-description">Books detected in progress across your sources. Link a companion, or track one on its own.</p>
             </div>
             <div class="pairings-header-actions">
                 <button type="button" class="btn btn-secondary" id="rescan-btn">Rescan sources</button>
                 <details class="pairings-advanced">
                     <summary>Advanced</summary>
-                    <nav aria-label="Advanced Currently Reading tools">
+                    <nav aria-label="Advanced Reading Activity tools">
                         <a href="/suggestions?view=library">Library suggestions</a>
                         <a href="/batch-match">Batch matching</a>
                     </nav>
@@ -84,19 +94,78 @@
             </div>
         </header>
         <p class="pairings-status" id="rescan-status" role="status" aria-live="polite"></p>
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-messages mb-16">
+            {% for category, msg in messages %}
+            <div class="flash flash-{{ category }} flash-msg-container" role="status">{{ msg }}</div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% endwith %}
+
+        {% if libby_items %}
+        <section aria-labelledby="libby-inbox-heading">
+            <h2 id="libby-inbox-heading">Libby loans and holds</h2>
+            <ul>
+                {% for id, source, title, author, linked_id in libby_items %}
+                {% set item_title = title or ("Untitled hold" if source == 'libby_hold' else "Untitled loan") %}
+                {% set item_name = item_title ~ (" by " ~ author if author else "") %}
+                <li>
+                    <strong>{{ item_title }}</strong>{% if author %} · {{ author }}{% endif %}
+                    <form action="{{ url_for('matching.review_libby_suggestion', suggestion_id=id) }}" method="post">
+                        {% if request.args.get('unlinked') == '1' %}<input type="hidden" name="unlinked" value="1">{% endif %}
+                        {% if source == 'libby_hold' %}
+                        <button class="btn" name="action" value="add" aria-label="Add to Want to Read ({{ item_name }})">Add to Want to Read</button>
+                        <button type="button" class="btn" value="dismiss_hold" data-libby-confirm aria-label="Dismiss {{ item_name }}">Dismiss</button>
+                        {% else %}
+                        {% if libby_books %}
+                        <label for="libby-book-{{ id }}">PageKeeper book for {{ title or "this loan" }}</label>
+                        <select id="libby-book-{{ id }}" name="book_id">
+                            <option value="">Choose a book</option>
+                            {% for book_id, name in libby_books.items() %}
+                            <option value="{{ book_id }}" {% if book_id == linked_id %}selected{% endif %}>{{ name }}</option>
+                            {% endfor %}
+                        </select>
+                        {% set match_label = "Change match" if linked_id else "Match book" %}
+                        <button class="btn" name="action" value="match" aria-label="{{ match_label }} for {{ item_name }}">{{ match_label }}</button>
+                        {% endif %}
+                        {% set unlink_label = "Remove match" if linked_id else "Leave unlinked" %}
+                        <button type="button" class="btn" value="unlink" data-libby-confirm aria-label="{{ unlink_label }} for {{ item_name }}">{{ unlink_label }}</button>
+                        {% endif %}
+                    </form>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endif %}
+
+        {% if auto_linked %}
+        <section aria-labelledby="auto-linked-heading">
+            <h2 id="auto-linked-heading">Linked automatically</h2>
+            <ul class="pairing-list auto-linked-list">
+                {% for book in auto_linked %}
+                <li>
+                    <span><strong>{{ book.title }}</strong>{% if book.author %}<br>{{ book.author }}{% endif %}</span>
+                    <button type="button" class="btn btn-secondary" data-undo-link="{{ url_for('books.delete_mapping', book_ref=book.id) }}" aria-label="Undo link for {{ book.title }}">Undo</button>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endif %}
 
         {% if pairing_count %}
-            <section aria-label="Currently Reading books">
+            <section aria-label="Books detected in progress">
                 <div class="pairing-list">{% for pairing in pairings %}{{ pairing_card(pairing) }}{% endfor %}</div>
             </section>
         {% else %}
         <section class="pairings-empty" aria-labelledby="empty-heading">
             {% if has_detected_history %}
             <h2 id="empty-heading">All caught up</h2>
-            <p>Every detected Currently Reading book has been resolved or dismissed.</p>
+            <p>Everything detected in your reading sources has been resolved or dismissed.</p>
             {% elif not progress_sources_configured %}
             <h2 id="empty-heading">Connect a reading source</h2>
-            <p>No progress-capable sources are configured. Connect Audiobookshelf, KoSync, Storyteller, or Grimmory in <a href="/settings">Settings</a>.</p>
+            <p>No progress-capable sources are configured. Connect Audiobookshelf, KoSync, Storyteller, Grimmory, or Libby in <a href="/settings">Settings</a>.</p>
             {% else %}
             <h2 id="empty-heading">Nothing found yet</h2>
             <p>Your reading sources are configured, but PageKeeper has not found any unresolved books in progress.</p>
@@ -107,7 +176,7 @@
     {% else %}
     <main id="main" class="container suggestions-shell">
         <nav class="pairings-library-nav" aria-label="Matching views">
-            <a href="/suggestions">Currently Reading</a>
+            <a href="/suggestions">Reading Activity</a>
             <a href="/batch-match">Batch matching</a>
         </nav>
         <div class="sg-page-header">
