@@ -3,6 +3,7 @@ import os
 
 # Adjust path to import src
 import sys
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -502,6 +503,33 @@ def test_refresh_prunes_removed_alternative_without_removing_primary_ebook(grimm
     assert grimmory_client.find_audiobook_by_source_id("default:10:42", allow_refresh=False) is None
     reconciled = mock_db.reconcile_grimmory_books.call_args.args[1]
     assert [(book.remote_book_id, book.remote_file_id) for book in reconciled] == [("10", "41")]
+
+
+@pytest.mark.parametrize(
+    "book_type, read",
+    [
+        ("EPUB", lambda client: client.get_progress("book.file")[0]),
+        ("EPUB", lambda client: client.extract_progress(client.get_all_books()[0])[0]),
+        ("AUDIOBOOK", lambda client: client.get_audiobook_progress("default:10:41")[0]),
+    ],
+    ids=["ebook", "whole library", "audiobook"],
+)
+def test_progress_made_on_the_server_is_seen_within_minutes(grimmory_client, book_type, read):
+    progress_key = f"{book_type.lower()}Progress"
+    detail = {
+        "id": 10,
+        "primaryFile": {"id": 41, "fileName": "book.file", "bookType": book_type},
+        "metadata": {"title": "Book"},
+        progress_key: {"percentage": 10},
+    }
+    grimmory_client._reset_book_caches()
+    grimmory_client._process_book_detail(detail)
+    grimmory_client._cache_timestamp = time.time() - 120
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"content": [{**detail, progress_key: {"percentage": 60}}]}
+    grimmory_client._make_request = MagicMock(return_value=response)
+
+    assert read(grimmory_client) == pytest.approx(0.6)
 
 
 def test_reload_retains_duplicate_filenames_by_remote_identity(mock_db):
