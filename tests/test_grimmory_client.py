@@ -11,7 +11,8 @@ import pytest
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.api.grimmory_client import GrimmoryClient, GrimmoryClientGroup
-from src.db.models import GrimmoryBook
+from src.db.models import Book, GrimmoryBook, State
+from src.sync_clients.grimmory_sync_client import GrimmorySyncClient
 
 
 @pytest.fixture
@@ -530,6 +531,15 @@ def test_progress_made_on_the_server_is_seen_within_minutes(grimmory_client, boo
     grimmory_client._make_request = MagicMock(return_value=response)
 
     assert read(grimmory_client) == pytest.approx(0.6)
+
+
+def test_position_rounded_by_the_server_is_not_a_change(grimmory_client):
+    sync_client = GrimmorySyncClient(grimmory_client, None)
+    library = {"book.epub": {"epubProgress": {"percentage": 7.8}}}
+
+    state = sync_client.get_service_state(Book(ebook_filename="book.epub"), State(percentage=0.078401), "", library)
+
+    assert state.delta == 0
 
 
 def test_reload_retains_duplicate_filenames_by_remote_identity(mock_db):
