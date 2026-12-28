@@ -94,3 +94,16 @@ def test_get_time_for_text(service, mock_db):
     # Test Interpolation (50 chars -> 5.0s)
     ts = service.get_time_for_text(42, char_offset_hint=50)
     assert ts == 5.0
+
+
+def test_a_stray_match_far_ahead_does_not_displace_the_true_ones():
+    # The narrator repeats a passage from word 40 near the end, and misreads it the first time.
+    words = [f"word{i}" for i in range(400)]
+    spoken = [f"misheard{i}" if 40 <= i < 60 else w for i, w in enumerate(words)] + words[40:60]
+    segments = [{"start": float(i), "end": float(i + 1), "text": w} for i, w in enumerate(spoken)]
+    text = " ".join(words)
+
+    points = AlignmentService(None, Polisher())._generate_alignment_map(segments, text)
+
+    times = {p["char"]: p["ts"] for p in points}
+    assert times[text.index("word200 ")] == 200.0
