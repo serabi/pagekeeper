@@ -339,7 +339,8 @@ class SyncManager:
             # For cross-format sync (audiobook vs ebook), use normalized timestamps
             normalized_positions = self._normalize_for_cross_format_comparison(book, config)
 
-            if not clients_with_delta and self._positions_match(normalized_positions, vals, config, book):
+            moved = clients_with_delta or any(0 < config[k].delta >= config[k].threshold for k in vals)
+            if not moved and self._positions_match(normalized_positions, vals, config, book):
                 logger.debug(f"'{abs_id}' '{title_snip}' Audiobook and ebook are at the same place, nothing to sync")
                 return None, None
 
