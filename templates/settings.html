@@ -110,15 +110,6 @@
                     </svg>
                     Hardcover
                         </button>
-
-                        <button type="button" class="sidebar-tab" role="tab" id="tab-libby" aria-selected="false" aria-controls="panel-libby" onclick="switchTab('libby')" data-tab="libby">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
-                        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
-                        <circle cx="12" cy="10" r="2.5"/>
-                    </svg>
-                    Libby
-                        </button>
                     </div>
 
                     <div class="settings-nav-group">
@@ -636,55 +627,6 @@
                                 images for ebook-only books without other cover sources.
                             </div>
 
-                        </div>
-                    </div>
-                </div>
-
-                <!-- ─── Libby ─── -->
-                <div class="tab-panel" id="panel-libby" role="tabpanel" aria-labelledby="tab-libby" aria-hidden="true" hidden>
-                    <div class="panel-header">
-                        <h2>Libby</h2>
-                        <p>Sync reading progress from your Libby (OverDrive) loans, for both ebooks and audiobooks.</p>
-                    </div>
-
-                    <div class="sub-section">
-                        <div class="sub-section-body">
-                            <div class="form-group full-width">
-                                <label for="libby_setup_code">Libby setup code</label>
-                                <input type="text" id="libby_setup_code" inputmode="numeric" maxlength="8"
-                                    autocomplete="off" aria-describedby="libby_code_help">
-                                <p id="libby_code_help" class="help-text">In Libby, open Copy To Another Device and enter the eight-digit Sonos setup code here. This imports your current loans and offers holds for review.</p>
-                                <div class="input-row">
-                                    <button type="button" class="btn btn-primary" id="libby_connect_button" onclick="libbyConnect(this)">Connect shelf</button>
-                                    <button type="button" class="btn" onclick="libbyRequest(this, '/api/libby/status')">Refresh shelf</button>
-                                </div>
-                            </div>
-                            <div class="input-row full-width">
-                                <a href="{{ url_for('matching.suggestions') }}">Review loans and holds</a>
-                                <a href="{{ url_for('matching.suggestions', unlinked='1') }}">Review previously unlinked loans</a>
-                            </div>
-
-                            <details class="full-width">
-                                <summary>Optional reading progress access</summary>
-                                <p>PageKeeper reads ebook and audiobook percentages and can send them to compatible configured services. It never writes reading positions to Libby.</p>
-                                <div class="form-group">
-                                    <label for="libby_identity_token">Browser access token</label>
-                                    <input type="password" id="libby_identity_token" autocomplete="off" aria-describedby="libby_token_help">
-                                    <p id="libby_token_help" class="help-text">Copy the <code>dewey:sentry.identity</code> value from local storage in your signed-in libbyapp.com browser. Keep this token private.</p>
-                                    <div class="input-row">
-                                        <button type="button" class="btn" id="libby_token_button" onclick="libbyConnectToken(this)">Save browser access</button>
-                                        <button type="button" class="btn" onclick="libbyRemovePositions(this)">Remove browser access</button>
-                                    </div>
-                                </div>
-                            </details>
-                            <div class="help-text full-width" id="libby_connect_result" role="status" aria-live="polite" aria-atomic="true"></div>
-                            <div class="form-group">
-                                <label for="libby_poll_mins">Poll interval in minutes</label>
-                                <input id="libby_poll_mins" type="number" name="LIBBY_POLL_MINS" min="10" value="{{ get_val('LIBBY_POLL_MINS', '60') }}">
-                            </div>
-                            <div class="input-row full-width">
-                                <button type="button" class="btn btn-danger" onclick="libbyDisconnect(this)">Disconnect Libby</button>
-                            </div>
                         </div>
                     </div>
                 </div>

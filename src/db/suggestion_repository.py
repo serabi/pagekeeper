@@ -181,10 +181,7 @@ class SuggestionRepository(BaseRepository):
         with self.get_session() as session:
             updated = (
                 session.query(PendingSuggestion)
-                .filter(
-                    PendingSuggestion.status == "dismissed",
-                    PendingSuggestion.source.not_in(("libby_loan", "libby_hold")),
-                )
+                .filter(PendingSuggestion.status == "dismissed")
                 .update({"status": "hidden"}, synchronize_session=False)
             )
             return updated

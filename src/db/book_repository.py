@@ -18,8 +18,6 @@ from .models import (
     HardcoverSyncLog,
     Job,
     KosyncDocument,
-    LibbyLoan,
-    PendingSuggestion,
     ReadingJournal,
     State,
     StorytellerSubmission,
@@ -277,15 +275,6 @@ class BookRepository(BaseRepository):
             session.query(KosyncDocument).filter(KosyncDocument.linked_book_id == book_id).update(
                 {KosyncDocument.linked_abs_id: None, KosyncDocument.linked_book_id: None}
             )
-            linked_loans = session.query(LibbyLoan.psn_key).filter(LibbyLoan.book_id == book_id)
-            session.query(PendingSuggestion).filter(
-                PendingSuggestion.source == "libby_loan",
-                PendingSuggestion.source_id.in_(linked_loans),
-                PendingSuggestion.status == "matched",
-            ).update({"status": "pending"}, synchronize_session=False)
-            session.query(LibbyLoan).filter(LibbyLoan.book_id == book_id).update(
-                {LibbyLoan.book_id: None, LibbyLoan.journalled_seconds: None}, synchronize_session=False
-            )
             session.query(DetectedBook).filter(DetectedBook.auto_linked_book_id == book_id).update(
                 {DetectedBook.auto_linked_book_id: 0, DetectedBook.status: "detected"}, synchronize_session=False
             )
@@ -413,7 +402,6 @@ class BookRepository(BaseRepository):
                         synchronize_session=False,
                     )
 
-                    session.query(LibbyLoan).filter_by(book_id=target_book_id).update({"book_id": canonical_book_id})
                     session.delete(target_book)
                     session.flush()
 

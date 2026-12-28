@@ -16,8 +16,6 @@ class SyncManagerStartup:
 
     def run(self):
         for client_name, client in (self.sync_clients or {}).items():
-            if client_name == "Libby" and not client.is_configured():
-                continue
             first_err = RuntimeError("check_connection() returned False")
             try:
                 if client.check_connection():
