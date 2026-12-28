@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, session, url_for
 from markupsafe import Markup
 
 from src.blueprints.helpers import (
@@ -17,7 +17,6 @@ from src.blueprints.helpers import (
     any_grimmory_configured,
     attempt_hardcover_automatch,
     audiobook_matches_search,
-    dashboard_origin_allowed,
     find_in_grimmory,
     get_abs_service,
     get_audiobook_author,
@@ -1043,30 +1042,6 @@ def _post_pairing_review(container, manager, database_service, review):
     return redirect(url_for("matching.suggestions"))
 
 
-@matching_bp.route("/suggestions/libby/<int:suggestion_id>", methods=["POST"])
-def review_libby_suggestion(suggestion_id):
-    if not dashboard_origin_allowed():
-        abort(403)
-    service = get_container().libby_service()
-    action = request.form.get("action")
-    if action == "add":
-        updated = service.merge_tbr_items([suggestion_id])
-    elif action == "dismiss_hold":
-        updated = service.dismiss_tbr_items([suggestion_id])
-    elif action == "unlink":
-        updated = service.review_loan(suggestion_id, None)
-    elif action == "match":
-        book_id = request.form.get("book_id", type=int)
-        updated = book_id is not None and service.review_loan(suggestion_id, book_id)
-    else:
-        updated = False
-    if not updated:
-        flash("That Libby item could not be updated. Refresh the inbox and try again.", "error")
-    if request.form.get("unlinked") == "1":
-        return redirect(url_for("matching.suggestions", unlinked="1"))
-    return redirect(url_for("matching.suggestions"))
-
-
 def _post_track_solo(container, manager, database_service):
     values = request.form
     source = (values.get("detected_source") or "").strip()
@@ -1139,24 +1114,18 @@ def suggestions():
         pairings = _group_detected_pairings(active_detected)
         auto_linked = database_service.get_auto_linked_books()
         total_detected = database_service.get_detected_book_count()
-        libby_items, libby_books = [], {}
-        libby_configured = hasattr(container, "libby_client") and container.libby_client().is_configured() is True
-        if libby_configured:
-            libby_items, libby_books = container.libby_service().review_items(include_unlinked=request.args.get("unlinked") == "1")
         return render_template(
             "suggestions.html",
             library_view=False,
-            libby_items=libby_items,
-            libby_books=libby_books,
             auto_linked=auto_linked if isinstance(auto_linked, list) else [],
             pairings=pairings,
             pairing_count=len(pairings),
             has_detected_history=isinstance(total_detected, int) and total_detected > 0,
-            progress_sources_configured=libby_configured or _progress_sources_configured(container),
+            progress_sources_configured=_progress_sources_configured(container),
         )
 
     raw_suggestions = database_service.get_all_actionable_suggestions()
-    suggestions_list = [serialize_suggestion(s) for s in raw_suggestions if s.source not in {"libby_loan", "libby_hold"} and s.matches]
+    suggestions_list = [serialize_suggestion(s) for s in raw_suggestions if s.matches]
     visible_count = sum(1 for s in suggestions_list if not s.get("hidden"))
     hidden_count = sum(1 for s in suggestions_list if s.get("hidden"))
     suggestions_enabled = current_app.config.get("SUGGESTIONS_ENABLED", False)

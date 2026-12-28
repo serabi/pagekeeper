@@ -115,12 +115,6 @@ class MockContainer:
         self.mock_bookfusion_client.is_configured.return_value = False
         self.mock_bookfusion_client.highlights_api_key = ""
         self.mock_bookfusion_client.upload_api_key = ""
-        self.mock_libby_client = Mock()
-        self.mock_libby_client.is_configured.return_value = False
-        self.mock_libby_client.identity_token = None
-        self.mock_libby_sync_client = Mock()
-        self.mock_libby_sync_client.is_configured.return_value = False
-        self.mock_libby_service = Mock()
 
         # ── Services ──
         self.mock_abs_service = MockABSService()
@@ -178,15 +172,6 @@ class MockContainer:
 
     def hardcover_client(self):
         return self.mock_hardcover_client
-
-    def libby_client(self):
-        return self.mock_libby_client
-
-    def libby_sync_client(self):
-        return self.mock_libby_sync_client
-
-    def libby_service(self):
-        return self.mock_libby_service
 
     def hardcover_service(self):
         return self.mock_hardcover_service
