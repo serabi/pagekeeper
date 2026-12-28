@@ -94,3 +94,32 @@ def test_get_time_for_text(service, mock_db):
     # Test Interpolation (50 chars -> 5.0s)
     ts = service.get_time_for_text(42, char_offset_hint=50)
     assert ts == 5.0
+
+
+def test_a_stray_match_far_ahead_does_not_displace_the_true_ones():
+    # The narrator repeats a passage from word 40 near the end, and misreads it the first time.
+    words = [f"word{i}" for i in range(400)]
+    spoken = [f"misheard{i}" if 40 <= i < 60 else w for i, w in enumerate(words)] + words[40:60]
+    segments = [{"start": float(i), "end": float(i + 1), "text": w} for i, w in enumerate(spoken)]
+    text = " ".join(words)
+
+    points = AlignmentService(None, Polisher())._generate_alignment_map(segments, text)
+
+    times = {p["char"]: p["ts"] for p in points}
+    assert times.get(text.index("word200 ")) == 200.0
+
+
+def test_a_quote_printed_after_the_ending_does_not_displace_the_ending():
+    opening, quote, ending = (
+        [f"{name}{i}" for i in range(n)] for name, n in (("open", 40), ("quote", 12), ("end", 12))
+    )
+    unmatched = [f"misheard{i}" for i in range(100)]
+    segments = [
+        {"start": float(i), "end": float(i + 1), "text": w} for i, w in enumerate(opening + quote + unmatched + ending)
+    ]
+    text = " ".join(opening + ending + quote)
+
+    points = AlignmentService(None, Polisher())._generate_alignment_map(segments, text)
+
+    times = {p["char"]: p["ts"] for p in points}
+    assert times.get(text.index("end0 ")) == 152.0
