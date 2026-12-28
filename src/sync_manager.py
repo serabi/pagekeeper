@@ -282,6 +282,16 @@ class SyncManager:
 
         return False
 
+    @staticmethod
+    def _positions_match(normalized_positions, vals, config, book):
+        """True when every reader is at the same spot in the audio, give or take percentage rounding."""
+        if "ABS" not in config or not normalized_positions or not book.duration:
+            return False
+        positions = [ts for name, ts in normalized_positions.items() if name in vals]
+        if len(positions) != len(vals):
+            return False
+        return max(positions) - min(positions) <= max(60, book.duration * 0.001)
+
     def _determine_leader(self, config, book, abs_id, title_snip):
         """
         Determines which client should be the leader based on:
@@ -328,6 +338,11 @@ class SyncManager:
 
             # For cross-format sync (audiobook vs ebook), use normalized timestamps
             normalized_positions = self._normalize_for_cross_format_comparison(book, config)
+
+            moved = clients_with_delta or any(0 < config[k].delta >= config[k].threshold for k in vals)
+            if not moved and self._positions_match(normalized_positions, vals, config, book):
+                logger.debug(f"'{abs_id}' '{title_snip}' Audiobook and ebook are at the same place, nothing to sync")
+                return None, None
 
             if normalized_positions and len(normalized_positions) > 1:
                 # Filter normalized positions to only include candidates
