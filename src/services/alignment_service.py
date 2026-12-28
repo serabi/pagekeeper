@@ -7,6 +7,7 @@ cross-format position normalization, and storing results in the database.
 import json
 import logging
 import re
+from bisect import bisect_left
 from contextlib import nullcontext
 from datetime import UTC, datetime
 
@@ -153,6 +154,22 @@ def normalize_for_cross_format_comparison(book, config, sync_clients, ebook_pars
     if len(normalized) > 1:
         return normalized
     return None
+
+
+def _longest_in_order(anchors: list[dict]) -> list[dict]:
+    """Longest run of anchors where text and time both move forward, so a stray match cannot displace true ones."""
+    ends, tails, previous = [], [], {}
+    anchors = sorted(anchors, key=lambda a: a["char"])
+    for i, anchor in enumerate(anchors):
+        length = bisect_left(ends, anchor["ts"])
+        previous[i] = tails[length - 1] if length else None
+        ends[length : length + 1] = [anchor["ts"]]
+        tails[length : length + 1] = [i]
+    run, i = [], tails[-1] if tails else None
+    while i is not None:
+        run.append(anchors[i])
+        i = previous[i]
+    return run[::-1]
 
 
 class AlignmentService:
@@ -506,16 +523,7 @@ class AlignmentService:
         # 3. PASS 1: Global Search (N=12)
         anchors = _find_anchors(transcript_words, book_words, n_size=12)
 
-        # Sort by character position
-        anchors.sort(key=lambda x: x["char"])
-
-        # Filter Monotonic (Global)
-        valid_anchors = []
-        if anchors:
-            valid_anchors.append(anchors[0])
-            for a in anchors[1:]:
-                if a["ts"] > valid_anchors[-1]["ts"]:
-                    valid_anchors.append(a)
+        valid_anchors = _longest_in_order(anchors)
 
         # 4. PASS 2: Backfill Start (N=6) "Work Backwards"
         # If the first anchor is significantly into the book, try to recover the intro.
@@ -534,14 +542,7 @@ class AlignmentService:
                 # Lower N is risky globally, but safe in this small constrained window
                 early_anchors = _find_anchors(t_slice, b_slice, n_size=6)
 
-                # Filter Early Anchors (Must be monotonic with themselves)
-                early_anchors.sort(key=lambda x: x["char"])
-                valid_early = []
-                if early_anchors:
-                    valid_early.append(early_anchors[0])
-                    for a in early_anchors[1:]:
-                        if a["ts"] > valid_early[-1]["ts"]:
-                            valid_early.append(a)
+                valid_early = _longest_in_order(early_anchors)
 
                 if valid_early:
                     logger.info(f"   Backfill success: Recovered {len(valid_early)} early anchors.")
