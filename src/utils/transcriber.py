@@ -291,6 +291,13 @@ class AudioTranscriber:
                     process.kill()
         check_current()
 
+    def _decode_source(self, source, output, check_current):
+        # FFmpeg skips frames it cannot decode (common in xHE-AAC). Fill them with silence so times stay true.
+        self._run_ffmpeg(
+            ["-i", str(source), "-af", "aresample=async=1:first_pts=0", *self.PCM, "-rf64", "auto", str(output)],
+            check_current, timeout=3600,
+        )
+
     def _plan(self, duration):
         # The last chunk takes any sub-second remainder; FFmpeg rejects a near-empty cut.
         count = max(1, math.ceil((duration - 1) / self.CHUNK_SECONDS))
@@ -377,8 +384,7 @@ class AudioTranscriber:
                     # Compressed sources can misreport their length and seek inexactly, so decode once.
                     staging = directory / "decoding.wav"
                     try:
-                        self._run_ffmpeg(["-i", str(download), *self.PCM, "-rf64", "auto", str(staging)],
-                                         check_current, timeout=3600)
+                        self._decode_source(download, staging, check_current)
                         staging.replace(source)
                     except (OSError, subprocess.SubprocessError) as exc:
                         logger.warning("Audio part %s decode failed (%s)", index + 1, sanitize_exception(exc))

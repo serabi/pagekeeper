@@ -136,6 +136,20 @@ def test_chunks_follow_decoded_length_not_estimate(audio_pipeline, monkeypatch, 
     assert sum(heard) == pytest.approx(12, abs=0.1)
 
 
+def test_audio_missing_from_the_source_does_not_shift_later_times(tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg is required to decode audio")
+    source = tmp_path / "gap.mka"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=6", "-af", "aselect='not(between(t,2,4))'",
+         "-c:a", "pcm_s16le", str(source)],
+        check=True,
+    )
+    transcriber = AudioTranscriber(tmp_path, None, None)
+    transcriber._decode_source(source, tmp_path / "decoded.wav", lambda: None)
+    assert transcriber.get_audio_duration(tmp_path / "decoded.wav") == pytest.approx(6, abs=0.1)
+
+
 def test_tiny_tail_joins_last_chunk_and_saved_tail_is_replanned(audio_pipeline, monkeypatch):
     make_transcriber, _, provider, _ = audio_pipeline
     content = io.BytesIO()
