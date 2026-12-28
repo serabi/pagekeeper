@@ -12,7 +12,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 
 from src.api.kosync_auth import _is_private_ip
 from src.blueprints.helpers import dashboard_origin_allowed, get_container, get_database_service
-from src.utils.config_loader import PAIRING_ONLY_SETTINGS, load_settings, validate_timezone
+from src.utils.config_loader import load_settings, validate_timezone
 from src.utils.logging_utils import redact_log_secrets, sanitize_exception
 from src.utils.secret_settings import SECRET_SETTING_KEYS
 from src.version import APP_VERSION, get_update_status
@@ -66,7 +66,7 @@ BOOL_SETTING_KEYS = [
 TEXT_SETTING_KEYS = {
     "ABS_COLLECTION_NAME", "ABS_LIBRARY_IDS", "ABS_PROGRESS_OFFSET_SECONDS", "ABS_SOCKET_DEBOUNCE_SECONDS",
     "FUZZY_MATCH_THRESHOLD", "JOB_MAX_RETRIES", "JOB_RETRY_DELAY_MINS",
-    "KOSYNC_HASH_METHOD", "KOSYNC_SERVER_USER", "KOSYNC_USER", "LIBBY_POLL_MINS", "LOG_LEVEL", "SMIL_VALIDATION_THRESHOLD",
+    "KOSYNC_HASH_METHOD", "KOSYNC_SERVER_USER", "KOSYNC_USER", "LOG_LEVEL", "SMIL_VALIDATION_THRESHOLD",
     "STORYTELLER_ASSETS_DIR", "STORYTELLER_IMPORT_DETECT_TIMEOUT", "STORYTELLER_IMPORT_DIR",
     "STORYTELLER_POLL_MODE", "STORYTELLER_POLL_SECONDS", "STORYTELLER_USER",
     "SYNC_DELTA_ABS_SECONDS", "SYNC_DELTA_BETWEEN_CLIENTS_PERCENT", "SYNC_DELTA_KOSYNC_PERCENT",
@@ -78,7 +78,7 @@ TEXT_SETTING_KEYS = {
     for field in ("LABEL", "LIBRARY_ID", "POLL_MODE", "POLL_SECONDS", "SHELF_NAME", "USER")
 } | {
     f"{prefix}_HEADER_URL_MODE" for prefix in ("ABS", "STORYTELLER", "GRIMMORY", "GRIMMORY_2")
-} | URL_SETTING_KEYS | (SECRET_SETTING_KEYS - PAIRING_ONLY_SETTINGS)
+} | URL_SETTING_KEYS | SECRET_SETTING_KEYS
 
 CONNECTION_CREDENTIALS = {
     "ABS_SERVER": ("ABS_KEY",),
@@ -380,93 +380,6 @@ def get_secret(key):
     return jsonify({"value": value, "present": bool(value)})
 
 
-@settings_bp.route("/api/libby/connect", methods=["POST"])
-def libby_connect():
-    """Pair Libby. Body {"code": "NNNNNNNN"} pairs a sync-only chip;
-    {"token": "<jwt>"} pairs a full-access browser identity token."""
-    if not dashboard_admin_allowed():
-        return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
-    payload = request.get_json(silent=True)
-    if not isinstance(payload, dict):
-        return jsonify({"success": False, "detail": "Invalid Libby pairing request."}), 400
-    code = str(payload.get("code") or "").strip()
-    token = str(payload.get("token") or "").strip()
-    if not code and not token:
-        return jsonify({"success": False, "detail": "Provide a setup code or an identity token."}), 400
-    if code and token:
-        return jsonify({"success": False, "detail": "Provide either a setup code or a token, not both."}), 400
-
-    poller = get_container().libby_sync_client()
-    client = poller.libby_client
-
-    def pair():
-        return client.pair_with_setup_code(code) if code else client.pair_with_identity_token(token)
-
-    try:
-        result = poller.refresh_connection(pair)
-    except Exception as exc:
-        logger.warning("Libby pairing could not be saved (%s)", type(exc).__name__)
-        return jsonify({"success": False, "detail": "Could not save the connection. Try again."}), 503
-    if not result.get("success"):
-        return jsonify({"success": False, "detail": result.get("detail", "Pairing failed.")}), 400
-    return jsonify({"success": True, "detail": result.get("detail"), **_libby_status(poller)})
-
-
-def _libby_status(poller):
-    client = poller.libby_client
-    return {
-        **poller.status(),
-        "last_shelf_success": poller.last_shelf_success or client.db.get_setting("LIBBY_LAST_SHELF_SUCCESS"),
-        "last_position_success": poller.last_position_success or client.db.get_setting("LIBBY_LAST_POSITION_SUCCESS"),
-        "enabled": client.is_configured(),
-        "has_setup_code": bool(client.sync_token),
-        "has_browser_access": bool(client.identity_token),
-    }
-
-
-@settings_bp.route("/api/libby/status", methods=["GET", "POST"])
-def libby_status():
-    if not dashboard_admin_allowed():
-        return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
-    poller = get_container().libby_sync_client()
-    result = poller.refresh_shelf() if request.method == "POST" else {"success": True}
-    return jsonify({**result, **_libby_status(poller)})
-
-
-@settings_bp.route("/api/libby/positions/remove", methods=["POST"])
-def libby_remove_positions():
-    if not dashboard_admin_allowed():
-        return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
-    poller = get_container().libby_sync_client()
-
-    def remove():
-        poller.libby_client.remove_position_access()
-        return {"success": True}
-
-    poller.refresh_connection(remove)
-    return jsonify({"success": True, **_libby_status(poller)})
-
-
-@settings_bp.route("/api/libby/disconnect", methods=["POST"])
-def libby_disconnect():
-    if not dashboard_admin_allowed():
-        return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
-    poller = get_container().libby_sync_client()
-    client = poller.libby_client
-
-    def disconnect():
-        revoked = client.disconnect()
-        client.clear_credentials()
-        poller.loan_count = None
-        result = {"success": True}
-        if not revoked:
-            result["detail"] = "Disconnected from PageKeeper. Remove PageKeeper’s connection in Libby to revoke remote access."
-        return result
-
-    result = poller.refresh_connection(disconnect)
-    return jsonify({**result, **_libby_status(poller)})
-
-
 @settings_bp.route("/api/kosync/test", methods=["POST"])
 def test_kosync_connection():
     """Test connection to the configured KoSync server (legacy route)."""
@@ -487,7 +400,6 @@ def test_connection(service):
         "hardcover": _test_hardcover,
         "bookfusion": _test_bookfusion,
         "bookfusion_upload": _test_bookfusion_upload,
-        "libby": _test_libby,
     }
     tester = testers.get(service)
     if not tester:
@@ -660,15 +572,3 @@ def _test_bookfusion_upload() -> tuple[bool, str]:
     return client.check_upload_connection(
         api_key_override=_request_value("api_key", "BOOKFUSION_UPLOAD_API_KEY", secret=True)
     )
-
-
-def _test_libby() -> tuple[bool, str]:
-    poller = get_container().libby_sync_client()
-    client = poller.libby_client
-    if not client.active_sync_token:
-        return False, "Not paired — connect with a setup code first"
-    if poller.check_connection():
-        state = client.get_sync_state() or {}
-        cards = len(state.get("cards") or [])
-        return True, f"Connected ({cards} card(s))"
-    return False, "Shelf access check failed. Check your connection or pair with a fresh code."

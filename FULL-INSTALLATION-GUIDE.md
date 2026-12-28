@@ -17,7 +17,6 @@ This guide walks you through installing, configuring, and running PageKeeper fro
   - [Grimmory](#grimmory)
   - [Hardcover](#hardcover)
   - [BookFusion](#bookfusion)
-  - [Libby](#libby)
 - [5. Cross-Format Sync (Alignment)](#5-cross-format-sync-alignment)
   - [Ebook Sources](#ebook-sources)
   - [Whisper Transcription](#whisper-transcription)
@@ -253,14 +252,6 @@ Configure in **Settings > Hardcover**:
 | Field | Description |
 |---|---|
 | **API Token** | Your Hardcover API bearer token |
-
-### Libby
-
-1. In Libby, open **Copy To Another Device** and get the eight-digit Sonos setup code.
-2. In PageKeeper, open **Settings > Libby**, enter the code and choose **Connect shelf**. Use **Refresh shelf** to check the connection again.
-3. Open **Review loans and holds** to match a loan to the edition in your library or add a hold to Want to Read.
-
-To import reading percentages as well, expand **Optional reading progress access** and follow the browser token instructions. You can remove this access separately and keep your shelf connected. PageKeeper can share percentages with compatible configured services. Your reading position in Libby stays under your control. The first reading-time total for a matched loan establishes a baseline. PageKeeper journals additional time once at least five minutes have accumulated.
 
 ### BookFusion
 

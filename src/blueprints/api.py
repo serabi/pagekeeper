@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 api_bp = Blueprint("api", __name__)
 
-_VALID_SUGGESTION_SOURCES = ("abs", "kosync", "storyteller", "grimmory", "libby_loan", "libby_hold")
+_VALID_SUGGESTION_SOURCES = ("abs", "kosync", "storyteller", "grimmory")
 
 
 # ---------------- Detected Books ----------------
@@ -177,7 +177,7 @@ def api_status():
             pct_val = round(state.percentage * 100, 1) if state.percentage is not None else 0
 
             mapping["states"][client_name] = {
-                "timestamp": 0 if client_name == "libby" else state.timestamp or 0,
+                "timestamp": state.timestamp or 0,
                 "percentage": pct_val,
                 "xpath": getattr(state, "xpath", None),
                 "last_updated": state.last_updated,
@@ -233,7 +233,7 @@ def api_processing_status():
 def get_suggestions():
     database_service = get_database_service()
     suggestions = database_service.get_all_actionable_suggestions()
-    return jsonify([serialize_suggestion(s) for s in suggestions if s.source not in {"libby_loan", "libby_hold"} and s.matches])
+    return jsonify([serialize_suggestion(s) for s in suggestions if s.matches])
 
 
 @api_bp.route("/api/suggestions/rescan", methods=["POST"])

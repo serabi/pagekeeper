@@ -784,13 +784,6 @@ class HardcoverClient(JsonHttpClientBase):
                 id
                 started_at
                 finished_at
-                edition_id
-                progress_pages
-                progress_seconds
-                edition {
-                    pages
-                    audio_seconds
-                }
             }
         }
         """
@@ -809,7 +802,6 @@ class HardcoverClient(JsonHttpClientBase):
         audio_seconds: int = None,
         started_at: str = None,
         finished_at: str = None,
-        existing_read: dict | None = None,
     ) -> dict | None:
         """
         Update reading progress. Returns {"success": bool, "read_id": int} or None.
@@ -819,13 +811,11 @@ class HardcoverClient(JsonHttpClientBase):
 
         Optional started_at/finished_at (YYYY-MM-DD strings) override the default
         of using today's date when filling missing dates on the Hardcover read.
-        Pass existing_read to reuse a read the caller already looked up.
         """
         today = self._get_today_date()
         should_start = current_percentage > 0.02
 
-        if existing_read is None:
-            existing_read = self.get_latest_read(user_book_id)
+        existing_read = self.get_latest_read(user_book_id)
         if existing_read is None:
             return None
 

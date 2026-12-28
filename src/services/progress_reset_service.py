@@ -69,14 +69,13 @@ class ProgressResetService:
                 return {"book_id": requested_ref, "missing": True}
 
             now = time.time()
-            libby_marker = self._latest_libby_position(book)
             states = [
                 State(
                     abs_id=book.abs_id, book_id=book.id, client_name=name.lower(),
-                    percentage=0.0, timestamp=libby_marker if name == "Libby" else now, last_updated=now,
+                    percentage=0.0, timestamp=now, last_updated=now,
                 )
                 for name in self.sync_clients
-                if (name != "Libby" or libby_marker is not None) and (name != "ABS" or book.sync_mode != "ebook_only")
+                if name != "ABS" or book.sync_mode != "ebook_only"
             ]
             cleared = self.database_service.reset_book_reading_progress(
                 book.id, states, reprocess=self._needs_alignment_reprocess(book.id),
@@ -97,16 +96,6 @@ class ProgressResetService:
         finally:
             with self._pending_clears_lock:
                 self._pending_clears.discard(book_id)
-
-    def _latest_libby_position(self, book):
-        """Libby's newest known position, kept as a marker so only newer Libby progress restarts the book."""
-        seen = self.database_service.get_state(book.id, "libby")
-        libby = self.sync_clients.get("Libby")
-        positions = [
-            *((seen.percentage, seen.timestamp) if seen else ()),
-            libby.cached_pct(book) if libby else None,
-        ]
-        return max((p for p in positions if p is not None), default=None)
 
     def _delete_kosync_documents(self, book):
         """Delete KOSync document records for a book to prevent stale re-sync.
@@ -146,8 +135,6 @@ class ProgressResetService:
         locator = LocatorResult(percentage=0.0)
         request = UpdateProgressRequest(locator_result=locator, txt="", previous_location=None)
         for client_name, client in self.sync_clients.items():
-            if client_name == "Libby":
-                continue
             if client_name == "ABS" and book.sync_mode == "ebook_only":
                 logger.debug(f"'{book.title}' Ebook-only mode - skipping ABS progress reset")
                 continue

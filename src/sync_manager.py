@@ -11,7 +11,6 @@ from src.db.models import State
 from src.services.alignment_service import AlignmentService, normalize_for_cross_format_comparison
 from src.services.background_job_service import BackgroundJobService
 from src.services.cache_cleanup_service import CacheCleanupService
-from src.services.hardcover_service import LIBBY_PROGRESS_CEILING
 from src.services.library_service import LibraryService
 from src.services.migration_service import MigrationService
 from src.services.progress_reset_service import ProgressResetService
@@ -156,7 +155,7 @@ class SyncManager:
     def _setup_sync_clients(self, clients: dict[str, SyncClient]):
         self.sync_clients = {}
         for name, client in clients.items():
-            if name == "Libby" or client.is_configured():
+            if client.is_configured():
                 self.sync_clients[name] = client
                 logger.info(f"Sync client enabled: '{name}'")
             else:
@@ -476,32 +475,6 @@ class SyncManager:
                 continue
             status_machine.promote_not_started(book, pct, container=self.container, source_label="Discovery")
 
-    def _promote_libby_loans(self, libby_positions):
-        """Promote not_started books whose matched Libby loan shows real progress."""
-        with self._pending_clears_lock:
-            pending = set(self._pending_clears)
-        status_machine = StatusMachine(self.database_service)
-        promoted = []
-        for book in self.database_service.get_books_by_status("not_started"):
-            if book.id in pending:
-                continue
-            seen = self.database_service.get_state(book.id, "libby")
-            seen_pcts = [p for p in ((seen.percentage, seen.timestamp) if seen else ()) if p is not None]
-            state = self.sync_clients["Libby"].get_service_state(book, None, bulk_context=libby_positions)
-            if not state or state.current["pct"] <= max(seen_pcts, default=0):
-                continue
-            result = status_machine.promote_not_started(
-                book, state.current["pct"], container=self.container, source_label="Libby"
-            )
-            if result and result.get("success"):
-                if seen:
-                    self.database_service.save_state(State(
-                        abs_id=book.abs_id, book_id=book.id, client_name="libby",
-                        last_updated=time.time(), percentage=seen.percentage, timestamp=None,
-                    ))
-                promoted.append(book)
-        return promoted
-
     def _prepare_sync_books(self, target_book_id):
         """Fetch active books, pre-fetch bulk states, and trigger suggestions."""
         active_books = []
@@ -523,14 +496,11 @@ class SyncManager:
             for client_name, client in self.sync_clients.items():
                 try:
                     bulk_data = client.fetch_bulk_state()
-                    if bulk_data or client_name == "Libby":
-                        bulk_states_per_client[client_name] = bulk_data or {}
+                    if bulk_data:
+                        bulk_states_per_client[client_name] = bulk_data
                         logger.debug(f"Pre-fetched bulk state for {client_name}")
                 except Exception as e:
                     logger.warning(f"Failed to pre-fetch bulk state for {client_name}: {sanitize_exception(e)}")
-
-            if "Libby" in bulk_states_per_client:
-                active_books += self._promote_libby_loans(bulk_states_per_client["Libby"])
 
             # Check for suggestions (runs even with no active books)
             self.check_for_suggestions(bulk_states_per_client.get("ABS", {}), active_books)
@@ -562,7 +532,7 @@ class SyncManager:
             name: client for name, client in self.sync_clients.items() if sync_type in client.get_supported_sync_types()
         }
         if is_audio_only:
-            audio_only_clients = {"ABS", "Hardcover", "Libby"}
+            audio_only_clients = {"ABS", "Hardcover"}
             source_id = getattr(book, "grimmory_audio_source_id", None)
             source_parts = str(source_id).split(":") if source_id else []
             if len(source_parts) == 3:
@@ -583,14 +553,6 @@ class SyncManager:
         )
         if not config:
             return
-        libby_state = config.get("Libby")
-        if libby_state is not None:
-            self.database_service.save_state(State(
-                abs_id=abs_id, book_id=book.id, client_name="libby",
-                last_updated=time.time(), percentage=libby_state.current.get("pct"),
-                timestamp=libby_state.previous_pct,
-            ))
-
         # Check for ABS offline condition (only for audiobook mode)
         if not (hasattr(book, "sync_mode") and book.sync_mode == "ebook_only"):
             abs_state = config.get("ABS")
@@ -696,8 +658,6 @@ class SyncManager:
         leader, leader_pct = self._determine_leader(config, book, abs_id, title_snip)
         if not leader:
             return
-        if leader == "Libby":
-            leader_pct = min(leader_pct, LIBBY_PROGRESS_CEILING)
 
         # Ensure epub is available locally (download from Grimmory if needed)
         if book.ebook_filename and hasattr(self, "books_dir"):
@@ -731,20 +691,10 @@ class SyncManager:
         aligned = locator is not None
         locator = locator or LocatorResult(percentage=leader_pct)
 
-        # Libby is read-only and can lag behind other readers, so it may only move services forward.
-        known_pcts = {}
-        if leader == "Libby":
-            stored = self.database_service.get_states_for_book(book.id)
-            known_pcts = {state.client_name: state.percentage or 0 for state in stored}
-            known_pcts.update({name.lower(): state.current.get("pct") or 0 for name, state in config.items()})
-
-        def would_lower(client_name):
-            return known_pcts.get(client_name.lower(), 0) > leader_pct
-
         # Update all other clients and store results
         results: dict[str, SyncResult] = {}
         for client_name, client_state in config.items():
-            if client_name in (leader, "Libby") or would_lower(client_name):
+            if client_name == leader:
                 continue
             if client_name == "ABS" and hasattr(book, "sync_mode") and book.sync_mode == "ebook_only":
                 continue
@@ -752,9 +702,7 @@ class SyncManager:
             if client is None or (not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True):
                 continue
             try:
-                request = UpdateProgressRequest(
-                    locator, txt, previous_location=client_state.previous_pct, from_libby=leader == "Libby"
-                )
+                request = UpdateProgressRequest(locator, txt, previous_location=client_state.previous_pct)
                 result = client.update_progress(book, request)
                 results[client_name] = result
             except Exception as e:
@@ -763,12 +711,12 @@ class SyncManager:
 
         # Push to push-only clients (configured but didn't report state)
         for client_name, client in active_clients.items():
-            if client_name in config or client_name in (leader, "Libby") or would_lower(client_name):
+            if client_name in config or client_name == leader:
                 continue
             if not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True:
                 continue
             try:
-                request = UpdateProgressRequest(locator, txt, previous_location=0.0, from_libby=leader == "Libby")
+                request = UpdateProgressRequest(locator, txt, previous_location=0.0)
                 result = client.update_progress(book, request)
                 results[client_name] = result
             except Exception as e:
