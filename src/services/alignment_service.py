@@ -158,14 +158,16 @@ def normalize_for_cross_format_comparison(book, config, sync_clients, ebook_pars
 
 def _longest_in_order(anchors: list[dict]) -> list[dict]:
     """Longest run of anchors where text and time both move forward, so a stray match cannot displace true ones."""
-    ends, tails, previous = [], [], {}
+    ends, tails, previous, last = [], [], {}, None
     anchors = sorted(anchors, key=lambda a: a["char"])
     for i, anchor in enumerate(anchors):
         length = bisect_left(ends, anchor["ts"])
         previous[i] = tails[length - 1] if length else None
+        if length == len(ends):  # first to get this far wins a tie, so a quote after the epilogue cannot replace it
+            last = i
         ends[length : length + 1] = [anchor["ts"]]
         tails[length : length + 1] = [i]
-    run, i = [], tails[-1] if tails else None
+    run, i = [], last
     while i is not None:
         run.append(anchors[i])
         i = previous[i]

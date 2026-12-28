@@ -106,4 +106,20 @@ def test_a_stray_match_far_ahead_does_not_displace_the_true_ones():
     points = AlignmentService(None, Polisher())._generate_alignment_map(segments, text)
 
     times = {p["char"]: p["ts"] for p in points}
-    assert times[text.index("word200 ")] == 200.0
+    assert times.get(text.index("word200 ")) == 200.0
+
+
+def test_a_quote_printed_after_the_ending_does_not_displace_the_ending():
+    opening, quote, ending = (
+        [f"{name}{i}" for i in range(n)] for name, n in (("open", 40), ("quote", 12), ("end", 12))
+    )
+    unmatched = [f"misheard{i}" for i in range(100)]
+    segments = [
+        {"start": float(i), "end": float(i + 1), "text": w} for i, w in enumerate(opening + quote + unmatched + ending)
+    ]
+    text = " ".join(opening + ending + quote)
+
+    points = AlignmentService(None, Polisher())._generate_alignment_map(segments, text)
+
+    times = {p["char"]: p["ts"] for p in points}
+    assert times.get(text.index("end0 ")) == 152.0
