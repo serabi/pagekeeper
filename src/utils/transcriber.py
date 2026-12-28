@@ -224,6 +224,7 @@ class AudioTranscriber:
             return 0.0
 
     CHUNK_SECONDS = 5 * 60
+    TIMELINE = 2  # Raise when decoding changes times, so saved work with the old times starts over.
     MIN_FREE_BYTES = 32 * 1024 * 1024
 
     def _job_cache(self, cache_key):
@@ -294,7 +295,7 @@ class AudioTranscriber:
     def _decode_source(self, source, output, check_current):
         # FFmpeg skips frames it cannot decode (common in xHE-AAC). Fill them with silence so times stay true,
         # after converting to small mono audio because a long gap is held in memory.
-        keep_time = "aformat=sample_fmts=s16:sample_rates=16000:channel_layouts=mono,aresample=async=1:first_pts=0"
+        keep_time = "aformat=sample_fmts=s16:sample_rates=16000:channel_layouts=mono,aresample=async=1"
         self._run_ffmpeg(
             ["-i", str(source), "-af", keep_time, *self.PCM, "-rf64", "auto", str(output)], check_current, timeout=3600
         )
@@ -333,10 +334,11 @@ class AudioTranscriber:
         provider = LocalWhisperProvider()
         backend = provider.get_name()
         manifest = {"parts": [{"identity": identity} for identity in identities],
-                    "chunk_seconds": self.CHUNK_SECONDS, "backend": backend}
+                    "chunk_seconds": self.CHUNK_SECONDS, "backend": backend, "timeline": self.TIMELINE}
         try:
             saved = json.loads(path.read_text())
             if (saved["chunk_seconds"] == self.CHUNK_SECONDS and saved["backend"] == backend
+                    and saved["timeline"] == self.TIMELINE
                     and (not identities or [part["identity"] for part in saved["parts"]] == identities)):
                 for part in saved["parts"]:
                     # Replan anything this version would not have planned, such as a stuck tiny tail.
