@@ -71,12 +71,6 @@ ALL_SETTINGS = [
     "HARDCOVER_TOKEN",
     "HARDCOVER_WEB_URL",
     "HARDCOVER_WEB_URL_EXTERNAL",
-    # Libby (OverDrive)
-    "LIBBY_ENABLED",
-    "LIBBY_IDENTITY_TOKEN",
-    "LIBBY_SYNC_TOKEN",
-    "LIBBY_POLL_MINS",
-    "LIBBY_DEVICE_ID",
     # Sync Behavior
     "SYNC_PERIOD_MINS",
     "SYNC_DELTA_ABS_SECONDS",
@@ -105,9 +99,6 @@ ALL_SETTINGS = [
 ]
 
 # Default values
-# Written only by Libby pairing, so a blank stored value means the user removed access.
-PAIRING_ONLY_SETTINGS = {"LIBBY_IDENTITY_TOKEN", "LIBBY_SYNC_TOKEN"}
-
 DEFAULT_CONFIG = {
     "TZ": "America/New_York",
     "LOG_LEVEL": "INFO",
@@ -154,11 +145,6 @@ DEFAULT_CONFIG = {
     "HARDCOVER_ENABLED": "false",
     "HARDCOVER_WEB_URL": "",
     "HARDCOVER_WEB_URL_EXTERNAL": "",
-    "LIBBY_ENABLED": "false",
-    "LIBBY_IDENTITY_TOKEN": "",
-    "LIBBY_SYNC_TOKEN": "",
-    "LIBBY_POLL_MINS": "60",
-    "LIBBY_DEVICE_ID": "",
     "SUGGESTIONS_ENABLED": "false",
     "KOSYNC_USE_PERCENTAGE_FROM_SERVER": "false",
     "KOSYNC_PUBLIC_URL": "",
@@ -292,7 +278,7 @@ class ConfigLoader:
                     continue
 
                 # Preserve existing non-empty env vars when DB value is blank.
-                if val_str != "" or key in PAIRING_ONLY_SETTINGS:
+                if val_str != "":
                     os.environ[key] = val_str
                 else:
                     existing_env = os.environ.get(key, "")

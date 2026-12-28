@@ -30,7 +30,7 @@ SNAPSHOT_PATH = Path(__file__).parent / "snapshots" / "fetch_url_inventory.json"
 
 # Capture literal endpoints passed to fetch or the reader integrations' request helpers.
 _FETCH_RE = re.compile(
-    r"(?:fetch\(\s*|libbyRequest\([^,]+,\s*|updateTranscriptionJob\(\s*)"
+    r"(?:fetch\(\s*|updateTranscriptionJob\(\s*)"
     r"""[`'"]([^`'"$]*)"""
 )
 

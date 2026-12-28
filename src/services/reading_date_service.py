@@ -269,9 +269,9 @@ class ReadingDateService:
         return stats
 
     def _max_state_progress(self, book_id):
-        """Return the maximum percentage across sync clients that can finish a book (not Libby)."""
+        """Return the maximum percentage across all sync clients."""
         states = self.database_service.get_states_for_book(book_id)
-        percentages = [s.percentage for s in states if s.percentage is not None and s.client_name != "libby"]
+        percentages = [s.percentage for s in states if s.percentage is not None]
         return max(percentages) if percentages else 0.0
 
     def _is_finished_by_state(self, book_id):
@@ -286,7 +286,7 @@ class ReadingDateService:
         update_req = UpdateProgressRequest(locator_result=locator, txt="Book finished", previous_location=None)
 
         for client_name, client in container.sync_clients().items():
-            if client_name == "Libby" or not client.is_configured():
+            if not client.is_configured():
                 continue
             try:
                 if client_name.lower() == "abs":

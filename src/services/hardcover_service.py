@@ -24,8 +24,6 @@ HC_IGNORED = 6
 
 PROGRESS_START_THRESHOLD = 0.02
 PROGRESS_COMPLETE_THRESHOLD = 0.99
-# Libby may move progress forward but never far enough to mark a book finished anywhere.
-LIBBY_PROGRESS_CEILING = PROGRESS_COMPLETE_THRESHOLD - 0.001
 
 LOCAL_TO_HC_STATUS = {
     "not_started": HC_WANT_TO_READ,
@@ -323,8 +321,7 @@ class HardcoverService:
     def push_initial_progress(self, book, hardcover_sync_client):
         """Push current local progress to Hardcover after initial linking."""
         states = [s for s in self.database_service.get_states_for_book(book.id) if s.percentage is not None]
-        leader = max(states, key=lambda s: (s.percentage, s.client_name != "libby"), default=None)
-        max_pct = leader.percentage if leader else 0.0
+        max_pct = max((s.percentage for s in states), default=0.0)
         if max_pct <= 0:
             return  # Nothing to push
 
@@ -336,7 +333,6 @@ class HardcoverService:
                 locator_result=locator,
                 txt="Initial sync",
                 previous_location=None,
-                from_libby=leader.client_name == "libby",
             )
             result = hardcover_sync_client.update_progress(book, request)
             if result and result.success:
@@ -378,8 +374,8 @@ class HardcoverService:
             if hc_states:
                 continue
 
-            # Use max progress from other services; Libby never counts toward a finished book
-            other_pcts = [s.percentage for s in states if s.percentage is not None and s.client_name != "libby"]
+            # Use max progress from other services
+            other_pcts = [s.percentage for s in states if s.percentage is not None]
             max_pct = max(other_pcts) if other_pcts else 0.0
             if max_pct <= 0:
                 continue
