@@ -292,10 +292,11 @@ class AudioTranscriber:
         check_current()
 
     def _decode_source(self, source, output, check_current):
-        # FFmpeg skips frames it cannot decode (common in xHE-AAC). Fill them with silence so times stay true.
+        # FFmpeg skips frames it cannot decode (common in xHE-AAC). Fill them with silence so times stay true,
+        # after converting to small mono audio because a long gap is held in memory.
+        keep_time = "aformat=sample_fmts=s16:sample_rates=16000:channel_layouts=mono,aresample=async=1:first_pts=0"
         self._run_ffmpeg(
-            ["-i", str(source), "-af", "aresample=async=1:first_pts=0", *self.PCM, "-rf64", "auto", str(output)],
-            check_current, timeout=3600,
+            ["-i", str(source), "-af", keep_time, *self.PCM, "-rf64", "auto", str(output)], check_current, timeout=3600
         )
 
     def _plan(self, duration):
