@@ -99,6 +99,9 @@ def realign_book(book_ref):
     # Hold the job lock so neither a late result nor a retry can land between the stop and the requeue.
     with jobs._job_lock:
         jobs.stop_job(book.id)
+        if request.args.get("fresh") == "1":
+            jobs.transcriber.forget_transcript(f"book-{book.id}")
+            jobs.transcriber.discard_audio_checkpoint(f"book-{book.id}")
         alignment_service.realign_book(book.id)
     return jsonify({"success": True})
 

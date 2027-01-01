@@ -10,6 +10,7 @@ UPDATED VERSION with:
 - Dependency Injection for SmilExtractor
 """
 
+import gzip
 import hashlib
 import json
 import logging
@@ -19,6 +20,7 @@ import re
 import shutil
 import subprocess
 import time
+import zlib
 from collections import OrderedDict
 from contextlib import nullcontext
 from pathlib import Path
@@ -226,9 +228,54 @@ class AudioTranscriber:
     CHUNK_SECONDS = 5 * 60
     TIMELINE = 2  # Raise when decoding changes times, so saved work with the old times starts over.
     MIN_FREE_BYTES = 32 * 1024 * 1024
+    TRANSCRIPT_CACHE_BYTES = 256 * 1024 * 1024
 
     def _job_cache(self, cache_key):
         return self.cache_root / ("v2-" + hashlib.sha256(str(cache_key).encode()).hexdigest())
+
+    def _transcript_path(self, cache_key):
+        return self._job_cache(cache_key).with_suffix(".json.gz")
+
+    def has_saved_transcript(self, cache_key):
+        return self._transcript_path(cache_key).is_file()
+
+    def forget_transcript(self, cache_key):
+        self._transcript_path(cache_key).unlink(missing_ok=True)
+
+    def remember_transcript(self, cache_key):
+        """Keep the published job's timings and text, never its audio."""
+        manifest = self._job_cache(cache_key) / "manifest.json"
+        target = self._transcript_path(cache_key)
+        staging = manifest.with_suffix(".gz")
+        try:
+            if not manifest.is_file():
+                return
+            self._ensure_space(self.cache_root, manifest.stat().st_size)
+            with manifest.open("rb") as source, gzip.open(staging, "wb", compresslevel=1) as output:
+                shutil.copyfileobj(source, output)
+            staging.replace(target)
+            total = 0
+            for entry in sorted(self.cache_root.glob("v2-*.json.gz"), key=lambda f: f.stat().st_mtime_ns, reverse=True):
+                total += entry.stat().st_size
+                if total > self.TRANSCRIPT_CACHE_BYTES:
+                    entry.unlink()
+        except (OSError, TranscriptionInterrupted) as exc:
+            logger.warning("Could not cache completed transcript: %s", sanitize_exception(exc))
+
+    def _completed_parts(self, cache_key, backend):
+        try:
+            with gzip.open(self._transcript_path(cache_key), "rt") as source:
+                saved = json.load(source)
+            if (saved["backend"] != backend or saved["timeline"] != self.TIMELINE
+                    or saved["chunk_seconds"] != self.CHUNK_SECONDS):
+                return {}
+            return {
+                part["sha256"]: part for part in saved["parts"]
+                if [chunk["duration"] for chunk in part["chunks"]] == self._plan(part["duration"])
+                and all(isinstance(chunk["segments"], list) for chunk in part["chunks"])
+            }
+        except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, OverflowError):
+            return {}
 
     def discard_audio_checkpoint(self, cache_key):
         directory = self._job_cache(cache_key)
@@ -361,6 +408,7 @@ class AudioTranscriber:
             # A legacy or changed manifest cannot prove that any old file belongs to this input.
             download.unlink(missing_ok=True)
             source.unlink(missing_ok=True)
+        completed = self._completed_parts(abs_id, backend)
         prepared = False
         cumulative = 0.0
         transcript = []
@@ -384,25 +432,32 @@ class AudioTranscriber:
                         ) from None
                     with download.open("rb") as handle:
                         digest = hashlib.file_digest(handle, "sha256").hexdigest()
-                    # Compressed sources can misreport their length and seek inexactly, so decode once.
-                    staging = directory / "decoding.wav"
-                    try:
-                        self._decode_source(download, staging, check_current)
-                        staging.replace(source)
-                    except (OSError, subprocess.SubprocessError) as exc:
-                        logger.warning("Audio part %s decode failed (%s)", index + 1, sanitize_exception(exc))
-                        raise TranscriptionInterrupted(
-                            f"Audio part {index + 1} could not be decoded. Check the source and retry."
-                        ) from None
-                    finally:
+                    cached = completed.get(digest)
+                    if cached is not None:
                         download.unlink(missing_ok=True)
-                        staging.unlink(missing_ok=True)
-                    manifest["source_part"] = index
-                    if part.get("sha256") != digest:
-                        # The file at this location changed, so its saved chunks describe other audio.
-                        part["sha256"] = digest
-                        part.pop("chunks", None)
-                        chunks = None
+                        report(f"Reusing transcript for part {index + 1} of {len(audio_urls)}")
+                        chunks = cached["chunks"]
+                        part.update(sha256=digest, duration=cached["duration"], chunks=chunks)
+                    else:
+                        # Compressed sources can misreport their length and seek inexactly, so decode once.
+                        staging = directory / "decoding.wav"
+                        try:
+                            self._decode_source(download, staging, check_current)
+                            staging.replace(source)
+                        except (OSError, subprocess.SubprocessError) as exc:
+                            logger.warning("Audio part %s decode failed (%s)", index + 1, sanitize_exception(exc))
+                            raise TranscriptionInterrupted(
+                                f"Audio part {index + 1} could not be decoded. Check the source and retry."
+                            ) from None
+                        finally:
+                            download.unlink(missing_ok=True)
+                            staging.unlink(missing_ok=True)
+                        manifest["source_part"] = index
+                        if part.get("sha256") != digest:
+                            # The file at this location changed, so its saved chunks describe other audio.
+                            part["sha256"] = digest
+                            part.pop("chunks", None)
+                            chunks = None
                 if chunks is None:
                     duration = self.get_audio_duration(source)
                     if not math.isfinite(duration) or duration <= 0:
