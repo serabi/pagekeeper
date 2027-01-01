@@ -89,16 +89,21 @@
             heading.focus();
         }
 
+        function setScanning(scanning, message) {
+            button.disabled = scanning;
+            button.textContent = scanning ? 'Scanning…' : 'Rescan';
+            status.textContent = message || '';
+        }
+
         function showIdleStatus(data) {
-            button.disabled = false;
-            status.textContent = data.message || '';
+            var needsAttention = data.phase === 'partial' || data.phase === 'error';
+            setScanning(false, needsAttention ? data.message : '');
         }
 
         var poller = createRescanPoller({
-            onRunning: function (data) {
+            onRunning: function () {
                 scanObserved = true;
-                button.disabled = true;
-                status.textContent = data.message || 'Rescan in progress...';
+                setScanning(true);
             },
             onComplete: function (data) {
                 if (scanObserved) {
@@ -110,19 +115,16 @@
             },
             onIdle: showIdleStatus,
             onRetry: function () {
-                button.disabled = true;
-                status.textContent = 'Connection interrupted. Retrying rescan status...';
+                button.disabled = true;                status.textContent = 'Connection interrupted. Retrying rescan status...';
             },
             onError: function (error) {
-                button.disabled = false;
-                status.textContent = 'Could not confirm rescan status: ' + (error.message || String(error));
+                setScanning(false, 'Could not confirm rescan status: ' + (error.message || String(error)));
             }
         });
 
         button.addEventListener('click', function () {
             poller.cancel();
-            button.disabled = true;
-            status.textContent = 'Queued source rescan...';
+            setScanning(true);
             fetch('/api/suggestions/rescan', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -131,17 +133,15 @@
                 .then(function (response) { return response.json(); })
                 .then(function (data) {
                     if (!data.success) throw new Error(data.error || 'Rescan failed');
-                    status.textContent = data.message || 'Rescan started...';
                     if (data.rate_limited) {
-                        button.disabled = false;
+                        setScanning(false, data.message);
                     } else {
                         scanObserved = true;
                         poller.start();
                     }
                 })
                 .catch(function (error) {
-                    button.disabled = false;
-                    status.textContent = error.message || String(error);
+                    setScanning(false, error.message || String(error));
                 });
         });
 
