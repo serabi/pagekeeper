@@ -558,8 +558,7 @@
                         <p>Upload books from your library and sync highlights back to your reading journal.</p>
                     </div>
 
-                    {% set bookfusion_configured = get_val('BOOKFUSION_API_KEY') != '' %}
-                    {% set bookfusion_enabled = get_bool('BOOKFUSION_ENABLED') or (bookfusion_configured and get_val('BOOKFUSION_ENABLED') == '') %}
+                    {% set bookfusion_enabled = get_bool('BOOKFUSION_ENABLED') %}
                     <div class="sub-section">
                         <div class="sub-section-header">
                             <h3><span class="accent-dot accent-dot-bookfusion"></span> BookFusion</h3>
@@ -590,12 +589,14 @@
                                 </div>
                                 <div class="help-text">BookFusion &rarr; Settings &rarr; <strong>Calibre</strong> section. Used for book uploads.</div>
                             </div>
+                            {% if bookfusion_enabled and get_val('BOOKFUSION_API_KEY') %}
                             <div class="section-divider"></div>
                             <div class="form-group full-width">
                                 <label>Maintenance</label>
                                 <p class="help-text full-width settings-help-block settings-help-block-topless">Re-sync all BookFusion highlights from the server. This refreshes cached highlight data and does not re-import journal entries.</p>
                                 <button type="button" class="btn btn-secondary" id="bf-resync-all-btn">Re-sync All Highlights</button>
                             </div>
+                            {% endif %}
                         </div>
                     </div>
                 </div>

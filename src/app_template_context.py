@@ -5,6 +5,8 @@ import time
 
 from flask import current_app, request
 
+from src.api.bookfusion_client import bookfusion_enabled
+
 TEMPLATE_DEFAULTS = {
     "TZ": "America/New_York",
     "LOG_LEVEL": "INFO",
@@ -48,6 +50,8 @@ def _get_val(key, default_val=None):
 
 
 def _get_bool(key):
+    if key == "BOOKFUSION_ENABLED":
+        return bookfusion_enabled()
     return _get_val(key, "false").lower() in ("true", "1", "yes", "on")
 
 

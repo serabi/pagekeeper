@@ -12,6 +12,10 @@ from .models import BookfusionBook, BookfusionHighlight
 logger = logging.getLogger(__name__)
 
 
+def _alternate_book_id(book_id: str) -> str:
+    return book_id.removeprefix("book-") if book_id.startswith("book-") else f"book-{book_id}"
+
+
 class BookFusionRepository(BaseRepository):
     # ── BookFusion Highlights ──
 
@@ -27,6 +31,18 @@ class BookFusionRepository(BaseRepository):
             )
             lookup = {row.highlight_id: row for row in existing_rows}
 
+            book_ids = {str(h["bookfusion_book_id"]) for h in highlights if h.get("bookfusion_book_id")}
+            lookup_ids = book_ids | {_alternate_book_id(book_id) for book_id in book_ids}
+            linked_books = dict(
+                session.query(BookfusionBook.bookfusion_id, BookfusionBook.matched_book_id)
+                .filter(BookfusionBook.bookfusion_id.in_(lookup_ids), BookfusionBook.matched_book_id.isnot(None))
+                .all()
+            )
+
+            for book_id in book_ids:
+                if book_id not in linked_books and _alternate_book_id(book_id) in linked_books:
+                    linked_books[book_id] = linked_books[_alternate_book_id(book_id)]
+
             seen_in_batch = set()
             for h in highlights:
                 highlight_id = h.get("highlight_id")
@@ -35,6 +51,8 @@ class BookFusionRepository(BaseRepository):
                 seen_in_batch.add(highlight_id)
                 existing = lookup.get(highlight_id)
                 if existing:
+                    if existing.matched_book_id is None:
+                        existing.matched_book_id = linked_books.get(existing.bookfusion_book_id)
                     existing.content = h.get("content", "")
                     existing.chapter_heading = h.get("chapter_heading")
                     existing.book_title = h.get("book_title")
@@ -47,6 +65,7 @@ class BookFusionRepository(BaseRepository):
                             BookfusionHighlight(
                                 bookfusion_book_id=h.get("bookfusion_book_id"),
                                 highlight_id=highlight_id,
+                                matched_book_id=linked_books.get(str(h.get("bookfusion_book_id"))),
                                 content=h.get("content", ""),
                                 book_title=h.get("book_title"),
                                 chapter_heading=h.get("chapter_heading"),
@@ -90,14 +109,9 @@ class BookFusionRepository(BaseRepository):
 
     def link_bookfusion_highlights_by_book_id(self, bookfusion_book_id, book_id):
         """Link all highlights for a BookFusion book to a library book by book_id."""
-        normalized_id = bookfusion_book_id
-        if normalized_id.startswith("book-"):
-            normalized_id = normalized_id[5:]
         with self.get_session() as session:
             session.query(BookfusionHighlight).filter(
-                (BookfusionHighlight.bookfusion_book_id == bookfusion_book_id)
-                | (BookfusionHighlight.bookfusion_book_id == normalized_id)
-                | (BookfusionHighlight.bookfusion_book_id == f"book-{normalized_id}")
+                BookfusionHighlight.bookfusion_book_id.in_([bookfusion_book_id, _alternate_book_id(bookfusion_book_id)])
             ).update({BookfusionHighlight.matched_book_id: book_id}, synchronize_session=False)
 
     def get_bookfusion_highlights_for_book_by_book_id(self, book_id):

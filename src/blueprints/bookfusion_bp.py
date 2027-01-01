@@ -18,6 +18,8 @@ SAFE_BOOK_REF_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,255}$")
 
 
 def _safe_book_ref(value):
+    if type(value) is int:
+        return value if value > 0 else None
     ref = str(value or "").strip()
     if not ref or not SAFE_BOOK_REF_RE.fullmatch(ref):
         return None
@@ -82,8 +84,8 @@ def upload_book():
 
     from src.utils.epub_resolver import get_local_epub
 
-    books_dir = container.config.get("BOOKS_DIR") or "/books"
-    epub_cache_dir = container.config.get("EPUB_CACHE_DIR") or "/tmp/epub_cache"
+    books_dir = container.config.get("BOOKS_DIR") or container.books_dir()
+    epub_cache_dir = container.config.get("EPUB_CACHE_DIR") or container.epub_cache_dir()
     grimmory_client = container.grimmory_client() if hasattr(container, "grimmory_client") else None
 
     file_path = get_local_epub(ebook_filename, books_dir, epub_cache_dir, grimmory_client)
