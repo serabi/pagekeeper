@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from src.api.grimmory_client import GrimmoryClient
 from src.db.grimmory_repository import GrimmoryRepository
 from src.db.models import Base, DatabaseManager, GrimmoryBook
 
@@ -161,6 +162,18 @@ def test_remote_identity_retains_same_filename_rows_and_deletes_exactly_one(repo
     assert repository.delete_grimmory_book("shared.m4b", server_id="test", book_id="10", file_id="41")
     rows = repository.get_all_grimmory_books(server_id="test")
     assert [(row.remote_book_id, row.remote_file_id) for row in rows] == [("20", "42")]
+
+
+def test_library_scan_replaces_legacy_filename_with_exact_file(repository):
+    repository.save_grimmory_book(
+        GrimmoryBook(filename="book.epub", server_id="test", raw_metadata=json.dumps({"id": 10, "fileName": "book.epub"}))
+    )
+    client = GrimmoryClient(repository, instance_id="test")
+    client._load_cache()
+    client._apply_library_snapshot([{"id": 10, "primaryFile": {"id": 41, "fileName": "book.epub"}}])
+
+    assert client.find_book_by_filename("book.epub", allow_refresh=False)["bookFileId"] == 41
+    assert repository.get_grimmory_book("book.epub", server_id="test").remote_file_id == "41"
 
 
 def test_bulk_reconcile_upserts_snapshot_and_prunes_stale_exact_rows(repository):

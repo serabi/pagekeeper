@@ -429,6 +429,9 @@ class GrimmoryClient:
 
         logger.info(f"Grimmory: Scan complete. Found {len(all_books_list)} total books.")
 
+        return self._apply_library_snapshot(all_books_list)
+
+    def _apply_library_snapshot(self, all_books_list):
         live_files = {
             (str(book.get("id")), str(book_file.get("id"))): str(book_file.get("fileName", "")).strip()
             for book in all_books_list
@@ -439,7 +442,7 @@ class GrimmoryClient:
             (str(book.get("id")), str(book_file.get("fileName", "")).strip())
             for book in all_books_list
             for book_file, _is_primary in self._iter_book_files(book)
-            if book.get("id") is not None and book_file.get("fileName")
+            if book.get("id") is not None and book_file.get("id") is None and book_file.get("fileName")
         }
 
         stale_count = 0
