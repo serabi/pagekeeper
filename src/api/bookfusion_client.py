@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 
 import requests
 
+from src.utils.runtime_config import get_bool
+
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://www.bookfusion.com"
@@ -143,23 +145,31 @@ def _parse_highlight_quote(content: str) -> str | None:
     return " ".join(quote_lines) if quote_lines else None
 
 
+def bookfusion_enabled() -> bool:
+    # Older installations configured BookFusion with keys alone.
+    has_key = any(os.environ.get(key, "").strip() for key in ("BOOKFUSION_API_KEY", "BOOKFUSION_UPLOAD_API_KEY"))
+    return get_bool("BOOKFUSION_ENABLED", default=has_key)
+
+
+def _active_key(name: str) -> str:
+    return os.environ.get(name, "").strip() if bookfusion_enabled() else ""
+
+
 class BookFusionClient:
     def __init__(self):
         self.session = requests.Session()
 
     @property
     def highlights_api_key(self) -> str:
-        return os.environ.get("BOOKFUSION_API_KEY", "")
+        return _active_key("BOOKFUSION_API_KEY")
 
     @property
     def upload_api_key(self) -> str:
-        return os.environ.get("BOOKFUSION_UPLOAD_API_KEY", "")
+        return _active_key("BOOKFUSION_UPLOAD_API_KEY")
 
-    def is_configured(self) -> bool:
-        enabled_val = os.environ.get("BOOKFUSION_ENABLED", "").lower()
-        if enabled_val == "false":
-            return False
-        return bool(self.highlights_api_key) or bool(self.upload_api_key)
+    @staticmethod
+    def is_configured() -> bool:
+        return bool(_active_key("BOOKFUSION_API_KEY") or _active_key("BOOKFUSION_UPLOAD_API_KEY"))
 
     def check_connection(self, api_key_override: str | None = None) -> tuple[bool, str]:
         """Test connectivity by hitting the highlights sync endpoint with a null cursor."""

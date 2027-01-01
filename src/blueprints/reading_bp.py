@@ -425,16 +425,19 @@ def reading_detail(book_ref):
     # BookFusion highlights matched to this book
     bf_highlights = database_service.get_bookfusion_highlights_for_book_by_book_id(book.id)
 
+    linked_catalog = database_service.is_bookfusion_linked_by_book_id(book.id)
     has_bookfusion_link = (
         (book.abs_id or "").startswith("bf-")
         or len(bf_highlights) > 0
-        or database_service.is_bookfusion_linked_by_book_id(book.id)
+        or linked_catalog
     )
 
-    # Check if book is eligible for BookFusion upload (has ebook file)
-    bookfusion_upload_eligible = bool(book.ebook_filename or book.original_ebook_filename)
-
     container = get_container()
+    bookfusion = container.bookfusion_client()
+    bookfusion_upload_eligible = bool(
+        bookfusion and bookfusion.upload_api_key and (book.ebook_filename or book.original_ebook_filename)
+    )
+    bookfusion_refresh_eligible = bool(linked_catalog and bookfusion and bookfusion.highlights_api_key)
     metadata = build_book_metadata(book, container, database_service, abs_service)
     author_override = _metadata_override_value(book, "author_override")
     if author_override:
@@ -495,6 +498,7 @@ def reading_detail(book_ref):
         bf_highlights=bf_highlights,
         has_bookfusion_link=has_bookfusion_link,
         bookfusion_upload_eligible=bookfusion_upload_eligible,
+        bookfusion_refresh_eligible=bookfusion_refresh_eligible,
         has_linked_tbr=has_linked_tbr,
         metadata=metadata,
         services_enabled=services_enabled,

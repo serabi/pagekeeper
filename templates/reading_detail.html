@@ -309,15 +309,15 @@
                         <img src="/static/bookfusion-logo.svg" alt="BF" class="r-service-row-icon">
                         <span class="r-service-row-name">BookFusion</span>
                         <span class="r-service-row-value">Linked</span>
-                        <button type="button" class="r-service-row-action" id="bf-refresh-btn"
-                                data-abs-id="{{ book.abs_id }}">Refresh</button>
+                        {% if bookfusion_refresh_eligible %}
+                        <button type="button" class="r-service-row-action" id="bf-refresh-btn">Refresh</button>
+                        {% endif %}
                     </div>
                     {% elif bookfusion_upload_eligible %}
                     <div class="r-service-row r-service-row--unlinked">
                         <img src="/static/bookfusion-logo.svg" alt="BF" class="r-service-row-icon">
                         <span class="r-service-row-name">BookFusion</span>
-                        <button type="button" class="r-service-row-link-action" id="bf-upload-btn"
-                                data-abs-id="{{ book.abs_id }}">Upload</button>
+                        <button type="button" class="r-service-row-link-action" id="bf-upload-btn">Upload</button>
                     </div>
                     {% endif %}
                     {% endif %}
@@ -562,8 +562,9 @@
                     <p class="r-section-description">{{ bf_highlights|length }} highlight{{ 's' if bf_highlights|length != 1 }}</p>
                 </div>
                 <div class="r-highlights-actions">
-                    <button class="btn btn-secondary btn-sm" id="bf-refresh-highlights-btn" type="button"
-                            data-abs-id="{{ book.abs_id }}">Refresh</button>
+                    {% if bookfusion_refresh_eligible %}
+                    <button class="btn btn-secondary btn-sm" id="bf-refresh-highlights-btn" type="button">Refresh</button>
+                    {% endif %}
                     <button class="btn btn-primary btn-sm" id="bulk-import-highlights" type="button"
                             data-book-id="{{ book.id }}">Import to Journal</button>
                 </div>
@@ -878,13 +879,12 @@
             var uploadBtn = document.getElementById('bf-upload-btn');
             if (uploadBtn) {
                 uploadBtn.addEventListener('click', function() {
-                    var absId = this.dataset.absId;
                     uploadBtn.disabled = true;
                     uploadBtn.textContent = 'Uploading...';
                     fetch('/api/bookfusion/upload', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ abs_id: absId })
+                        body: JSON.stringify({ abs_id: _rdBookId })
                     })
                     .then(function(r) { return r.json(); })
                     .then(function(data) {
@@ -916,13 +916,12 @@
             var refreshBtn = document.getElementById('bf-refresh-btn');
             if (refreshBtn) {
                 refreshBtn.addEventListener('click', function() {
-                    var absId = this.dataset.absId;
                     refreshBtn.disabled = true;
                     refreshBtn.textContent = 'Syncing...';
                     fetch('/api/bookfusion/sync-book', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ abs_id: absId })
+                        body: JSON.stringify({ abs_id: _rdBookId })
                     })
                     .then(function(r) { return r.json(); })
                     .then(function(data) {
@@ -949,13 +948,12 @@
             var refreshHighlightsBtn = document.getElementById('bf-refresh-highlights-btn');
             if (refreshHighlightsBtn) {
                 refreshHighlightsBtn.addEventListener('click', function() {
-                    var absId = this.dataset.absId;
                     refreshHighlightsBtn.disabled = true;
                     refreshHighlightsBtn.textContent = 'Syncing...';
                     fetch('/api/bookfusion/sync-book', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ abs_id: absId })
+                        body: JSON.stringify({ abs_id: _rdBookId })
                     })
                     .then(function(r) { return r.json(); })
                     .then(function(data) {
@@ -1294,7 +1292,7 @@
                 fetch('/api/bookfusion/save-journal', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ abs_id: _rdAbsId }),
+                    body: JSON.stringify({ abs_id: _rdBookId }),
                 })
                 .then(function(r) { return r.json(); })
                 .then(function(data) {
