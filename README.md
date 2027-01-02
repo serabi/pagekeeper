@@ -44,7 +44,7 @@ The goal of PageKeeper is to be a full fledged reading tracking and journaling s
 | [Calibre Desktop](BOOKFUSION.md#send-an-epub-from-calibre-desktop) | Browse a Content server library and send selected EPUBs to BookFusion |
 | [Grimmory](https://github.com/grimmory) | Ebook library and shelf manager |
 | [Hardcover](https://hardcover.app/) | Book tracking service (write-only) |
-| [BookFusion](https://bookfusion.com/) | eBook reader, includes excellent EPUB3 support (limited integration) |
+| [BookFusion](https://bookfusion.com/) | [Send EPUBs, import highlights and track progress](BOOKFUSION.md), including experimental two-way Audiobookshelf sync |
 
 You can use as few or as many of the above services as you want. None are required to use the app. If there's another platform you'd liek to see integrated, please open an issue or PR. 
 
