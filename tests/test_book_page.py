@@ -3,7 +3,12 @@
 from datetime import datetime
 from types import SimpleNamespace
 
+from flask import Flask
+
 from src.blueprints.reading_bp import _build_highlights, _one_start_and_finish
+from src.blueprints.tbr_bp import tbr_bp
+from src.db.database_service import DatabaseService
+from src.db.models import Book
 
 
 def _highlight(id, text, chapter, at):
@@ -39,3 +44,16 @@ def test_repeated_finishes_show_the_recorded_date_and_keep_notes_and_past_reads(
     shown = _one_start_and_finish([noted, *repeats, past], book)
 
     assert [j.id for j in shown] == [13, 11, 1]
+
+
+def test_book_without_an_audiobook_can_be_added_to_want_to_read(tmp_path):
+    db = DatabaseService(str(tmp_path / "database.db"))
+    book = db.save_book(Book(abs_id=None, title="Middlemarch", status="not_started", sync_mode="ebook_only"))
+    app = Flask(__name__)
+    app.config["database_service"] = db
+    app.register_blueprint(tbr_bp)
+
+    response = app.test_client().post("/api/reading/tbr/from-library", json={"abs_id": book.id})
+
+    assert response.status_code == 200
+    assert db.find_tbr_by_book_id(book.id).title == "Middlemarch"

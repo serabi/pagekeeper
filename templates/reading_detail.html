@@ -234,7 +234,7 @@
             <div><h2>{{ book.title }}</h2>{% if book.abs_author %}<p>{{ book.abs_author }}</p>{% endif %}</div>
             {{ close_button() }}
         </div>
-        {% if show_manual and book.status not in ('active', 'completed') and not preparing %}
+        {% if show_manual and book.status not in ('active', 'completed') %}
         <button class="bp-menu-item" type="button" data-open="progress-dialog">Update progress</button>
         {% endif %}
         {% if book.status in ('active', 'not_started') %}
