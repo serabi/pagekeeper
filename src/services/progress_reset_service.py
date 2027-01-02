@@ -7,6 +7,7 @@ from src.db.models import State
 from src.sync_clients.sync_client_interface import (
     LocatorResult,
     UpdateProgressRequest,
+    progress_clients_for_book,
 )
 from src.utils.logging_utils import sanitize_log_data
 
@@ -74,11 +75,10 @@ class ProgressResetService:
                     abs_id=book.abs_id, book_id=book.id, client_name=name.lower(),
                     percentage=0.0, timestamp=now, last_updated=now,
                 )
-                for name in self.sync_clients
-                if name != "ABS" or book.sync_mode != "ebook_only"
+                for name, _ in progress_clients_for_book(book, self.sync_clients)
             ]
             cleared = self.database_service.reset_book_reading_progress(
-                book.id, states, reprocess=self._needs_alignment_reprocess(book.id),
+                book.id, states, reprocess=book.sync_mode == "audiobook" and self._needs_alignment_reprocess(book.id),
             )
             reset_results = self._reset_external_clients(book.id)
             self._delete_kosync_documents(book)
@@ -134,10 +134,7 @@ class ProgressResetService:
         reset_results = {}
         locator = LocatorResult(percentage=0.0)
         request = UpdateProgressRequest(locator_result=locator, txt="", previous_location=None)
-        for client_name, client in self.sync_clients.items():
-            if client_name == "ABS" and book.sync_mode == "ebook_only":
-                logger.debug(f"'{book.title}' Ebook-only mode - skipping ABS progress reset")
-                continue
+        for client_name, client in progress_clients_for_book(book, self.sync_clients):
             try:
                 result = client.update_progress(book, request)
                 reset_results[client_name] = {
