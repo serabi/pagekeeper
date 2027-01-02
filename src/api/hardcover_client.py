@@ -208,66 +208,30 @@ class HardcoverClient(JsonHttpClientBase):
         return authors
 
     def search_by_isbn(self, isbn: str) -> dict | None:
-        """Search by ISBN-13 or ISBN-10."""
-        isbn_key = "isbn_13" if len(str(isbn)) == 13 else "isbn_10"
-
-        query = f"""
-        query ($isbn: String!) {{
-            editions(where: {{ {isbn_key}: {{ _eq: $isbn }} }}) {{
-                id
-                pages
-                book {{
-                    id
-                    title
-                    slug
-                    cached_image
-                }}
-            }}
-        }}
-        """
-
-        result = self.query(query, {"isbn": str(isbn)})
-        if result and result.get("editions") and len(result["editions"]) > 0:
-            edition = result["editions"][0]
-            return {
-                "book_id": edition["book"]["id"],
-                "slug": edition["book"].get("slug"),
-                "edition_id": edition["id"],
-                "pages": edition["pages"],
-                "title": edition["book"]["title"],
-                "cached_image": self._extract_cover_url(edition["book"].get("cached_image")),
-            }
-        return None
+        return self._search_by_identifier("isbn_13" if len(str(isbn)) == 13 else "isbn_10", str(isbn))
 
     def search_by_asin(self, asin: str) -> dict | None:
-        """Search by ASIN using the dedicated editions.asin field."""
+        return self._search_by_identifier("asin", str(asin))
+
+    def _search_by_identifier(self, field, identifier):
         query = """
-        query ($asin: String!) {
-            editions(where: { asin: { _eq: $asin } }) {
-                id
-                pages
-                book {
-                    id
-                    title
-                    slug
-                    cached_image
-                }
+        query ($value: String!) {
+            editions(where: { FIELD: { _eq: $value } }) {
+                id pages audio_seconds
+                book { id title slug cached_image }
             }
         }
-        """
-
-        result = self.query(query, {"asin": str(asin)})
-        if result and result.get("editions") and len(result["editions"]) > 0:
-            edition = result["editions"][0]
-            return {
-                "book_id": edition["book"]["id"],
-                "slug": edition["book"].get("slug"),
-                "edition_id": edition["id"],
-                "pages": edition["pages"],
-                "title": edition["book"]["title"],
-                "cached_image": self._extract_cover_url(edition["book"].get("cached_image")),
-            }
-        return None
+        """.replace("FIELD", field)
+        result = self.query(query, {"value": identifier})
+        if not result or not result.get("editions"):
+            return None
+        edition = result["editions"][0]
+        book = edition["book"]
+        return {
+            "book_id": book["id"], "slug": book.get("slug"), "title": book["title"],
+            "edition_id": edition["id"], "pages": edition.get("pages"), "audio_seconds": edition.get("audio_seconds"),
+            "cached_image": self._extract_cover_url(book.get("cached_image")),
+        }
 
     def search_by_title_author(self, title: str, author: str | None = None) -> dict | None:
         """Search by title and author, returning the best fuzzy match."""
@@ -378,6 +342,8 @@ class HardcoverClient(JsonHttpClientBase):
                 "edition_id": edition.get("id") if edition else None,
                 "pages": edition.get("pages") if edition else None,
                 "title": best_match["title"],
+                "authors": self._extract_authors_from_cached(best_match.get("cached_contributors")),
+                "audio_seconds": edition.get("audio_seconds") if edition else None,
                 "cached_image": self._extract_cover_url(best_match.get("cached_image")),
             }
 
@@ -385,36 +351,8 @@ class HardcoverClient(JsonHttpClientBase):
 
     def get_default_edition(self, book_id: int) -> dict | None:
         """Get default edition for a book. Tries ebook, physical, then audiobook."""
-        query = """
-        query ($bookId: Int!) {
-            books_by_pk(id: $bookId) {
-                default_ebook_edition {
-                    id
-                    pages
-                }
-                default_physical_edition {
-                    id
-                    pages
-                }
-                default_audio_edition {
-                    id
-                    audio_seconds
-                }
-            }
-        }
-        """
-
-        result = self.query(query, {"bookId": book_id})
-        if result and result.get("books_by_pk"):
-            book = result["books_by_pk"]
-            if book.get("default_ebook_edition"):
-                return book["default_ebook_edition"]
-            elif book.get("default_physical_edition"):
-                return book["default_physical_edition"]
-            elif book.get("default_audio_edition"):
-                return book["default_audio_edition"]
-
-        return None
+        editions = self.get_all_editions(book_id) or {}
+        return editions.get("ebook") or editions.get("physical") or editions.get("audio")
 
     def get_book_author(self, book_id: int) -> str | None:
         """Fetch the primary author name for a book."""
@@ -435,7 +373,7 @@ class HardcoverClient(JsonHttpClientBase):
 
     READING_FORMAT_LABELS = {1: "Physical", 2: "Audiobook", 3: "Physical + Audio", 4: "eBook"}
 
-    def get_book_editions(self, book_id: int) -> list:
+    def get_book_editions(self, book_id: int) -> list | None:
         """Fetch all editions for a book with format, pages, duration, and year."""
         query = """
         query ($bookId: Int!) {
@@ -451,7 +389,9 @@ class HardcoverClient(JsonHttpClientBase):
         }
         """
         result = self.query(query, {"bookId": book_id})
-        if result and result.get("editions"):
+        if not result or not isinstance(result.get("editions"), list):
+            return None
+        if result["editions"]:
             editions = []
             for ed in result["editions"]:
                 format_label = self.READING_FORMAT_LABELS.get(ed.get("reading_format_id"))
@@ -626,6 +566,9 @@ class HardcoverClient(JsonHttpClientBase):
         book = books[0]
         if not book or not book.get("id") or not isinstance(book.get("user_book_reads"), list):
             raise RuntimeError("Incomplete Hardcover library response")
+        for read in book["user_book_reads"]:
+            if not read or not read.get("id") or "started_at" not in read or "finished_at" not in read:
+                raise RuntimeError("Incomplete Hardcover reading session")
         return book
 
     def update_status(self, book_id: int, status_id: int, edition_id: int | None = None) -> dict | None:
@@ -769,6 +712,9 @@ class HardcoverClient(JsonHttpClientBase):
                 id
                 started_at
                 finished_at
+                edition_id
+                progress_pages
+                progress_seconds
             }
         }
         """
@@ -792,6 +738,7 @@ class HardcoverClient(JsonHttpClientBase):
         audio_seconds: int = None,
         started_at: str = None,
         finished_at: str = None,
+        expected_read_id: int = None,
     ) -> dict | None:
         """
         Update reading progress. Returns {"success": bool, "read_id": int} or None.
@@ -805,8 +752,20 @@ class HardcoverClient(JsonHttpClientBase):
         existing = self.get_latest_read(user_book_id)
         if existing is None:
             return None
-        if existing.get("finished_at") or (not existing and current_percentage <= 0):
+        if expected_read_id and existing.get("id") != expected_read_id:
             return {"success": False, "protected": True, "read_id": existing.get("id")}
+        if existing.get("finished_at"):
+            # A completion can land even when the HTTP response is lost. Only
+            # acknowledge an exact match, and never mutate a finished session.
+            same_progress = (existing.get("progress_seconds") == audio_seconds if audio_seconds
+                             else existing.get("progress_pages") == page)
+            if (is_finished and edition_id and existing.get("edition_id") == int(edition_id)
+                    and existing["finished_at"] == finished_at and existing["started_at"] == started_at
+                    and same_progress):
+                return {"success": True, "read_id": existing["id"]}
+            return {"success": False, "protected": True, "read_id": existing["id"]}
+        if not existing and current_percentage <= 0:
+            return {"success": False, "protected": True, "read_id": None}
 
         today = self._get_today_date()
         started = existing.get("started_at")

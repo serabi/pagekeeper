@@ -1,13 +1,11 @@
 """Service for reading date sync: pulling/pushing dates, auto-completing finished books."""
 
 import logging
-import time
 from datetime import UTC, datetime
 
-from src.db.models import State
 from src.services.hardcover_log_service import log_hardcover_action
-from src.services.hardcover_service import PROGRESS_COMPLETE_THRESHOLD
-from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest, progress_clients_for_book
+from src.services.hardcover_service import PROGRESS_COMPLETE_THRESHOLD, HardcoverService, hardcover_lock
+from src.services.reading_progress import max_reading_progress, push_reading_progress
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +35,7 @@ class ReadingDateService:
     def pull_reading_dates(self, book_id):
         """Pull started_at and finished_at from ABS for a book.
 
-        Hardcover dates are only pulled once at match time (via HardcoverService._pull_dates_at_match),
-        not during the sync cycle. This method only queries ABS.
+        Hardcover imports are handled at link time or explicitly by the reader.
 
         Returns dict with 'started_at' and/or 'finished_at' keys (YYYY-MM-DD strings).
         Only includes keys where a date was found.
@@ -68,132 +65,89 @@ class ReadingDateService:
 
         return dates
 
-    def push_dates_to_hardcover(self, book_id, *, force=False):
-        """Push local started_at/finished_at to Hardcover.
+    def _date_target(self, book_id):
+        if not self.hardcover_client.is_configured():
+            raise ValueError("Hardcover is not configured")
+        details = self.database_service.get_hardcover_details(book_id)
+        if not details or not details.hardcover_book_id or details.matched_by == "cover_picker":
+            raise ValueError("Book is not linked to Hardcover")
+        book = self.database_service.get_book_by_id(book_id)
+        if not book:
+            raise ValueError("Book not found")
+        if details.reread_after_id is not None or details.pending_link:
+            raise ValueError("Wait for the reading session to sync before changing dates.")
+        if details.hardcover_user_id and details.hardcover_user_id != self.hardcover_client.get_user_id():
+            raise ValueError("Hardcover account changed. Relink this book to continue.")
+        return book, details
 
-        By default, only fills in missing dates on the Hardcover side.
-        When force=True (user-initiated edit), overwrites existing HC dates.
+    def _remote_read(self, details):
+        user_book = self.hardcover_client.find_user_book(int(details.hardcover_book_id))
+        if not user_book:
+            raise ValueError("Book not found in your Hardcover library. Try relinking.")
+        if details.hardcover_user_book_id and user_book.get("id") != details.hardcover_user_book_id:
+            raise ValueError("Hardcover library entry changed. Relink this book to continue.")
+        reads = user_book.get("user_book_reads") or []
+        read = reads[0] if reads else {}
+        if details.hardcover_user_book_read_id and read.get("id") != details.hardcover_user_book_read_id:
+            raise ValueError("The latest Hardcover read changed. Check this book before syncing dates.")
+        return user_book, read
 
-        Returns (success: bool, message: str).
-        """
-        try:
-            if not self.hardcover_client.is_configured():
-                return False, "Hardcover is not configured"
-
-            hc_details = self.database_service.get_hardcover_details(book_id)
-            if not hc_details or not hc_details.hardcover_book_id:
-                return False, "Book is not linked to Hardcover"
-
-            book = self.database_service.get_book_by_id(book_id)
-            if not book:
-                return False, "Book not found"
-
-            if not book.started_at and not book.finished_at:
-                return False, "No local dates to sync"
-
-            user_book = self.hardcover_client.find_user_book(int(hc_details.hardcover_book_id))
-            if not user_book:
-                return False, "Book not found in your Hardcover library — try unlinking and re-linking"
-
-            reads = user_book.get("user_book_reads", [])
-            if not reads:
-                edition_id = user_book.get("edition_id")
-                new_read_id = self.hardcover_client.create_read_with_dates(
-                    user_book["id"],
-                    started_at=book.started_at,
-                    finished_at=book.finished_at,
-                    edition_id=edition_id,
-                )
-                if not new_read_id:
-                    return False, "Failed to create reading session on Hardcover"
+    def push_dates_to_hardcover(self, book_id, *, force=False, clear_missing=False):
+        """Fill empty dates by default. Only a confirmed manual push may remove dates."""
+        with hardcover_lock(book_id):
+            try:
+                book, details = self._date_target(book_id)
+                clear = force and clear_missing
+                if not clear and not book.started_at and not book.finished_at:
+                    return False, "No local dates to sync"
+                user_book, read = self._remote_read(details)
+                if read.get("finished_at") and book.status != "completed" and not details.hardcover_user_book_read_id:
+                    return False, "This Hardcover read is already finished. Check the link before changing dates."
+                started = read.get("started_at")
+                finished = read.get("finished_at")
+                new_start = book.started_at if force and (clear or book.started_at) else started or book.started_at
+                new_finish = book.finished_at if force and (clear or book.finished_at) else finished or book.finished_at
+                if (new_start, new_finish) == (started, finished):
+                    return False, "Dates already match Hardcover"
+                if new_start and new_finish and new_start > new_finish:
+                    return False, "The start date cannot be after the finish date."
+                if read:
+                    read_id = read["id"]
+                    if not self.hardcover_client.update_read_dates(read_id, started_at=new_start, finished_at=new_finish):
+                        return False, "Hardcover rejected the date update"
+                else:
+                    read_id = self.hardcover_client.create_read_with_dates(
+                        user_book["id"], started_at=new_start, finished_at=new_finish,
+                        edition_id=HardcoverService.select_edition_id(book, details) or user_book.get("edition_id"),
+                    )
+                    if not read_id:
+                        return False, "Failed to create reading session on Hardcover"
+                details.hardcover_user_book_read_id = read_id
+                self.database_service.save_hardcover_details(details)
                 log_hardcover_action(
-                    self.database_service,
-                    abs_id=book.abs_id,
-                    direction="push",
-                    action="date_push",
-                    detail={
-                        "started_at": book.started_at,
-                        "finished_at": book.finished_at,
-                        "created_read": True,
-                        "force": force,
-                    },
+                    self.database_service, book_id=book.id, abs_id=book.abs_id, direction="push", action="date_push",
+                    detail={"started_at": new_start, "finished_at": new_finish, "created_read": not read, "force": force},
                 )
-                logger.info(f"Created HC reading session with dates for '{book.abs_id}'")
-                return True, "Created reading session and synced dates to Hardcover"
-
-            read = reads[0]
-            hc_started = read.get("started_at")
-            hc_finished = read.get("finished_at")
-
-            if force:
-                needs_push = (book.started_at and book.started_at != hc_started) or (
-                    book.finished_at and book.finished_at != hc_finished
-                )
-            else:
-                needs_push = (book.started_at and not hc_started) or (book.finished_at and not hc_finished)
-
-            if not needs_push:
-                return False, "Dates already match Hardcover"
-
-            read_id = read["id"]
-
-            if force:
-                push_started = book.started_at if book.started_at and book.started_at != hc_started else None
-                push_finished = book.finished_at if book.finished_at and book.finished_at != hc_finished else None
-            else:
-                push_started = book.started_at if book.started_at and not hc_started else None
-                push_finished = book.finished_at if book.finished_at and not hc_finished else None
-
-            success = self.hardcover_client.update_read_dates(
-                read_id,
-                started_at=push_started or hc_started,
-                finished_at=push_finished or hc_finished,
-            )
-            if not success:
-                logger.warning(f"Hardcover rejected date update for '{book.abs_id}'")
-                return False, "Hardcover rejected the date update"
-
-            log_hardcover_action(
-                self.database_service,
-                abs_id=book.abs_id,
-                direction="push",
-                action="date_push",
-                detail={"started_at": push_started, "finished_at": push_finished, "force": force},
-            )
-            logger.info(f"Pushed dates to Hardcover for '{book.abs_id}' (force={force})")
-            return True, "Dates synced to Hardcover"
-
-        except Exception as e:
-            logger.debug(f"Could not push dates to Hardcover for book_id={book_id}: {e}")
-            return False, "Unexpected error syncing dates"
+                return True, "Dates synced to Hardcover" if read else "Created reading session and synced dates to Hardcover"
+            except ValueError as exc:
+                return False, str(exc)
+            except Exception as exc:
+                logger.debug("Could not push dates to Hardcover for book %s: %s", book_id, exc)
+                return False, "Unexpected error syncing dates"
 
     def pull_dates_from_hardcover(self, book_id):
-        """Pull started_at/finished_at from Hardcover into local DB.
+        """Apply the linked session's nonempty dates to the current local read."""
+        with hardcover_lock(book_id):
+            return self._pull_dates(book_id)
 
-        Overwrites local dates with HC dates. Only updates fields where HC has a value.
-        Returns (success: bool, message: str, updates: dict).
-        """
+    def _pull_dates(self, book_id):
         try:
-            if not self.hardcover_client.is_configured():
-                return False, "Hardcover is not configured", {}
-
-            hc_details = self.database_service.get_hardcover_details(book_id)
-            if not hc_details or not hc_details.hardcover_book_id:
-                return False, "Book is not linked to Hardcover", {}
-
-            book = self.database_service.get_book_by_id(book_id)
-            if not book:
-                return False, "Book not found", {}
-
-            user_book = self.hardcover_client.find_user_book(int(hc_details.hardcover_book_id))
-            if not user_book:
-                return False, "Book not found in your Hardcover library", {}
-
-            reads = user_book.get("user_book_reads", [])
-            if not reads:
+            book, details = self._date_target(book_id)
+            _, read = self._remote_read(details)
+            if not read:
                 return False, "No reading sessions found on Hardcover", {}
-
-            read = reads[0]
+            if book.current_read_start_id and not details.hardcover_user_book_read_id and read.get("finished_at"):
+                return False, "This Hardcover reading session is already finished.", {}
             hc_started = read.get("started_at")
             hc_finished = read.get("finished_at")
 
@@ -222,6 +176,7 @@ class ReadingDateService:
             log_hardcover_action(
                 self.database_service,
                 abs_id=book.abs_id,
+                book_id=book.id,
                 direction="pull",
                 action="date_pull",
                 detail=updates,
@@ -235,6 +190,8 @@ class ReadingDateService:
             }
             return True, "Dates pulled from Hardcover", result_dates
 
+        except ValueError as exc:
+            return False, str(exc), {}
         except Exception as e:
             logger.debug(f"Could not pull dates from Hardcover for book_id={book_id}: {e}")
             return False, "Unexpected error pulling dates", {}
@@ -258,7 +215,7 @@ class ReadingDateService:
                 continue
             try:
                 if self._is_finished_by_state(book.id):
-                    dates = self.pull_reading_dates(book.id)
+                    dates = {} if book.current_read_start_id else self.pull_reading_dates(book.id)
                     machine.transition(book, "completed", "auto_complete", container=container, dates=dates)
                     self._push_completion_to_clients(book, container)
                     stats["completed"] += 1
@@ -272,8 +229,7 @@ class ReadingDateService:
     def _max_state_progress(self, book_id):
         """Return the maximum percentage across all sync clients."""
         states = self.database_service.get_states_for_book(book_id)
-        percentages = [s.percentage for s in states if s.percentage is not None]
-        return max(percentages) if percentages else 0.0
+        return max_reading_progress(states)
 
     def _is_finished_by_state(self, book_id):
         """Check if any sync client reports >= 99% progress for this book."""
@@ -281,30 +237,9 @@ class ReadingDateService:
 
     def _push_completion_to_clients(self, book, container):
         """Push 100% progress to all sync clients and set Grimmory read status."""
-        locator = LocatorResult(percentage=1.0)
-        update_req = UpdateProgressRequest(locator_result=locator, txt="Book finished", previous_location=None)
-
-        for client_name, client in progress_clients_for_book(book, container.sync_clients()):
-            if not client.is_configured():
-                continue
-            try:
-                if client_name.lower() == "abs":
-                    client.abs_client.mark_finished(book.abs_id)
-                else:
-                    client.update_progress(book, update_req)
-
-                state = State(
-                    abs_id=book.abs_id,
-                    book_id=book.id,
-                    client_name=client_name.lower(),
-                    percentage=1.0,
-                    timestamp=int(time.time()),
-                    last_updated=int(time.time()),
-                )
-                self.database_service.save_state(state)
-                logger.debug(f"Pushed completion to '{client_name}' for '{book.title}'")
-            except Exception as e:
-                logger.warning(f"Failed to push completion to '{client_name}' for '{book.title}': {e}")
+        warnings = push_reading_progress(self.database_service, book, container, 1.0, completing=True)
+        if warnings:
+            logger.warning("Book %s completed locally with delivery warnings: %s", book.id, warnings)
 
         if book.ebook_filename:
             push_grimmory_read_status(book, container, "READ")

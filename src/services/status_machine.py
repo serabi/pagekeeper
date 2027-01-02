@@ -39,7 +39,7 @@ class TransitionSideEffects:
 SOURCE_EFFECTS = {
     "local": TransitionSideEffects(),
     "tbr": TransitionSideEffects(cleanup_tbr=False),
-    "auto_complete": TransitionSideEffects(push_grimmory=False),
+    "auto_complete": TransitionSideEffects(push_grimmory=False, push_hardcover=False),
     "completion_sync": TransitionSideEffects(push_hardcover=False),
     "manual_progress": TransitionSideEffects(
         journal=False, push_hardcover=False, cleanup_tbr=False, push_grimmory=False
@@ -52,7 +52,7 @@ class StatusMachine:
 
     The `source` parameter controls which side effects fire:
     - 'local': journal + HC push + Grimmory push + TBR cleanup + date fill
-    - 'auto_complete': journal + date fill + HC push + TBR cleanup
+    - 'auto_complete': journal + date fill + TBR cleanup
     - 'completion_sync': journal + Grimmory push + TBR cleanup + date fill
     - 'manual_progress': date fill only
     """
@@ -86,6 +86,9 @@ class StatusMachine:
 
         old_status = book.status
 
+        if old_status == "completed" and new_status != old_status:
+            return {"success": False, "error": "Use Read Again to start a new read."}
+
         if allowed_from is not None and old_status not in allowed_from:
             return {"success": False, "error": f"Cannot change to '{new_status}' from status '{old_status}'"}
 
@@ -109,9 +112,10 @@ class StatusMachine:
         if new_status in ("active", "paused", "dnf", "completed"):
             logger.info(f"Book status changed to '{new_status}': '{sanitize_log_data(book.title or book.abs_id)}'")
 
-        # HC push
+        delivery = {}
         if effects.push_hardcover and container:
-            self._push_to_hardcover(book, new_status, container)
+            if self._push_to_hardcover(book, new_status, container) is False:
+                delivery["hardcover_pending"] = True
 
         if effects.cleanup_tbr and new_status in ("active", "completed", "paused", "dnf"):
             self._cleanup_tbr(book)
@@ -119,7 +123,7 @@ class StatusMachine:
         if effects.push_grimmory and book.ebook_filename and container:
             self._push_to_grimmory(book, new_status, old_status, container)
 
-        return {"success": True, "status": new_status, "previous_status": old_status}
+        return {"success": True, "status": new_status, "previous_status": old_status, **delivery}
 
     def promote_not_started(self, book, pct, *, container=None, source_label=""):
         """Promote a not_started book to active once external progress clears the bar.
@@ -178,10 +182,9 @@ class StatusMachine:
         elif new_status == "completed":
             if not book.finished_at:
                 updates["finished_at"] = (dates or {}).get("finished_at") or date.today().isoformat()
-                if not book.started_at:
-                    updates["started_at"] = self._resolve_started_at(book.id, container, dates)
-            else:
-                # Re-read — increment read count
+            if not book.started_at:
+                updates["started_at"] = self._resolve_started_at(book.id, container, dates)
+            if book.current_read_start_id:
                 updates["read_count"] = (book.read_count or 1) + 1
 
         if updates:
@@ -204,9 +207,7 @@ class StatusMachine:
     def _push_to_hardcover(self, book, new_status, container):
         """Push status change to Hardcover."""
         try:
-            hc_service = container.hardcover_service()
-            if hc_service.is_configured():
-                hc_service.push_local_status(book, new_status)
+            return container.hardcover_service().push_local_status(book, new_status)
         except Exception as e:
             logger.debug(f"Could not push status to Hardcover: {e}")
 

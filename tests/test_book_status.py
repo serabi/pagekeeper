@@ -468,13 +468,13 @@ class TestStatusMachineJournal(unittest.TestCase):
 
         self.mock_db.add_reading_journal.assert_called_once_with(None, event="resumed", abs_id="b1")
 
-    def test_completed_to_active_shows_resumed(self):
-        """Re-read from completed should journal 'resumed'."""
-        book = Book(abs_id="b1", title="Test", status="completed")
+    def test_completed_book_requires_explicit_reread(self):
+        book = Book(abs_id="b1", title="Test", status="completed", finished_at="2025-01-08")
 
-        self.machine.transition(book, "active", "local")
+        result = self.machine.transition(book, "active", "local")
 
-        self.mock_db.add_reading_journal.assert_called_once_with(None, event="resumed", abs_id="b1")
+        self.assertFalse(result["success"])
+        self.assertEqual((book.status, book.finished_at), ("completed", "2025-01-08"))
 
 
 class TestStatusMachineTbrCleanup(unittest.TestCase):

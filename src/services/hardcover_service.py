@@ -1,20 +1,20 @@
-"""Hardcover business logic — everything that isn't part of the SyncClient interface.
-
-Handles status push, rating push, automatch, and manual matching.
-Called by blueprints and StatusMachine (not by the sync loop).
-"""
+"""Link a local book and deliver confirmed changes to its Hardcover account."""
 
 import logging
+import math
+import threading
+import time
 
 from src.api.hardcover_client import HardcoverClient
-from src.db.models import Book, HardcoverDetails, State
+from src.db.models import HardcoverDetails, State
 from src.services.hardcover_log_service import log_hardcover_action
+from src.services.reading_progress import max_reading_progress
 from src.services.write_tracker import record_write
-from src.utils.logging_utils import sanitize_log_data
+from src.sync_clients.sync_client_interface import SyncResult
+from src.utils.logging_utils import sanitize_exception, sanitize_log_data
 
 logger = logging.getLogger(__name__)
 
-# Hardcover status IDs (shared with sync client)
 HC_WANT_TO_READ = 1
 HC_CURRENTLY_READING = 2
 HC_READ = 3
@@ -33,15 +33,19 @@ LOCAL_TO_HC_STATUS = {
     "dnf": HC_DNF,
 }
 
+# Serialize the scheduler and interactive actions without holding a database transaction over HTTP.
+_LINK_LOCKS = tuple(threading.RLock() for _ in range(64))
 
-def uses_hardcover_audio_progress(book: Book) -> bool:
-    """Return True when Hardcover should mirror progress as audiobook seconds."""
-    return getattr(book, "sync_mode", "audiobook") != "ebook_only"
+
+def hardcover_lock(book_id):
+    return _LINK_LOCKS[book_id % len(_LINK_LOCKS)]
+
+
+def progress_mode(book, details):
+    return details.progress_mode or ("pages" if book.sync_mode == "ebook_only" else "seconds")
 
 
 class HardcoverService:
-    """Non-sync Hardcover operations: status push, ratings, matching."""
-
     def __init__(self, hardcover_client: HardcoverClient, database_service, abs_client=None):
         self.hardcover_client = hardcover_client
         self.database_service = database_service
@@ -50,526 +54,383 @@ class HardcoverService:
     def is_configured(self) -> bool:
         return self.hardcover_client.is_configured()
 
-    def _require_hardcover_details(self, book):
-        """Fetch HardcoverDetails and return them only if a book_id is linked.
+    def _details(self, book_id):
+        details = self.database_service.get_hardcover_details(book_id)
+        if details and details.hardcover_book_id and details.matched_by != "cover_picker":
+            return details
+        return None
 
-        Returns HardcoverDetails or None. Used as a guard in internal methods.
-        Accepts a Book object and looks up by book.id (integer PK).
-        """
-        details = self.database_service.get_hardcover_details(book.id)
-        if not details or not details.hardcover_book_id:
-            return None
-        return details
-
-    # ── Edition Selection ─────────────────────────────────────────────
-
-    def select_edition_id(self, book, hardcover_details):
-        """Select the appropriate edition based on the book's sync mode."""
-        if uses_hardcover_audio_progress(book) and hardcover_details.hardcover_audio_edition_id:
-            return hardcover_details.hardcover_audio_edition_id
-        return hardcover_details.hardcover_edition_id
-
-    def resolve_editions(self, hardcover_details):
-        """Fetch and cache edition info (pages, audio_seconds, edition IDs).
-
-        Called at match time to ensure update_progress has the data it needs.
-        If pages and audio availability are already cached, this is a no-op.
-        Returns True if editions were resolved, False otherwise.
-        """
-        current_pages = hardcover_details.hardcover_pages or 0
-        audio_availability_resolved = (
-            hardcover_details.hardcover_audio_seconds is not None
-            or hardcover_details.hardcover_audio_edition_id is not None
+    def _log(self, book, action, detail=None, error=None, direction="push"):
+        log_hardcover_action(
+            self.database_service, book_id=book.id, abs_id=book.abs_id, book_title=sanitize_log_data(book.title),
+            direction=direction, action=action, detail=detail, success=error is None, error_message=error,
         )
-        if current_pages != 0 and audio_availability_resolved:
-            return True  # Already resolved
 
-        book_id = hardcover_details.hardcover_book_id
-        if not book_id:
-            return False
+    @staticmethod
+    def select_edition_id(book, details):
+        mode = progress_mode(book, details)
+        if mode == "none":
+            return None
+        if mode == "seconds" and details.hardcover_audio_edition_id:
+            return details.hardcover_audio_edition_id
+        return details.hardcover_edition_id
 
-        editions = self.hardcover_client.get_all_editions(int(book_id)) or {}
+    def resolve_editions(self, details):
+        """Fill missing format pairs. A failed lookup leaves unknown values retryable."""
+        need_pages = not details.hardcover_pages or (details.hardcover_pages > 0 and not details.hardcover_edition_id)
+        need_audio = details.hardcover_audio_seconds is None or (
+            details.hardcover_audio_seconds > 0 and not details.hardcover_audio_edition_id
+        )
+        if details.progress_mode == "none" or not (need_pages or need_audio):
+            return True
+        editions = self.hardcover_client.get_all_editions(int(details.hardcover_book_id))
         if not isinstance(editions, dict):
-            editions = {}
-        page_ed = editions.get("ebook") or editions.get("physical")
-        audio_ed = editions.get("audio")
-
-        if page_ed and page_ed.get("pages") and page_ed["pages"] > 0:
-            hardcover_details.hardcover_pages = page_ed["pages"]
-            hardcover_details.hardcover_edition_id = page_ed["id"]
-            if audio_ed and audio_ed.get("audio_seconds") and audio_ed["audio_seconds"] > 0:
-                hardcover_details.hardcover_audio_edition_id = str(audio_ed["id"])
-                hardcover_details.hardcover_audio_seconds = audio_ed["audio_seconds"]
+            return False
+        if need_pages:
+            page = next((editions[fmt] for fmt in ("ebook", "physical")
+                         if (editions.get(fmt) or {}).get("id") and (editions[fmt].get("pages") or 0) > 0), None)
+            details.hardcover_pages = page["pages"] if page else -1
+            if page:
+                details.hardcover_edition_id = str(page["id"])
+        if need_audio:
+            audio = editions.get("audio") or {}
+            if audio.get("id") and (audio.get("audio_seconds") or 0) > 0:
+                details.hardcover_audio_edition_id = str(audio["id"])
+                details.hardcover_audio_seconds = audio["audio_seconds"]
             else:
-                hardcover_details.hardcover_audio_seconds = 0
-            self.database_service.save_hardcover_details(hardcover_details)
-            return True
-        elif audio_ed and audio_ed.get("audio_seconds") and audio_ed["audio_seconds"] > 0:
-            hardcover_details.hardcover_audio_seconds = audio_ed["audio_seconds"]
-            hardcover_details.hardcover_audio_edition_id = str(audio_ed["id"])
-            hardcover_details.hardcover_edition_id = audio_ed["id"]
-            hardcover_details.hardcover_pages = -1  # Audio-only
-            self.database_service.save_hardcover_details(hardcover_details)
-            return True
-        elif current_pages > 0:
-            hardcover_details.hardcover_audio_seconds = 0
-            self.database_service.save_hardcover_details(hardcover_details)
-            return True
-        else:
-            hardcover_details.hardcover_pages = -1  # No usable editions
-            hardcover_details.hardcover_audio_seconds = 0
-            self.database_service.save_hardcover_details(hardcover_details)
+                details.hardcover_audio_seconds = 0
+        self.database_service.save_hardcover_details(details)
+        return True
+
+    def _check_account(self, details):
+        account = self.hardcover_client.get_user_id()
+        if not account:
+            raise RuntimeError("Could not check the Hardcover account")
+        if details.hardcover_user_id and account != details.hardcover_user_id:
+            raise RuntimeError("Hardcover account changed. Relink this book to continue.")
+        if not details.hardcover_user_id:
+            # Verify legacy cached IDs once before binding them to the current account.
+            if details.hardcover_user_book_id:
+                remote = self.hardcover_client.find_user_book(int(details.hardcover_book_id))
+                if not remote or remote["id"] != details.hardcover_user_book_id:
+                    raise RuntimeError("Hardcover library entry changed. Relink this book to continue.")
+            details.hardcover_user_id = account
+            self.database_service.save_hardcover_details(details)
+
+    def _write_status(self, book, details, status_id, action):
+        previous = details.hardcover_status_id
+        edition = self.select_edition_id(book, details)
+        info = {"from": previous, "to": status_id}
+        try:
+            result = self.hardcover_client.update_status(
+                int(details.hardcover_book_id), status_id, int(edition) if edition else None,
+            )
+            if not result or not result.get("id") or result.get("status_id") != status_id:
+                raise RuntimeError("Hardcover did not confirm the status change")
+            if details.hardcover_user_book_id and result["id"] != details.hardcover_user_book_id:
+                raise RuntimeError("Hardcover returned a different library entry")
+        except Exception as exc:
+            self._log(book, action, info, sanitize_exception(exc))
             return False
 
-    # ── Status Push ───────────────────────────────────────────────────
+        details.hardcover_user_book_id = result["id"]
+        details.hardcover_status_id = status_id
+        details.pending_status_id = None
+        self.database_service.save_hardcover_details(details)
+        self._log(book, action, info)
+        record_write("Hardcover", book.id, {"status": status_id})
+        return True
+
+    def _ensure_user_book(self, book, details):
+        self._check_account(details)
+        if details.hardcover_user_book_id:
+            if details.pending_link:
+                details.pending_link = False
+                self.database_service.save_hardcover_details(details)
+            return True
+        remote = self.hardcover_client.find_user_book(int(details.hardcover_book_id))
+        if remote:
+            details.hardcover_user_book_id = remote["id"]
+            details.hardcover_status_id = remote.get("status_id")
+            self._log(book, "adopt_user_book", {"user_book_id": remote["id"]}, direction="pull")
+            reads = remote.get("user_book_reads") or []
+            if reads and details.pending_link and details.reread_after_id is None:
+                read = reads[0]
+                if not read.get("finished_at") or book.status == "completed":
+                    details.hardcover_user_book_read_id = read.get("id")
+                    self._fill_missing_dates(book, read)
+        else:
+            status = details.pending_status_id or LOCAL_TO_HC_STATUS.get(book.status, HC_WANT_TO_READ)
+            action = "status_update" if details.pending_status_id else "create_user_book"
+            if not self._write_status(book, details, status, action):
+                return False
+        details.pending_link = False
+        self.database_service.save_hardcover_details(details)
+        return True
+
+    def _fill_missing_dates(self, book, read):
+        dates = {key: read[key] for key in ("started_at", "finished_at") if read.get(key) and not getattr(book, key)}
+        if not dates:
+            return
+        started = dates.get("started_at", book.started_at)
+        finished = dates.get("finished_at", book.finished_at)
+        if started and finished and started > finished:
+            return
+        self.database_service.update_book_reading_fields(book.id, **dates)
+        for key, value in dates.items():
+            setattr(book, key, value)
 
     def push_local_status(self, book, status_label):
-        """Push a local status change to Hardcover."""
-        if not self.is_configured():
-            return
-
-        hc_status_id = LOCAL_TO_HC_STATUS.get(status_label)
-        if not hc_status_id:
-            return
-
-        hardcover_details = self._require_hardcover_details(book)
-        if not hardcover_details:
-            return
-
-        try:
-            edition_id = self.select_edition_id(book, hardcover_details)
-            self.hardcover_client.update_status(
-                int(hardcover_details.hardcover_book_id),
-                hc_status_id,
-                int(edition_id) if edition_id else None,
-            )
-            hardcover_details.hardcover_status_id = hc_status_id
-            self.database_service.save_hardcover_details(hardcover_details)
-            record_write("Hardcover", book.id, {"status": hc_status_id})
-
-            log_hardcover_action(
-                self.database_service,
-                abs_id=book.abs_id,
-                book_title=sanitize_log_data(book.title),
-                direction="push",
-                action="status_update",
-                detail={"status_label": status_label, "hc_status_id": hc_status_id},
-            )
-            logger.info(
-                f"Local → Hardcover status: '{sanitize_log_data(book.title)}' "
-                f"set to {status_label} (HC status {hc_status_id})"
-            )
-        except Exception as e:
-            log_hardcover_action(
-                self.database_service,
-                abs_id=book.abs_id,
-                book_title=sanitize_log_data(book.title),
-                direction="push",
-                action="status_update",
-                success=False,
-                error_message=str(e),
-                detail={"status_label": status_label, "hc_status_id": hc_status_id},
-            )
-            logger.warning(f"Failed to push status to Hardcover: {e}")
-
-    # ── Rating Push ───────────────────────────────────────────────────
-
-    def push_local_rating(self, book, rating):
-        """Mirror a local rating change to Hardcover when a link exists."""
-        if not self.is_configured():
-            return {"hardcover_synced": False, "hardcover_error": "Hardcover not configured"}
-
-        hardcover_details = self._require_hardcover_details(book)
-        if not hardcover_details:
-            return {"hardcover_synced": False, "hardcover_error": "Book is not linked to Hardcover"}
-
-        try:
-            ub = self._get_or_create_user_book(book, hardcover_details)
-            if not ub or not ub.get("id"):
-                return {"hardcover_synced": False, "hardcover_error": "Could not resolve Hardcover user_book"}
-
-            hc_rating = None
-            if rating is not None:
-                hc_rating = round(min(max(float(rating), 0), 5) * 2) / 2
-
-            result = self.hardcover_client.update_user_book(
-                int(ub["id"]),
-                {"rating": hc_rating},
-            )
-            if not result:
-                return {"hardcover_synced": False, "hardcover_error": "Hardcover rejected rating update"}
-
-            record_write("Hardcover", book.id, {"rating": rating})
-            log_hardcover_action(
-                self.database_service,
-                abs_id=book.abs_id,
-                book_title=sanitize_log_data(book.title),
-                direction="push",
-                action="rating",
-                detail={"rating": rating},
-            )
-            return {"hardcover_synced": True, "hardcover_error": None}
-        except Exception as e:
-            log_hardcover_action(
-                self.database_service,
-                abs_id=book.abs_id,
-                book_title=sanitize_log_data(book.title),
-                direction="push",
-                action="rating",
-                success=False,
-                error_message=str(e),
-                detail={"rating": rating},
-            )
-            logger.warning(f"Failed to push rating to Hardcover: {e}")
-            return {"hardcover_synced": False, "hardcover_error": str(e)}
-
-    # ── User Book Lifecycle ───────────────────────────────────────────
-
-    def _get_or_create_user_book(self, book, hardcover_details, edition_id=None):
-        """Get an existing user_book from cache/API, or create one on Hardcover.
-
-        Returns the user_book dict (with 'id' and 'status_id') or None on failure.
-        Always saves updated IDs to hardcover_details.
-        """
-        # 1. Return cached IDs if available
-        if hardcover_details.hardcover_user_book_id and hardcover_details.hardcover_status_id:
-            return {
-                "id": hardcover_details.hardcover_user_book_id,
-                "status_id": hardcover_details.hardcover_status_id,
-            }
-
-        # 2. Try to adopt an existing user_book from HC
-        ub = self.hardcover_client.find_user_book(hardcover_details.hardcover_book_id)
-        if ub:
-            hardcover_details.hardcover_user_book_id = ub["id"]
-            hardcover_details.hardcover_status_id = ub.get("status_id")
-            self.database_service.save_hardcover_details(hardcover_details)
-            log_hardcover_action(
-                self.database_service,
-                abs_id=book.abs_id,
-                book_title=sanitize_log_data(book.title),
-                direction="pull",
-                action="adopt_user_book",
-                detail={"user_book_id": ub["id"], "status_id": ub.get("status_id")},
-            )
-            logger.info(
-                f"Hardcover: adopted existing user_book {ub['id']} "
-                f"(status {ub.get('status_id')}) for '{sanitize_log_data(book.title)}'"
-            )
-            return ub
-
-        # 3. Create a new user_book on HC
-        # Note: if the API call below succeeds but save_hardcover_details fails,
-        # the next call will find the orphaned user_book via find_user_book (step 2)
-        # and adopt it — self-healing by design.
-        hc_status_id = LOCAL_TO_HC_STATUS.get(book.status, HC_WANT_TO_READ)
-        if not edition_id:
-            edition_id = self.select_edition_id(book, hardcover_details)
-        result = self.hardcover_client.update_status(
-            int(hardcover_details.hardcover_book_id),
-            hc_status_id,
-            int(edition_id) if edition_id else None,
-        )
-        if not result or not result.get("id"):
+        status = LOCAL_TO_HC_STATUS.get(status_label)
+        if not status:
             return None
+        with hardcover_lock(book.id):
+            details = self._details(book.id)
+            if not details or (not self.is_configured() and not details.has_pending_sync):
+                return None
+            details.pending_status_id = status
+            self.database_service.save_hardcover_details(details)
+            if self.is_configured():
+                self._deliver(book, details)
+            return not details.has_pending_sync
 
-        hardcover_details.hardcover_user_book_id = result["id"]
-        hardcover_details.hardcover_status_id = result.get("status_id", hc_status_id)
-        self.database_service.save_hardcover_details(hardcover_details)
-        record_write("Hardcover", book.id, {"status": hardcover_details.hardcover_status_id})
-        log_hardcover_action(
-            self.database_service,
-            abs_id=book.abs_id,
-            book_title=sanitize_log_data(book.title),
-            direction="push",
-            action="create_user_book",
-            detail={"user_book_id": result["id"], "status_id": hardcover_details.hardcover_status_id},
-        )
+    def push_progress(self, book, percentage):
+        if not math.isfinite(percentage) or not 0 <= percentage <= 1:
+            return SyncResult()
+        with hardcover_lock(book.id):
+            details = self._details(book.id)
+            if not details or (not self.is_configured() and not details.has_pending_sync):
+                return SyncResult()
+            # A disabled integration must not replay an obsolete pending write when re-enabled.
+            details.pending_progress = percentage
+            if percentage >= PROGRESS_COMPLETE_THRESHOLD and book.status == "completed":
+                # A completed read supersedes a failed earlier pause or resume.
+                details.pending_status_id = None
+            if percentage == 0 and book.status in ("not_started", "pending"):
+                details.pending_status_id = None
+                details.reread_after_id = None
+            self.database_service.save_hardcover_details(details)
+            return self._deliver(book, details) if self.is_configured() else SyncResult()
+
+    def retry_pending(self, book_id):
+        if not self.is_configured():
+            return
+        with hardcover_lock(book_id):
+            details = self._details(book_id)
+            if details and details.has_pending_sync:
+                book = self.database_service.get_book_by_id(book_id)
+                if book:
+                    self._deliver(book, details)
+
+    def _start_read(self, book, details):
+        """Remember the last read before inserting, so an ambiguous response can be retried safely."""
+        latest = self.hardcover_client.get_latest_read(details.hardcover_user_book_id)
+        if latest is None:
+            raise RuntimeError("Could not check the previous read")
+        previous = latest.get("id", -1)
+        if details.reread_after_id == 0:
+            details.reread_after_id = previous
+            self.database_service.save_hardcover_details(details)
+        if previous != details.reread_after_id:
+            if latest.get("finished_at") or latest.get("started_at") != book.started_at or previous < 1:
+                raise RuntimeError("The latest Hardcover read changed. Check the link before retrying.")
+            read_id = previous
+        else:
+            read_id = self.hardcover_client.create_read_with_dates(
+                details.hardcover_user_book_id, started_at=book.started_at, edition_id=self.select_edition_id(book, details),
+            )
+        if not read_id:
+            self._log(book, "reread", error="Hardcover did not confirm the new reading session")
+            return False
+        details.hardcover_user_book_read_id = read_id
+        details.reread_after_id = None
+        self.database_service.save_hardcover_details(details)
+        self._log(book, "reread", {"read_id": read_id})
+        return True
+
+    def _deliver(self, book, details):
+        try:
+            if not self._ensure_user_book(book, details):
+                return SyncResult()
+            if details.reread_after_id is not None and not self._start_read(book, details):
+                return SyncResult()
+            if details.pending_status_id:
+                self._write_status(book, details, details.pending_status_id, "status_update")
+            if details.pending_progress is not None:
+                return self._write_progress(book, details)
+        except Exception as exc:
+            self._log(book, "delivery", error=sanitize_exception(exc))
+            logger.warning("Hardcover delivery pending for book %s: %s", book.id, sanitize_exception(exc))
+        return SyncResult()
+
+    def _write_progress(self, book, details):
+        pct = details.pending_progress
+        finished = pct >= PROGRESS_COMPLETE_THRESHOLD
+        mode = progress_mode(book, details)
+        audio = mode == "seconds"
+        if mode == "none":
+            units = 0
+        else:
+            units = details.hardcover_audio_seconds if audio else details.hardcover_pages
+            selected = details.hardcover_audio_edition_id if audio else details.hardcover_edition_id
+            if units is None or (units > 0 and not selected) or (not audio and not units):
+                if not self.resolve_editions(details):
+                    self._log(book, "progress", error="Could not load Hardcover editions")
+                    return SyncResult()
+                units = details.hardcover_audio_seconds if audio else details.hardcover_pages
+        edition = self.select_edition_id(book, details)
+        result = SyncResult()
+        if units > 0 and edition:
+            position = units if finished else int(units * pct)
+            if not audio and pct > 0:
+                position = max(1, position)
+            response = self.hardcover_client.update_progress(
+                details.hardcover_user_book_id, 0 if audio else position, edition_id=edition,
+                is_finished=finished, current_percentage=pct, started_at=book.started_at, finished_at=book.finished_at,
+                **({"expected_read_id": details.hardcover_user_book_read_id} if details.hardcover_user_book_read_id else {}),
+                **({"audio_seconds": units} if audio else {}),
+            )
+            if response and response.get("protected"):
+                details.pending_progress = None
+                self.database_service.save_hardcover_details(details)
+                return SyncResult(updated_state={"protected": True})
+            if not response or not response.get("success") or not response.get("read_id"):
+                self._log(book, "progress", {"percentage": pct}, "Hardcover did not confirm progress")
+                return result
+
+            actual_pct = position / units
+            values = {"progress_seconds": position, "total_seconds": units} if audio else {
+                "pages": position, "total_pages": units,
+            }
+            values["pct"] = actual_pct
+            now = time.time()
+            self.database_service.save_state(State(
+                book_id=book.id, abs_id=book.abs_id, client_name="hardcover",
+                percentage=actual_pct, timestamp=now, last_updated=now,
+            ))
+            details.hardcover_user_book_read_id = response["read_id"]
+            record_write("Hardcover", book.id, values)
+            result = SyncResult(actual_pct, True, values, state_saved=True)
+
+        details.pending_progress = None
+        current = details.hardcover_status_id
+        next_status = None
+        if not details.pending_status_id and book.status not in ("paused", "dnf"):
+            if finished and current != HC_READ and (current != HC_DNF or book.status == "completed"):
+                next_status = HC_READ
+            elif pct > PROGRESS_START_THRESHOLD and current in (HC_WANT_TO_READ, HC_PAUSED):
+                next_status = HC_CURRENTLY_READING
+        if next_status:
+            details.pending_status_id = next_status
+        self.database_service.save_hardcover_details(details)
+        if next_status:
+            self._write_status(book, details, next_status, "status_transition")
+        result.updated_state["status"] = details.hardcover_status_id
         return result
 
-    def _pull_dates_at_match(self, book):
-        """Pull reading dates from Hardcover at match time (one-time fill).
-
-        Accepts a Book object (must be persisted with a valid .id).
-        """
-        try:
-            if not book:
-                return
-            hc_details = self._require_hardcover_details(book)
-            if not hc_details:
-                return
-            user_book = self.hardcover_client.find_user_book(int(hc_details.hardcover_book_id))
-            if not user_book:
-                return
-            reads = user_book.get("user_book_reads", [])
-            if not reads:
-                return
-            read = reads[0]
-            updates = {}
-            if not book.started_at and read.get("started_at"):
-                updates["started_at"] = read["started_at"]
-            if not book.finished_at and read.get("finished_at"):
-                updates["finished_at"] = read["finished_at"]
-            if updates:
-                self.database_service.update_book_reading_fields(book.id, **updates)
-                logger.info(f"Pulled dates at match time for '{book.abs_id}': {updates}")
-        except Exception as e:
-            logger.debug(f"Could not pull dates at match time for '{book.abs_id}': {e}")
-
-    # ── Initial Progress Push ─────────────────────────────────────────
-
-    def push_initial_progress(self, book, hardcover_sync_client):
-        """Push current local progress to Hardcover after initial linking."""
-        states = [s for s in self.database_service.get_states_for_book(book.id) if s.percentage is not None]
-        max_pct = max((s.percentage for s in states), default=0.0)
-        if max_pct <= 0:
-            return  # Nothing to push
-
-        try:
-            from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest
-
-            locator = LocatorResult(percentage=max_pct)
-            request = UpdateProgressRequest(
-                locator_result=locator,
-                txt="Initial sync",
-                previous_location=None,
-            )
-            result = hardcover_sync_client.update_progress(book, request)
-            if result and result.success:
-                import time
-
-                pct = result.updated_state.get("pct", max_pct) if result.updated_state else max_pct
-                state = State(
-                    abs_id=book.abs_id,
-                    book_id=book.id,
-                    client_name="hardcover",
-                    last_updated=time.time(),
-                    percentage=pct,
-                )
-                self.database_service.save_state(state)
-            logger.info(f"Hardcover: pushed initial progress {max_pct:.1%} for '{sanitize_log_data(book.title)}'")
-        except Exception as e:
-            logger.warning(f"Failed to push initial progress to Hardcover: {e}")
-
-    # ── Backfill ───────────────────────────────────────────────────────
-
-    def backfill_hardcover_states(self):
-        """Create Hardcover State records for linked books that have progress but no HC state.
-
-        Runs once at startup to fix books that were linked before push_initial_progress
-        saved state locally.
-        """
-        import time
-
-        all_details = self.database_service.get_all_hardcover_details()
-        backfilled = 0
-
-        for details in all_details:
-            if not details.hardcover_book_id:
-                continue
-
-            # Check if a Hardcover state already exists
-            states = self.database_service.get_states_for_book(details.book_id)
-            hc_states = [s for s in states if s.client_name == "hardcover"]
-            if hc_states:
-                continue
-
-            # Use max progress from other services
-            other_pcts = [s.percentage for s in states if s.percentage is not None]
-            max_pct = max(other_pcts) if other_pcts else 0.0
-            if max_pct <= 0:
-                continue
-
-            state = State(
-                abs_id=details.abs_id,
-                book_id=details.book_id,
-                client_name="hardcover",
-                last_updated=time.time(),
-                percentage=max_pct,
-            )
-            self.database_service.save_state(state)
-            backfilled += 1
-
-        if backfilled:
-            logger.info(f"Hardcover: backfilled {backfilled} state record(s)")
-
-    # ── Automatch ─────────────────────────────────────────────────────
-
-    def _try_match_with_strategy(self, search_func, strategy_name, book_title):
-        """Try a single search strategy and validate it has pages or audio_seconds."""
-        match = search_func()
-        if not match:
-            return None, None
-
-        pages = match.get("pages")
-        if not pages or pages <= 0:
-            logger.info(f"'{book_title}' could not find valid page count using '{strategy_name}' match")
-            return None, match
-
-        return match, None
-
-    def automatch_hardcover(self, book, hardcover_sync_client=None):
-        """Match a book with Hardcover using various search strategies."""
-        if not self.hardcover_client.is_configured():
-            return
-
-        existing_details = self.database_service.get_hardcover_details(book.id)
-        if existing_details:
-            return
-
-        if not self.abs_client or not self.abs_client.is_configured():
-            logger.debug(f"Skipping Hardcover automatch for '{sanitize_log_data(book.title)}': ABS not available")
-            return
-
-        item = self.abs_client.get_item_details(book.abs_id)
-        if not item:
-            return
-
-        meta = item.get("media", {}).get("metadata", {})
-        isbn = meta.get("isbn")
-        asin = meta.get("asin")
-        title = meta.get("title")
-        author = meta.get("authorName")
-
-        match = None
-        matched_by = None
-        first_rejected = None
-        first_rejected_by = None
-
-        search_strategies = [
-            (lambda: self.hardcover_client.search_by_isbn(isbn) if isbn else None, "isbn", isbn),
-            (lambda: self.hardcover_client.search_by_asin(asin) if asin else None, "asin", asin),
-            (
-                lambda: self.hardcover_client.search_by_title_author(title, author) if (title and author) else None,
-                "title_author",
-                title and author,
-            ),
-            (lambda: self.hardcover_client.search_by_title_author(title, "") if title else None, "title", title),
-        ]
-
-        for search_func, strategy_name, condition in search_strategies:
-            if not match and condition:
-                valid_match, rejected_match = self._try_match_with_strategy(search_func, strategy_name, book.title)
-                if valid_match:
-                    match = valid_match
-                    matched_by = strategy_name
-                    break
-                elif rejected_match and not first_rejected:
-                    first_rejected = rejected_match
-                    first_rejected_by = strategy_name
-
-        # Fallback: check if first rejected match has an audiobook edition
-        audio_seconds = None
-        audio_edition_id = None
-        if not match and first_rejected:
-            book_id = first_rejected.get("book_id")
-            if book_id:
-                editions = self.hardcover_client.get_all_editions(book_id) or {}
-                audio_ed = editions.get("audio")
-                if audio_ed and audio_ed.get("audio_seconds") and audio_ed["audio_seconds"] > 0:
-                    match = first_rejected
-                    matched_by = first_rejected_by
-                    audio_seconds = audio_ed["audio_seconds"]
-                    audio_edition_id = str(audio_ed["id"])
-                    page_ed = editions.get("ebook") or editions.get("physical")
-                    if page_ed and page_ed.get("pages") and page_ed["pages"] > 0:
-                        match["edition_id"] = page_ed["id"]
-                        match["pages"] = page_ed["pages"]
-                    else:
-                        match["edition_id"] = audio_ed["id"]
-                        match["pages"] = -1
-                    logger.info(
-                        f"Hardcover: '{sanitize_log_data(meta.get('title'))}' matched as audiobook ({audio_seconds}s)"
-                    )
-
-        if match:
-            hardcover_details = HardcoverDetails(
-                abs_id=book.abs_id,
-                book_id=book.id,
-                hardcover_book_id=match.get("book_id"),
-                hardcover_slug=match.get("slug"),
-                hardcover_edition_id=match.get("edition_id"),
-                hardcover_pages=match.get("pages"),
-                hardcover_audio_seconds=audio_seconds,
-                isbn=isbn,
-                asin=asin,
-                matched_by=matched_by,
-                hardcover_audio_edition_id=audio_edition_id,
-            )
-
-            self.database_service.save_hardcover_details(hardcover_details)
-            self.resolve_editions(hardcover_details)
-            self._get_or_create_user_book(book, hardcover_details, self.select_edition_id(book, hardcover_details))
-            self._pull_dates_at_match(book)
-            log_hardcover_action(
-                self.database_service,
-                abs_id=book.abs_id,
-                book_title=sanitize_log_data(meta.get("title")),
-                direction="push",
-                action="automatch",
-                detail={"matched_by": matched_by, "hardcover_book_id": match.get("book_id"), "slug": match.get("slug")},
-            )
-            logger.info(f"Hardcover: '{sanitize_log_data(meta.get('title'))}' matched (matched by {matched_by})")
-            if hardcover_sync_client:
-                self.push_initial_progress(book, hardcover_sync_client)
-        else:
-            logger.warning(f"Hardcover: No match found for '{sanitize_log_data(meta.get('title'))}'")
-
-    def set_manual_match(self, book_abs_id: str, input_str: str) -> bool:
-        """Manually match an ABS book to a Hardcover book via URL, ID, or Slug."""
-        if not self.hardcover_client.is_configured():
-            logger.error("Hardcover client not configured")
-            return False
-
-        match = self.hardcover_client.resolve_book_from_input(input_str)
-        if not match:
-            logger.error(f"Could not resolve Hardcover book from '{input_str}'")
-            return False
-
-        isbn = None
-        asin = None
-
-        if self.abs_client:
+    def push_local_rating(self, book, rating):
+        if not self.is_configured():
+            return {"hardcover_synced": False, "hardcover_error": "Hardcover not configured"}
+        with hardcover_lock(book.id):
+            details = self._details(book.id)
+            if not details:
+                return {"hardcover_synced": False, "hardcover_error": "Book is not linked to Hardcover"}
             try:
-                item = self.abs_client.get_item_details(book_abs_id)
-                if item:
-                    meta = item.get("media", {}).get("metadata", {})
-                    isbn = meta.get("isbn")
-                    asin = meta.get("asin")
-            except Exception as e:
-                logger.warning(f"Failed to fetch ABS details during manual match: {e}")
+                if not self._ensure_user_book(book, details):
+                    raise RuntimeError("Could not resolve Hardcover library entry")
+                value = None if rating is None else round(min(max(float(rating), 0), 5) * 2) / 2
+                result = self.hardcover_client.update_user_book(details.hardcover_user_book_id, {"rating": value})
+                if not result or result.get("id") != details.hardcover_user_book_id:
+                    raise RuntimeError("Hardcover rejected rating update")
+                record_write("Hardcover", book.id, {"rating": rating})
+                self._log(book, "rating", {"rating": rating})
+                return {"hardcover_synced": True, "hardcover_error": None}
+            except Exception as exc:
+                self._log(book, "rating", {"rating": rating}, sanitize_exception(exc))
+                return {"hardcover_synced": False, "hardcover_error": sanitize_exception(exc)}
 
-        book = self.database_service.get_book_by_ref(book_abs_id)
-        book_id = book.id if book else None
-        details = HardcoverDetails(
-            abs_id=book_abs_id,
-            book_id=book_id,
-            hardcover_book_id=match["book_id"],
-            hardcover_slug=match.get("slug"),
-            hardcover_edition_id=match.get("edition_id"),
-            hardcover_pages=match.get("pages"),
-            hardcover_audio_seconds=match.get("audio_seconds"),
-            isbn=isbn,
-            asin=asin,
-            matched_by="manual",
-        )
+    def unlink(self, book_id):
+        with hardcover_lock(book_id):
+            return self.database_service.unlink_hardcover(book_id)
 
-        self.database_service.save_hardcover_details(details)
-        self.resolve_editions(details)
-        log_hardcover_action(
-            self.database_service,
-            abs_id=book_abs_id,
-            book_id=book_id,
-            book_title=sanitize_log_data(match.get("title", "")),
-            direction="push",
-            action="manual_match",
-            detail={"hardcover_book_id": match["book_id"], "slug": match.get("slug"), "input": input_str},
-        )
-        logger.info(f"Manually matched ABS {book_abs_id} to Hardcover {match['book_id']} ({match.get('title')})")
+    def link(self, book, match, *, matched_by="manual", mode=None):
+        with hardcover_lock(book.id):
+            previous = self.database_service.get_hardcover_details(book.id)
+            if matched_by != "manual":
+                current = self.database_service.get_book_by_id(book.id)
+                if previous or not current or current.hardcover_auto_match_disabled:
+                    return previous
+            edition = str(match["edition_id"]) if match.get("edition_id") else None
+            details = HardcoverDetails(
+                book_id=book.id, abs_id=book.abs_id, hardcover_book_id=str(match["book_id"]),
+                hardcover_slug=match.get("slug"), matched_by=matched_by, isbn=match.get("isbn"), asin=match.get("asin"),
+                hardcover_cover_url=match.get("cached_image"),
+                hardcover_edition_id=edition if mode != "seconds" else None,
+                hardcover_pages=-1 if mode == "seconds" else match.get("pages"),
+                hardcover_audio_edition_id=edition if match.get("audio_seconds") else None,
+                hardcover_audio_seconds=match.get("audio_seconds"),
+            )
+            details.progress_mode = mode
+            details.pending_link = True
+            progress = max_reading_progress(self.database_service.get_states_for_book(book.id))
+            if progress > 0 and mode != "none":
+                details.pending_progress = progress
+            if previous and previous.hardcover_book_id == details.hardcover_book_id:
+                details.hardcover_cover_url = details.hardcover_cover_url or previous.hardcover_cover_url
+                if previous.has_pending_sync:
+                    # Changing format must not lose a failed completion or insert another reread.
+                    details.hardcover_user_id = previous.hardcover_user_id
+                    details.hardcover_user_book_id = previous.hardcover_user_book_id
+                    details.hardcover_user_book_read_id = previous.hardcover_user_book_read_id
+                    details.hardcover_status_id = previous.hardcover_status_id
+                    details.pending_status_id = previous.pending_status_id
+                    details.reread_after_id = previous.reread_after_id
+                    if previous.pending_progress is not None:
+                        details.pending_progress = previous.pending_progress
+            self.database_service.save_hardcover_details(details, replace=True)
+            if self.is_configured():
+                self._deliver(book, details)
+            return details
 
-        if not book:
-            book = Book(abs_id=book_abs_id, title="", status="")
-            book = self.database_service.save_book(book)
-        self._get_or_create_user_book(book, details, self.select_edition_id(book, details))
-        self._pull_dates_at_match(book)
-        return True
+    def find_match(self, book, *, preview=False):
+        """Use provider identifiers when available, then local metadata. Only preview uncertain hits."""
+        metadata = {}
+        if (book.abs_id and not book.abs_id.startswith("bf-") and book.sync_mode != "ebook_only"
+                and self.abs_client and self.abs_client.is_configured()):
+            try:
+                item = self.abs_client.get_item_details(book.abs_id) or {}
+                metadata = (item.get("media") or {}).get("metadata") or {}
+            except Exception as exc:
+                logger.debug("Using local metadata for book %s: %s", book.id, sanitize_exception(exc))
+        isbn = metadata.get("isbn")
+        asin = metadata.get("asin")
+        title = book.title_override or book.title or metadata.get("title")
+        author = book.author_override or book.author or metadata.get("authorName")
+        for key, value, search in (
+            ("isbn", isbn, self.hardcover_client.search_by_isbn),
+            ("asin", asin, self.hardcover_client.search_by_asin),
+        ):
+            if value:
+                match = search(value)
+                if match:
+                    return {**match, "isbn": isbn, "asin": asin, "matched_by": key, "author": author}
+
+        if title and author:
+            match = self.hardcover_client.search_by_title_author(title, author)
+            if match:
+                exact = (match.get("title") or "").strip().casefold() == title.strip().casefold()
+                authors = {name.strip().casefold() for name in match.get("authors", [])}
+                if preview or (exact and author.strip().casefold() in authors):
+                    return {**match, "matched_by": "title_author", "author": author}
+        if preview and title:
+            match = self.hardcover_client.search_by_title_author(title, "")
+            if match:
+                return {**match, "matched_by": "title", "author": author}
+        return None
+
+    def automatch_hardcover(self, book):
+        if not self.is_configured() or book.hardcover_auto_match_disabled or self.database_service.get_hardcover_details(book.id):
+            return
+        match = self.find_match(book)
+        if match:
+            self.link(book, match, matched_by=match["matched_by"])

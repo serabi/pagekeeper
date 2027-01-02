@@ -11,6 +11,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from src.db.models import Book
+from src.services.hardcover_service import HardcoverService
+
 # Add project root to Python path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -32,6 +35,9 @@ class MockHardcoverClient:
     def search_by_isbn(self, isbn):
         return self.search_by_isbn_result
 
+    def search_by_asin(self, asin):
+        return None
+
     def search_by_title_author(self, title, author):
         return self.search_by_title_author_result
 
@@ -43,6 +49,12 @@ class MockHardcoverClient:
 
     def get_book_author(self, book_id):
         return self.author_result
+
+    def get_user_id(self):
+        return 1
+
+    def find_user_book(self, book_id):
+        return None
 
     def update_status(self, book_id, status_id, edition_id=None):
         return {"id": 1, "status_id": status_id}
@@ -56,7 +68,14 @@ class MockContainer:
         self.mock_hardcover_client = MockHardcoverClient()
         self.mock_database_service = Mock()
         self.mock_database_service.get_all_settings.return_value = {}
-        self.mock_hardcover_service = Mock()
+        book = Book(abs_id="test-abs-id", title="Test Book", status="active")
+        book.id = 1
+        self.mock_database_service.get_book_by_ref.return_value = book
+        self.mock_database_service.get_hardcover_details.return_value = None
+        self.mock_database_service.get_states_for_book.return_value = []
+        self.mock_hardcover_service = HardcoverService(
+            self.mock_hardcover_client, self.mock_database_service, self.mock_abs_client,
+        )
         self.mock_hardcover_sync_client = Mock()
 
     def abs_client(self):
@@ -159,7 +178,7 @@ class TestHardcoverResolveEndpoint(unittest.TestCase):
 
     def test_resolve_book_not_in_database_returns_404(self):
         """Test that unknown book returns 404."""
-        self.mock_container.mock_database_service.get_book.return_value = None
+        self.mock_container.mock_database_service.get_book_by_ref.return_value = None
 
         response = self.client.get("/api/hardcover/resolve?abs_id=unknown-book")
 
@@ -169,10 +188,8 @@ class TestHardcoverResolveEndpoint(unittest.TestCase):
 
     def test_resolve_auto_match_by_isbn_success(self):
         """Test successful auto-match using ISBN."""
-        from src.db.models import Book
-
         test_book = Book(abs_id="test-isbn-book", title="Test Book", status="active")
-        self.mock_container.mock_database_service.get_book.return_value = test_book
+        self.mock_container.mock_database_service.get_book_by_ref.return_value = test_book
 
         # Mock ABS metadata with ISBN
         self.mock_container.mock_abs_client.get_item_details.return_value = {
@@ -227,10 +244,8 @@ class TestHardcoverResolveEndpoint(unittest.TestCase):
 
     def test_resolve_not_found_returns_404(self):
         """Test that unmatched book returns 404."""
-        from src.db.models import Book
-
         test_book = Book(abs_id="test-book", title="Unknown Book", status="active")
-        self.mock_container.mock_database_service.get_book.return_value = test_book
+        self.mock_container.mock_database_service.get_book_by_ref.return_value = test_book
 
         self.mock_container.mock_abs_client.get_item_details.return_value = {
             "media": {"metadata": {"title": "Unknown Book"}}
@@ -281,6 +296,7 @@ class TestLinkHardcoverEndpoint(unittest.TestCase):
 
     def test_link_json_success(self):
         """Test successful linking via JSON (new modal flow)."""
+        self.mock_container.mock_hardcover_client.editions_result = [{"id": 67890, "pages": 300}]
         response = self.client.post(
             "/link-hardcover/test-abs-id",
             json={"book_id": 12345, "edition_id": 67890, "pages": 300, "title": "Test Book", "slug": "test-book"},
@@ -291,8 +307,10 @@ class TestLinkHardcoverEndpoint(unittest.TestCase):
         data = response.get_json()
         self.assertTrue(data["success"])
 
-        # Verify database save was called
-        self.mock_container.mock_database_service.save_hardcover_details.assert_called_once()
+        details = self.mock_container.mock_database_service.save_hardcover_details.call_args.args[0]
+        self.assertEqual(details.hardcover_user_book_id, 1)
+        self.assertEqual(details.progress_mode, "pages")
+        self.assertEqual(details.hardcover_pages, 300)
 
     def test_link_json_missing_book_id_returns_400(self):
         """Test that missing book_id returns 400."""
@@ -306,6 +324,7 @@ class TestLinkHardcoverEndpoint(unittest.TestCase):
 
     def test_link_json_audiobook_sets_negative_pages(self):
         """Test that audiobook editions get pages=-1 when pages is None."""
+        self.mock_container.mock_hardcover_client.editions_result = [{"id": 67890, "audio_seconds": 36000}]
         response = self.client.post(
             "/link-hardcover/test-abs-id",
             json={
@@ -325,6 +344,8 @@ class TestLinkHardcoverEndpoint(unittest.TestCase):
         call_args = self.mock_container.mock_database_service.save_hardcover_details.call_args
         saved_details = call_args[0][0]
         self.assertEqual(saved_details.hardcover_pages, -1)
+        self.assertEqual(saved_details.hardcover_audio_edition_id, "67890")
+        self.assertEqual(saved_details.progress_mode, "seconds")
 
 
 class TestGetBookEditionsYearExtraction(unittest.TestCase):
