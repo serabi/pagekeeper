@@ -137,3 +137,11 @@ class SyncClient:
             chapter_progress=locator_result.chapter_progress,
             fragments=locator_result.fragments,
         )
+
+
+def progress_clients_for_book(book: Book, clients: dict[str, SyncClient]):
+    """Ebook-only progress must never reach audiobook clients, including on completion."""
+    for name, client in clients.items():
+        if book.sync_mode == "ebook_only" and "ebook" not in client.get_supported_sync_types():
+            continue
+        yield name, client

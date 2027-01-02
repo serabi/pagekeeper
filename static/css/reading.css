@@ -3836,6 +3836,21 @@ a.r-service-row-name:hover { text-decoration: underline; }
   border-bottom: 0;
 }
 
+#bf-progress .r-service-row-action {
+  color: var(--color-text-muted);
+}
+
+#bf-progress .r-service-row-action:hover {
+  color: var(--color-text);
+}
+
+#bf-progress .r-service-row-action,
+#bf-progress .r-service-row-link-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+
 .bf-progress-info {
   padding: 0 14px 10px 44px;
   color: var(--color-text-muted);
@@ -3861,6 +3876,7 @@ a.r-service-row-name:hover { text-decoration: underline; }
 
 #bf-results button {
   width: 100%;
+  min-height: 44px;
   padding: 10px 0;
   text-align: left;
   background: none;

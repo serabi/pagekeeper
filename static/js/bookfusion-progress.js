@@ -38,7 +38,7 @@
                 }
                 connect.hidden = true;
                 disconnect.hidden = false;
-                status.textContent = 'Connected. Open an audiobook’s Overview tab to link its EPUB.';
+                status.textContent = 'Connected. Open a book’s Overview tab to link its EPUB.';
             } catch (err) {
                 status.textContent = err.message;
             } finally {
@@ -94,6 +94,10 @@
         }
 
         const show = byId('bf-show-search');
+        if (!show) return;
+        const confirmation = panel.dataset.ebookOnly === 'true'
+            ? 'PageKeeper will track your reading progress from BookFusion.'
+            : 'On the next sync, the app that is behind will move forward.';
         const editions = byId('bf-editions');
         const query = byId('bf-query');
         const results = byId('bf-results');
@@ -126,7 +130,7 @@
                     choice.textContent = [book.title, book.author, book.filename, '#' + book.id].filter(Boolean).join(' · ');
                     choice.addEventListener('click', () => PKModal.confirm({
                         title: 'Link this BookFusion edition?',
-                        message: choice.textContent + '. Confirm this is the same EPUB. On the next sync, the app that is behind will move forward.',
+                        message: choice.textContent + '. Confirm this is the same EPUB. ' + confirmation,
                         confirmLabel: 'Link EPUB',
                         onConfirm: () => changeLink('link', { id: book.id, query: title })
                     }));
@@ -138,6 +142,12 @@
                 submit.disabled = false;
             }
         });
+
+        if (location.hash === '#bf-progress') {
+            history.replaceState(null, '', location.pathname + location.search);
+            show.click();
+            panel.scrollIntoView({block: 'center'});
+        }
     }
 
     if (byId('bf-connect')) setupAccount();

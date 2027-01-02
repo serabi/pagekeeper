@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from src.api.bookfusion_reader import ReaderError
 from src.blueprints.helpers import dashboard_origin_allowed, get_container, get_database_service
 from src.blueprints.settings_bp import dashboard_admin_allowed
+from src.db.models import BookFusionProgressLink
 from src.utils.bookfusion_position import verified_epub
 
 progress_bp = Blueprint("bookfusion_progress", __name__, url_prefix="/api/bookfusion/progress")
@@ -67,14 +68,8 @@ def search():
 def link(book_id):
     db = get_database_service()
     book = db.get_book_by_id(book_id)
-    if (
-        not book
-        or not book.abs_id
-        or book.abs_id.startswith("bf-")
-        or not book.ebook_filename
-        or book.sync_mode != "audiobook"
-    ):
-        return jsonify(error="Pair the audiobook with an EPUB first."), 409
+    if not BookFusionProgressLink.can_link(book):
+        return jsonify(error="Choose a book with a local EPUB first."), 409
     _, digest = verified_epub(get_container().ebook_parser(), book)
     reader = get_container().bookfusion_reader()
     with reader.lock:

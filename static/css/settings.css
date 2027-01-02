@@ -784,6 +784,10 @@ input:checked + .slider::before {
   }
 }
 
+#bf-progress-account .help-text {
+  color: var(--color-text-muted);
+}
+
 #bf-progress-account [hidden] {
   display: none;
 }

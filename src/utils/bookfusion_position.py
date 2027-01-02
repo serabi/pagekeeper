@@ -13,7 +13,7 @@ def verified_epub(parser, book, expected_digest=None):
     """Bind a progress link to one local EPUB, including cached Grimmory files."""
     name = book.ebook_filename
     if not name or not name.lower().endswith(".epub"):
-        raise ReaderError("Pair an EPUB with this audiobook first.", 409)
+        raise ReaderError("Choose a book with a local EPUB first.", 409)
     try:
         path = get_local_epub(name, parser.books_dir, parser.epub_cache_dir, require_unique=True)
         if not path:
