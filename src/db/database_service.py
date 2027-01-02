@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
+from src.api.bookfusion_client import BookFusionClient
+
 from .book_repository import BookRepository
 from .bookfusion_repository import BookFusionRepository
 from .detected_repository import DetectedRepository
@@ -143,13 +145,15 @@ class DatabaseService:
 
             alembic_cfg = Config(str(alembic_ini))
             alembic_cfg.set_main_option("script_location", str(alembic_dir))
-            alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{self.db_path}")
+            database_url = self.db_manager.engine.url
+            # ConfigParser interpolates percent signs in the encoded URL.
+            alembic_cfg.set_main_option("sqlalchemy.url", str(database_url).replace("%", "%%"))
 
             # Check current revision
             from sqlalchemy import create_engine
             from sqlalchemy import inspect as sa_inspect
 
-            engine = create_engine(f"sqlite:///{self.db_path}")
+            engine = create_engine(database_url)
 
             try:
                 inspector = sa_inspect(engine)
@@ -423,7 +427,8 @@ class DatabaseService:
         self._ensure_book_kosync_document(result)
         if is_new and book.title:
             self._tbr.auto_link_by_title(book)
-            self._bookfusion.auto_link_by_title(book)
+            if BookFusionClient.is_configured():
+                self._bookfusion.auto_link_by_title(book)
         return result
 
     def _ensure_book_kosync_document(self, book):
@@ -432,8 +437,8 @@ class DatabaseService:
         except Exception as exc:
             logger.warning("Failed to ensure KoSync document for book %s: %s", book.id, exc)
 
-    def save_hardcover_details(self, details):
-        result = self._hardcover.save_hardcover_details(details)
+    def save_hardcover_details(self, details, *, replace=False):
+        result = self._hardcover.save_hardcover_details(details, replace=replace)
         # Auto-link: if a TBR item has this hardcover_book_id, set its book_id
         if details.hardcover_book_id and details.book_id:
             try:

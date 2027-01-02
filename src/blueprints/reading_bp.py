@@ -9,6 +9,8 @@ from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, render_template, request
 
+from src.api.bookfusion_client import bookfusion_enabled
+from src.api.bookfusion_reader import BookFusionReader
 from src.blueprints.helpers import (
     find_grimmory_metadata,
     get_abs_service,
@@ -18,7 +20,9 @@ from src.blueprints.helpers import (
     get_enabled_grimmory_server_ids,
     get_hardcover_book_url,
 )
+from src.db.models import BookFusionProgressLink
 from src.services.book_metadata_service import build_book_metadata, build_service_info
+from src.services.calibre_library import current_calibre_number
 from src.services.reading_service import ReadingService
 from src.services.reading_stats_service import ReadingStatsService
 from src.utils.cover_resolver import resolve_book_covers
@@ -64,7 +68,7 @@ def _metadata_override_value(book, field):
     return value if isinstance(value, str) and value else None
 
 
-def _compute_reading_display_names(book, *, grimmory_by_filename=None, abs_metadata_by_id=None):
+def _compute_reading_display_names(book, *, grimmory_by_filename=None, abs_metadata_by_id=None, grimmory_source_id=None):
     """Resolve enriched title/author the same way as reading cards and detail `book` dict.
 
     Used by `_build_book_reading_data` and the metadata-overrides API so clients see
@@ -85,7 +89,7 @@ def _compute_reading_display_names(book, *, grimmory_by_filename=None, abs_metad
 
     display_title = book.title or ""
     display_author = ""
-    bl_meta = find_grimmory_metadata(book, grimmory_by_filename) if grimmory_by_filename else None
+    bl_meta = find_grimmory_metadata(book, grimmory_by_filename, grimmory_source_id) if grimmory_by_filename else None
     if bl_meta and bl_meta.title:
         stems = set()
         for check_fn in (book.ebook_filename, book.original_ebook_filename):
@@ -105,7 +109,7 @@ def _compute_reading_display_names(book, *, grimmory_by_filename=None, abs_metad
         display_author = book.author
 
     if not display_author:
-        display_author = book.ebook_filename or ""
+        display_author = getattr(book, "calibre_filename", None) or book.ebook_filename or ""
 
     source_title = display_title
     source_author = display_author
@@ -168,10 +172,12 @@ def _build_book_reading_data(
     grimmory_by_filename=None,
     abs_metadata_by_id=None,
     hardcover_details=None,
+    grimmory_source_id=None,
 ):
     """Build a reading-focused data dict for a single book."""
     names = _compute_reading_display_names(
-        book, grimmory_by_filename=grimmory_by_filename, abs_metadata_by_id=abs_metadata_by_id
+        book, grimmory_by_filename=grimmory_by_filename, abs_metadata_by_id=abs_metadata_by_id,
+        grimmory_source_id=grimmory_source_id,
     )
     display_title = names["display_title"]
     display_author = names["display_author"]
@@ -258,6 +264,7 @@ def reading_index():
     all_hardcover = database_service.get_all_hardcover_details()
     hardcover_by_book = {h.book_id: h for h in all_hardcover}
 
+    grimmory_sources = database_service.get_grimmory_sources_by_book([b.id for b in books])
     all_book_data = [
         _build_book_reading_data(
             b,
@@ -265,6 +272,7 @@ def reading_index():
             grimmory_by_filename,
             abs_metadata_by_id,
             hardcover_details=hardcover_by_book.get(b.id),
+            grimmory_source_id=grimmory_sources.get(b.id),
         )
         for b in books
     ]
@@ -401,6 +409,7 @@ def reading_detail(book_ref):
     )
     abs_metadata_by_id = _get_cached_abs_reading_metadata_by_id()
 
+    grimmory_source = database_service.get_grimmory_sources_by_book([book.id]).get(book.id)
     hc_details = database_service.get_hardcover_details(book.id)
     book_data = _build_book_reading_data(
         book,
@@ -408,11 +417,12 @@ def reading_detail(book_ref):
         grimmory_by_filename,
         abs_metadata_by_id=abs_metadata_by_id,
         hardcover_details=hc_details,
+        grimmory_source_id=grimmory_source,
     )
     journals = database_service.get_reading_journals(book.id)
 
     # Synthesize started/finished timeline entries from book dates if missing
-    existing_events = {j.event for j in journals}
+    existing_events = {j.event for j in journals if not book.current_read_start_id or j.id >= book.current_read_start_id}
     synthetic = []
     if book.started_at and "started" not in existing_events:
         synthetic.append(_synthetic_journal(book.abs_id, "started", book.started_at))
@@ -425,17 +435,23 @@ def reading_detail(book_ref):
     # BookFusion highlights matched to this book
     bf_highlights = database_service.get_bookfusion_highlights_for_book_by_book_id(book.id)
 
+    linked_catalog = database_service.is_bookfusion_linked_by_book_id(book.id)
     has_bookfusion_link = (
         (book.abs_id or "").startswith("bf-")
         or len(bf_highlights) > 0
-        or database_service.is_bookfusion_linked_by_book_id(book.id)
+        or linked_catalog
     )
 
-    # Check if book is eligible for BookFusion upload (has ebook file)
-    bookfusion_upload_eligible = bool(book.ebook_filename or book.original_ebook_filename)
-
     container = get_container()
-    metadata = build_book_metadata(book, container, database_service, abs_service)
+    bookfusion = container.bookfusion_client()
+    bookfusion_upload_eligible = bool(
+        bookfusion and bookfusion.upload_api_key and (book.ebook_filename or book.original_ebook_filename)
+    )
+    bookfusion_refresh_eligible = bool(linked_catalog and bookfusion and bookfusion.highlights_api_key)
+    progress_connected = BookFusionReader.is_configured()
+    progress_link = database_service.get_bookfusion_progress_link(book.id) if BookFusionReader.has_account() else None
+    progress_available = bookfusion_enabled() and (progress_link or BookFusionProgressLink.can_link(book))
+    metadata = build_book_metadata(book, container, database_service, abs_service, grimmory_source_id=grimmory_source)
     author_override = _metadata_override_value(book, "author_override")
     if author_override:
         metadata["author"] = author_override
@@ -493,10 +509,18 @@ def reading_detail(book_ref):
     return render_template(
         "reading_detail.html",
         book=book_data,
+        calibre_number=current_calibre_number(getattr(book, "calibre_source_id", None)),
+        calibre_filename=getattr(book, "calibre_filename", None),
         journals=journals,
+        current_read_start_id=book.current_read_start_id,
         bf_highlights=bf_highlights,
         has_bookfusion_link=has_bookfusion_link,
         bookfusion_upload_eligible=bookfusion_upload_eligible,
+        bookfusion_refresh_eligible=bookfusion_refresh_eligible,
+        bookfusion_progress_available=bool(progress_available),
+        bookfusion_progress_connected=progress_connected,
+        bookfusion_progress_link=progress_link,
+        bookfusion_progress_changed=progress_link and not progress_link.matches(book),
         has_linked_tbr=has_linked_tbr,
         metadata=metadata,
         services_enabled=services_enabled,
@@ -616,9 +640,19 @@ def update_progress(book_ref):
     container = get_container()
     result = _get_reading_service().set_progress(book.id, percentage, container)
     if not result["success"]:
-        return jsonify(result), 404
+        return jsonify(result), 404 if result.get("error") == "Book not found" else 400
 
-    return jsonify({"success": True, "percentage": percentage})
+    return jsonify(result)
+
+
+@reading_bp.route("/api/reading/book/<int:book_id>/reread", methods=["POST"])
+def start_reread(book_id):
+    book = get_book_or_404(book_id)
+    data = request.get_json(silent=True)
+    result = get_container().sync_manager().progress_reset_service.start_reread(
+        book.id, unlink_bookfusion=isinstance(data, dict) and data.get("unlink_bookfusion") is True,
+    )
+    return jsonify(result), 200 if result["success"] else 409
 
 
 @reading_bp.route("/api/reading/book/<book_ref>/dates", methods=["POST"])
@@ -704,6 +738,7 @@ def update_metadata_overrides(book_ref):
     names = _compute_reading_display_names(
         updated,
         grimmory_by_filename=grimmory_by_filename,
+        grimmory_source_id=database_service.get_grimmory_sources_by_book([book.id]).get(book.id),
         abs_metadata_by_id=abs_metadata_by_id,
     )
 
@@ -723,7 +758,10 @@ def sync_dates_to_hardcover(book_ref):
     """Push local started_at/finished_at to Hardcover, overwriting HC dates."""
     book = get_book_or_404(book_ref)
     container = get_container()
-    synced, message = container.reading_date_service().push_dates_to_hardcover(book.id, force=True)
+    data = request.get_json(silent=True) or {}
+    synced, message = container.reading_date_service().push_dates_to_hardcover(
+        book.id, force=True, clear_missing=data.get("clear_missing") is True,
+    )
     if synced:
         return jsonify({"success": True, "message": message})
     return json_error(message, 400)
@@ -798,8 +836,10 @@ def delete_journal(journal_id):
     # If this was the last started/finished journal, clear the corresponding book field
     cleared_field = None
     if event in ("started", "finished"):
-        remaining = database_service.find_journal_by_event(book_id, event)
-        if not remaining:
+        book = database_service.get_book_by_id(book_id)
+        boundary = book.current_read_start_id or 0
+        remaining = database_service.get_reading_journal_entries_for_book(book_id, event)
+        if journal_id >= boundary and not any(j.id >= boundary for j in remaining):
             cleared_field = "started_at" if event == "started" else "finished_at"
             database_service.update_book_reading_fields(book_id, **{cleared_field: None})
 
@@ -826,13 +866,19 @@ def update_journal(journal_id):
             new_dt = datetime.strptime(date_str, "%Y-%m-%d")
         except ValueError:
             return json_error("Invalid date format (expected YYYY-MM-DD)", 400)
+        book = database_service.get_book_by_id(existing.book_id)
+        current = not book.current_read_start_id or journal_id >= book.current_read_start_id
+        if current:
+            field = "started_at" if existing.event == "started" else "finished_at"
+            try:
+                database_service.update_book_reading_dates(existing.book_id, **{field: date_str})
+            except ValueError as exc:
+                return json_error(str(exc), 400)
         journal = database_service.update_reading_journal(journal_id, created_at=new_dt)
-        # Also update the corresponding book field
-        field = "started_at" if existing.event == "started" else "finished_at"
-        database_service.update_book_reading_fields(existing.book_id, **{field: date_str})
         return jsonify(
             {
                 "success": True,
+                "current_read": current,
                 "journal": {
                     "id": journal.id,
                     "event": journal.event,

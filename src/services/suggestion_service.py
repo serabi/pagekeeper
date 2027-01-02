@@ -11,6 +11,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
+from src.api.bookfusion_client import BookFusionClient
 from src.api.grimmory_client import GRIMMORY_AUDIO_BOOK_TYPES
 from src.db.models import DetectedBook, PendingSuggestion
 from src.utils.string_utils import clean_book_title
@@ -235,22 +236,16 @@ class SuggestionService:
             return None
 
     def _get_bookfusion_context(self) -> dict:
-        try:
-            bf_books = list(self.database_service.get_bookfusion_books() or [])
-        except TypeError:
-            bf_books = []
+        if not BookFusionClient.is_configured():
+            return {"books": [], "by_title_author": {}, "by_title": {}, "has_catalog": False}
 
-        try:
-            linked_book_ids = list(self.database_service.get_bookfusion_linked_book_ids() or [])
-        except TypeError:
-            linked_book_ids = []
-
-        visible_books = [b for b in bf_books if not getattr(b, "hidden", False)]
+        visible_books = [
+            book for book in self.database_service.get_bookfusion_books()
+            if not book.hidden and not book.matched_book_id
+        ]
         by_title_author = {}
         by_title = {}
         for book in visible_books:
-            if book.matched_book_id:
-                continue
             norm_title = self._normalize_title(book.title or book.filename or "")
             norm_author = self._normalize_author(book.authors or "")
             if not norm_title:
@@ -260,7 +255,6 @@ class SuggestionService:
             by_title.setdefault(norm_title, []).append(book)
         return {
             "books": visible_books,
-            "linked_book_ids": linked_book_ids,
             "by_title_author": by_title_author,
             "by_title": by_title,
             "has_catalog": bool(visible_books),
@@ -331,13 +325,16 @@ class SuggestionService:
         bookfusion_context: dict | None = None,
         include_filesystem: bool = True,
         errors: set[str] | None = None,
+        *,
+        report_progress: bool = False,
     ) -> list[dict]:
         candidates = []
         seen = set()
 
-        self._update_rescan_status(phase="loading_grimmory", message="Loading Grimmory candidates...")
         bl_client = self.grimmory_client
         if bl_client and bl_client.is_configured():
+            if report_progress:
+                self._update_rescan_status(phase="loading_grimmory", message="Loading Grimmory candidates...")
             try:
                 for book in bl_client.get_all_books() or []:
                     try:
@@ -375,7 +372,8 @@ class SuggestionService:
             try:
                 batch_size = max(1, int(os.environ.get("SUGGESTIONS_RESCAN_FS_BATCH_SIZE", "200")))
                 pause_ms = max(0, int(os.environ.get("SUGGESTIONS_RESCAN_PAUSE_MS", "20")))
-                self._update_rescan_status(phase="loading_filesystem", message="Scanning local EPUB files...")
+                if report_progress:
+                    self._update_rescan_status(phase="loading_filesystem", message="Scanning local EPUB files...")
                 for idx, epub in enumerate(self.books_dir.rglob("*.epub"), start=1):
                     dedupe_key = ("filesystem", epub.name.lower())
                     if dedupe_key in seen:
@@ -395,10 +393,11 @@ class SuggestionService:
                         }
                     )
                     if idx % batch_size == 0:
-                        self._update_rescan_status(
-                            phase="loading_filesystem",
-                            message=f"Scanning local EPUB files... {idx} processed",
-                        )
+                        if report_progress:
+                            self._update_rescan_status(
+                                phase="loading_filesystem",
+                                message=f"Scanning local EPUB files... {idx} processed",
+                            )
                         if pause_ms:
                             time.sleep(pause_ms / 1000.0)
             except Exception as e:
@@ -406,8 +405,9 @@ class SuggestionService:
                 if errors is not None:
                     errors.add("Local EPUB files")
 
-        if bookfusion_context:
-            self._update_rescan_status(phase="loading_bookfusion", message="Loading BookFusion candidates...")
+        if bookfusion_context and bookfusion_context["books"]:
+            if report_progress:
+                self._update_rescan_status(phase="loading_bookfusion", message="Loading BookFusion candidates...")
             for book in bookfusion_context["books"]:
                 dedupe_key = ("bookfusion", book.bookfusion_id)
                 if dedupe_key in seen:
@@ -1345,6 +1345,7 @@ class SuggestionService:
             bookfusion_context=bookfusion_context,
             include_filesystem=True,
             errors=errors,
+            report_progress=True,
         )
 
         created = 0

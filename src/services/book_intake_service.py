@@ -12,6 +12,7 @@ from src.db.book_repository import KoSyncOwnershipConflict
 from src.db.models import Book, StorytellerSubmission
 from src.services.kosync_service import ensure_kosync_document
 from src.utils.logging_utils import sanitize_log_data
+from src.utils.managed_epub import REVIEW_EPUB, is_calibre_book
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,9 @@ class BookIntakeService:
         self.attempt_hardcover_automatch = attempt_hardcover_automatch
 
     def import_audio_only(self, *, abs_id, title, duration, author=None, subtitle=None) -> Book:
+        existing = self.database_service.get_book_by_abs_id(abs_id)
+        if is_calibre_book(existing):
+            return existing
         book = Book(
             abs_id=abs_id,
             title=title,
@@ -108,6 +112,7 @@ class BookIntakeService:
         if not ebook_filename and not storyteller_uuid and not kosync_doc_id:
             return IntakeResult(error="An ebook or Storyteller selection is required", status_code=400)
 
+        bl_book = None
         if ebook_filename:
             bl_book, bl_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
             if ebook_source_id and not bl_book:
@@ -126,6 +131,7 @@ class BookIntakeService:
         book = Book(
             abs_id=None,
             title=title,
+            author=(bl_book or {}).get("authors") or None,
             ebook_filename=ebook_filename,
             kosync_doc_id=kosync_doc_id,
             status="not_started",
@@ -148,6 +154,7 @@ class BookIntakeService:
             self.database_service.resolve_detected_book(storyteller_uuid, source="storyteller")
         if ebook_filename:
             self._resolve_grimmory_detection(ebook_filename, ebook_source_id)
+        self.attempt_hardcover_automatch(self.container, book)
         return IntakeResult(book=book)
 
     def attach_ebook(self, *, abs_id, ebook_filename, ebook_source_id=None) -> IntakeResult:
@@ -157,6 +164,8 @@ class BookIntakeService:
         book = self.database_service.get_book_by_ref(abs_id)
         if not book:
             return IntakeResult(error="Book not found", status_code=404)
+        if is_calibre_book(book):
+            return IntakeResult(error=REVIEW_EPUB, status_code=409)
 
         bl_book, bl_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
         if ebook_source_id and not bl_book:
@@ -425,6 +434,7 @@ class BookIntakeService:
             self._resolve_grimmory_detection(prepared.ebook_filename, prepared.ebook_source_id)
         except Exception as exc:
             logger.warning("Grimmory audiobook link committed but companion cleanup failed: %s", exc)
+        self.attempt_hardcover_automatch(self.container, book)
         return IntakeResult(book=book)
 
     def _grimmory_audio_target(self, audio_source_id, ebook_book, kosync_doc_id):
@@ -470,6 +480,8 @@ class BookIntakeService:
 
         current_book = self.database_service.get_book_by_ref(abs_id)
         existing_book = self.database_service.get_book_by_kosync_id(kosync_doc_id)
+        if is_calibre_book(current_book) or is_calibre_book(existing_book):
+            return IntakeResult(error=REVIEW_EPUB, status_code=409)
         if not isinstance(getattr(existing_book, "id", None), int):
             existing_book = None
         merge_book = (

@@ -3,11 +3,11 @@
 import re
 from datetime import date, datetime
 
-from sqlalchemy import case, delete, update
+from sqlalchemy import case, delete, extract, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .base_repository import BaseRepository
-from .models import Book, ReadingGoal, ReadingJournal, State
+from .models import Book, BookFusionProgressLink, HardcoverDetails, KosyncDocument, ReadingGoal, ReadingJournal, State
 
 VALID_JOURNAL_EVENTS = {"started", "progress", "finished", "paused", "dnf", "resumed", "note", "highlight"}
 BOOKFUSION_ENTRY_SPLIT = "\n\u2014 "
@@ -41,10 +41,66 @@ class ReadingRepository(BaseRepository):
             session.expunge(obj)
             return obj
 
+    def begin_reread(self, book_id, *, hardcover_status, unlink_bookfusion=False):
+        """Archive the previous dates and start a new read in one transaction."""
+        with self.get_session() as session:
+            book = session.get(Book, book_id)
+            if not book or book.status != "completed":
+                raise ValueError("Only a completed book can be read again.")
+            pairing = session.get(BookFusionProgressLink, book_id)
+            if pairing:
+                if not unlink_bookfusion:
+                    raise ValueError("BookFusion progress is linked. Refresh and confirm unlinking before starting a new read.")
+                session.delete(pairing)
+            details = session.query(HardcoverDetails).filter_by(book_id=book_id).first()
+            linked = details and details.hardcover_book_id and details.matched_by != "cover_picker"
+            if linked:
+                if details.has_pending_sync:
+                    raise ValueError("Sync the previous read or unlink Hardcover before starting a new read.")
+                details.read_conflict = False
+                details.pending_status_id = hardcover_status
+                details.hardcover_user_book_read_id = None
+                if details.progress_mode != "none":
+                    details.reread_after_id = 0
+
+            for event, value in (("started", book.started_at), ("finished", book.finished_at)):
+                if value and not self._current_events(session, book, event).first():
+                    session.add(ReadingJournal(
+                        book_id=book.id, abs_id=book.abs_id, event=event, created_at=datetime.fromisoformat(value),
+                        percentage=1.0 if event == "finished" else None,
+                    ))
+            today = date.today()
+            started = ReadingJournal(
+                book_id=book.id, abs_id=book.abs_id, event="started", created_at=datetime.combine(today, datetime.min.time()),
+            )
+            session.add(started)
+            session.flush()
+            book.current_read_start_id = started.id
+            book.started_at = today.isoformat()
+            book.finished_at = None
+            book.activity_flag = False
+            book.status = "active"
+            session.execute(delete(State).where(State.book_id == book.id))
+            session.execute(update(KosyncDocument).where(KosyncDocument.linked_book_id == book.id).values(
+                percentage=0, progress="", timestamp=None,
+            ))
+            return bool(linked)
+
+    @staticmethod
+    def _current_events(session, book, event):
+        return session.query(ReadingJournal).filter_by(book_id=book.id, event=event).filter(
+            ReadingJournal.id >= (book.current_read_start_id or 0),
+        ).order_by(ReadingJournal.id.desc())
+
     def reset_book_reading_progress(self, book_id, zero_states=(), *, reprocess=False):
         with self.get_session() as session:
             cleared = session.execute(delete(State).where(State.book_id == book_id)).rowcount
+            session.execute(delete(BookFusionProgressLink).where(BookFusionProgressLink.book_id == book_id))
             session.add_all(zero_states)
+            session.execute(update(HardcoverDetails).where(HardcoverDetails.book_id == book_id).values(
+                pending_progress=None, pending_status_id=None, reread_after_id=None,
+                pending_completion=None,
+            ))
             session.execute(
                 update(Book).where(Book.id == book_id).values(
                     started_at=None,
@@ -93,9 +149,7 @@ class ReadingRepository(BaseRepository):
                 setattr(book, field, value)
                 if value:
                     timestamp = datetime.combine(date.fromisoformat(value), datetime.min.time())
-                    journal = session.query(ReadingJournal).filter_by(book_id=book_id, event=event).order_by(
-                        ReadingJournal.id.desc()
-                    ).first()
+                    journal = self._current_events(session, book, event).first()
                     if journal and journal.created_at.date() != timestamp.date():
                         journal.created_at = timestamp
             session.flush()
@@ -222,6 +276,21 @@ class ReadingRepository(BaseRepository):
             ["target_books"],
         )
 
+    @staticmethod
+    def _previous_finishes(session, year):
+        return session.query(ReadingJournal.created_at, Book.rating).join(
+            Book, Book.id == ReadingJournal.book_id,
+        ).filter(
+            ReadingJournal.event == "finished",
+            ReadingJournal.id < Book.current_read_start_id,
+            extract("year", ReadingJournal.created_at) == year,
+        )
+
+    def get_previous_read_finishes(self, year):
+        """Finishes before the current read stay in the journal when the book dates reset."""
+        with self.get_session() as session:
+            return self._previous_finishes(session, year).all()
+
     def get_reading_stats(self, year):
         """Backward-compatible lightweight stats summary."""
         with self.get_session() as session:
@@ -234,6 +303,7 @@ class ReadingRepository(BaseRepository):
                 )
                 .count()
             )
+            books_finished += self._previous_finishes(session, year).count()
             currently_reading = session.query(Book).filter(Book.status == "active").count()
             total_tracked = (
                 session.query(Book)

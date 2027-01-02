@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, current_app, flash, jsonify, redirect, request, url_for
 
+from src.services.hardcover_service import progress_mode
 from src.utils.http import json_error
 
 logger = logging.getLogger(__name__)
@@ -16,12 +17,13 @@ logger = logging.getLogger(__name__)
 hardcover_bp = Blueprint("hardcover", __name__)
 
 
-def _hardcover_pages_value(pages, audio_seconds):
-    if pages is not None:
-        return int(pages)
-    if audio_seconds is not None:
-        return -1
-    return None
+def _local_book(database, ref):
+    # The edition picker sends PageKeeper IDs. Older form links can still carry provider IDs.
+    if ref.isdecimal():
+        book = database.get_book_by_id(int(ref))
+        if book:
+            return book
+    return database.get_book_by_ref(ref)
 
 
 def _get_dependencies():
@@ -113,212 +115,107 @@ def api_hardcover_resolve():
             user_message="Hardcover not configured",
         )
 
-    book_data = None
-    author = None
-    book = database_service.get_book_by_ref(abs_id)
-    existing_details = database_service.get_hardcover_details(book.id) if book else None
-
-    if manual_input:
-        # Manual input provided - resolve directly
-        book_data = hardcover_client.resolve_book_from_input(manual_input)
+    book = _local_book(database_service, abs_id)
+    if not book:
+        return json_error("Book not found", 404, found=False, user_message="Book not found")
+    service = container.hardcover_service()
+    existing = database_service.get_hardcover_details(book.id)
+    if existing and existing.matched_by == "cover_picker":
+        existing = None
+    if manual_input or existing:
+        book_data = hardcover_client.resolve_book_from_input(manual_input or existing.hardcover_book_id)
     else:
-        # Check if there's an existing Hardcover link for this ABS book
-        if existing_details and existing_details.hardcover_book_id:
-            # Use the existing linked book instead of auto-matching
-            book_data = hardcover_client.resolve_book_from_input(existing_details.hardcover_book_id)
-
-        if not book_data:
-            # No existing link (or fetch failed) - fall back to auto-match from ABS metadata
-            if not book:
-                return json_error("Book not found", 404, found=False, user_message="Book not found")
-
-            # Get metadata from ABS (if available)
-            item = container.abs_client().get_item_details(abs_id)
-            if item:
-                meta = item.get("media", {}).get("metadata", {})
-                isbn = meta.get("isbn")
-                asin = meta.get("asin")
-                title = meta.get("title")
-                author = meta.get("authorName")
-            else:
-                # ABS unavailable — fall back to DB book title
-                isbn = None
-                asin = None
-                title = book.title
-                author = None
-
-            # Try match cascade: ISBN -> ASIN -> title+author -> title only
-            if isbn:
-                book_data = hardcover_client.search_by_isbn(isbn)
-
-            if not book_data and asin:
-                book_data = hardcover_client.search_by_isbn(asin)
-
-            if not book_data and title and author:
-                book_data = hardcover_client.search_by_title_author(title, author)
-
-            if not book_data and title:
-                book_data = hardcover_client.search_by_title_author(title, "")
-
+        book_data = service.find_match(book, preview=True)
     if not book_data:
-        return jsonify(
-            {
-                "found": False,
-                "message": "Could not find book. Please enter Hardcover URL or ID.",
-            }
-        ), 404
+        return jsonify(found=False, message="Could not find book. Please enter Hardcover URL or ID."), 404
 
-    # Fetch all editions for this book
     book_id = book_data["book_id"]
     editions = hardcover_client.get_book_editions(book_id)
-
-    # Get author from Hardcover (prefer over ABS since we're linking to Hardcover)
-    hardcover_author = hardcover_client.get_book_author(book_id)
-
-    # Only show linked_edition_id if we're displaying the same book that's linked
-    linked_edition_id = None
-    if existing_details and str(existing_details.hardcover_book_id) == str(book_id):
-        linked_edition_id = existing_details.hardcover_edition_id
-
+    if editions is None:
+        return jsonify(found=False, message="Could not load Hardcover editions. Try again."), 502
+    same_book = existing and str(existing.hardcover_book_id) == str(book_id)
+    mode = progress_mode(book, existing) if same_book else ("pages" if book.sync_mode == "ebook_only" else "seconds")
     return jsonify(
-        {
-            "found": True,
-            "book_id": book_id,
-            "title": book_data.get("title"),
-            "author": hardcover_author or author or "",
-            "slug": book_data.get("slug"),
-            "cached_image": book_data.get("cached_image"),
-            "editions": editions,
-            "linked_edition_id": linked_edition_id,
-        }
+        found=True, book_id=book_id, title=book_data.get("title"),
+        author=hardcover_client.get_book_author(book_id) or book_data.get("author") or "",
+        slug=book_data.get("slug"), cached_image=book_data.get("cached_image"), editions=editions,
+        linked_edition_id=service.select_edition_id(book, existing) if same_book else None,
+        progress_mode=mode,
     )
 
 
-@hardcover_bp.route("/link-hardcover/<abs_id>", methods=["POST"])
+@hardcover_bp.route("/link-hardcover/<abs_id>", methods=["POST", "DELETE"])
 def link_hardcover(abs_id):
-    """
-    Link a book to Hardcover with a specific edition.
-    Supports both JSON (new modal flow) and form data (legacy flow).
-    """
-    from src.db.models import HardcoverDetails
+    """Link an explicit edition or legacy URL, or forget the local link without touching Hardcover."""
+    database, container, error = _get_dependencies()
+    if error:
+        return error
+    book = _local_book(database, abs_id)
+    if not book:
+        return jsonify(error="Book not found"), 404
+    service = container.hardcover_service()
+    if request.method == "DELETE":
+        service.unlink(book.id)
+        return jsonify(success=True)
+    if not service.is_configured():
+        return jsonify(error="Hardcover not configured"), 400
 
-    database_service, container, error_response = _get_dependencies()
-    if error_response:
-        return error_response
-    database_service = cast(Any, database_service)
-    container = cast(Any, container)
-
-    # Check if JSON request (new flow) or form data (legacy flow)
+    client = container.hardcover_client()
+    mode = None
     if request.is_json:
         data = request.get_json()
-        book_id = data.get("book_id")
+        if not isinstance(data, dict) or not data.get("book_id"):
+            return jsonify(error="Missing book_id"), 400
+        try:
+            book_id = int(data["book_id"])
+            if book_id <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify(error="Invalid book_id"), 400
+        match = {key: data.get(key) for key in ("title", "slug", "cached_image")}
+        match["book_id"] = book_id
         edition_id = data.get("edition_id")
-        pages = data.get("pages")
-        audio_seconds = data.get("audio_seconds")
-        title = data.get("title")
-        slug = data.get("slug")
-        cached_image = data.get("cached_image")
-
-        if not book_id:
-            return jsonify({"error": "Missing book_id"}), 400
-
-        try:
-            # Determine cover URL: use provided cached_image, or preserve existing
-            cover_url = cached_image
-            book = database_service.get_book_by_ref(abs_id)
-            if not book:
-                return jsonify({"error": "Book not found"}), 404
-            if not cover_url and book:
-                existing = database_service.get_hardcover_details(book.id)
-                if existing and existing.hardcover_cover_url:
-                    cover_url = existing.hardcover_cover_url
-            hardcover_details = HardcoverDetails(
-                abs_id=abs_id,
-                book_id=book.id,
-                hardcover_book_id=str(book_id),
-                hardcover_slug=slug,
-                hardcover_edition_id=str(edition_id) if edition_id is not None else None,
-                hardcover_pages=_hardcover_pages_value(pages, audio_seconds),
-                hardcover_audio_seconds=int(audio_seconds) if audio_seconds is not None else None,
-                hardcover_cover_url=cover_url,
-                matched_by="manual",
-            )
-
-            database_service.save_hardcover_details(hardcover_details)
-        except Exception as e:
-            logger.error(f"Failed to save hardcover details: {e}")
-            return jsonify({"error": "Database update failed"}), 500
-
-        # Post-link setup (non-fatal): resolve editions, create user_book, pull dates, push progress
-        try:
-            hc_service = container.hardcover_service()
-            hc_service.resolve_editions(hardcover_details)
-
-            book = database_service.get_book_by_ref(abs_id)
-            if book:
-                hc_service._get_or_create_user_book(book, hardcover_details, edition_id)
-                hc_service._pull_dates_at_match(book)
-                # Re-fetch: _pull_dates_at_match may have updated dates in DB
-                book = database_service.get_book_by_ref(abs_id)
-                hc_service.push_initial_progress(book, container.hardcover_sync_client())
-        except Exception as e:
-            logger.warning(f"Post-link Hardcover setup failed (link saved): {e}")
-
-        return jsonify({"success": True, "title": title})
-
-    # Legacy form data flow
-    url = request.form.get("hardcover_url", "").strip()
-    if not url:
-        return redirect(url_for("dashboard.index"))
-
-    # Resolve book
-    book_data = container.hardcover_client().resolve_book_from_input(url)
-    if not book_data:
-        flash(f"Could not find book for: {url}", "error")
-        return redirect(url_for("dashboard.index"))
-
-    try:
-        book = database_service.get_book_by_ref(abs_id)
-        if not book:
-            flash("Book not found", "error")
+        if edition_id:
+            editions = client.get_book_editions(book_id)
+            if editions is None:
+                return jsonify(error="Could not verify the edition. Try again."), 502
+            edition = next((ed for ed in editions if str(ed["id"]) == str(edition_id)), None)
+            if not edition:
+                return jsonify(error="This edition is no longer available. Choose another edition."), 400
+            if (edition.get("audio_seconds") or 0) > 0:
+                mode = "seconds"
+            elif (edition.get("pages") or 0) > 0:
+                mode = "pages"
+            else:
+                return jsonify(error="Choose an edition with pages or a duration, or no specific edition."), 400
+            match.update(edition_id=edition["id"], pages=edition.get("pages"), audio_seconds=edition.get("audio_seconds"))
+        elif "edition_id" in data:
+            mode = "none"
+    else:
+        url = request.form.get("hardcover_url", "").strip()
+        if not url:
             return redirect(url_for("dashboard.index"))
-        edition_id = book_data.get("edition_id")
-        pages = book_data.get("pages")
-        audio_seconds = book_data.get("audio_seconds")
-        hardcover_details = HardcoverDetails(
-            abs_id=abs_id,
-            book_id=book.id,
-            hardcover_book_id=str(book_data["book_id"]),
-            hardcover_slug=book_data.get("slug"),
-            hardcover_edition_id=str(edition_id) if edition_id is not None else None,
-            hardcover_pages=_hardcover_pages_value(pages, audio_seconds),
-            hardcover_audio_seconds=int(audio_seconds) if audio_seconds is not None else None,
-            matched_by="manual",
-        )
+        match = client.resolve_book_from_input(url)
+        if not match:
+            flash("Could not find that book on Hardcover.", "error")
+            return redirect(url_for("dashboard.index"))
 
-        database_service.save_hardcover_details(hardcover_details)
-    except Exception as e:
-        logger.error(f"Failed to save hardcover details: {e}")
-        flash("Database update failed", "error")
-        return redirect(url_for("dashboard.index"))
-
-    # Post-link setup (non-fatal): resolve editions, create user_book, pull dates, push progress
     try:
-        hc_service = container.hardcover_service()
-        hc_service.resolve_editions(hardcover_details)
-
-        book = database_service.get_book_by_ref(abs_id)
-        if book:
-            hc_service._get_or_create_user_book(book, hardcover_details, book_data.get("edition_id"))
-            hc_service._pull_dates_at_match(book)
-            # Re-fetch: _pull_dates_at_match may have updated dates in DB
-            book = database_service.get_book_by_ref(abs_id)
-            hc_service.push_initial_progress(book, container.hardcover_sync_client())
-    except Exception as e:
-        logger.warning(f"Post-link Hardcover setup failed (link saved): {e}")
-
-    flash(f"Linked Hardcover: {book_data.get('title')}", "success")
-
+        details = service.link(book, match, mode=mode)
+    except ValueError as exc:
+        if request.is_json:
+            return json_error(str(exc), 409)
+        flash(str(exc), "warning")
+        return redirect(url_for("dashboard.index"))
+    if request.is_json:
+        return jsonify(success=True, title=match.get("title"), hardcover_pending=details.has_pending_sync,
+                       hardcover_protected=bool(details.read_conflict))
+    if details.read_conflict:
+        flash("The Hardcover read has changed. Its progress was left alone.", "warning")
+    elif details.has_pending_sync:
+        flash("Linked locally. PageKeeper will retry the Hardcover sync.", "warning")
+    else:
+        flash(f"Linked Hardcover: {match.get('title')}", "success")
     return redirect(url_for("dashboard.index"))
 
 
@@ -345,8 +242,6 @@ def api_cover_search():
 @hardcover_bp.route("/api/book/<abs_id>/cover", methods=["POST"])
 def set_book_cover(abs_id):
     """Set or update a book's cover image from Hardcover or a custom URL."""
-    from src.db.models import HardcoverDetails
-
     database_service, container, error_response = _get_dependencies()
     if error_response:
         return error_response
@@ -356,7 +251,7 @@ def set_book_cover(abs_id):
     if not data:
         return jsonify({"error": "No data provided"}), 400
 
-    book = database_service.get_book_by_ref(abs_id)
+    book = _local_book(database_service, abs_id)
     if not book:
         return jsonify({"error": "Book not found"}), 404
 
@@ -365,35 +260,9 @@ def set_book_cover(abs_id):
 
     if source == "hardcover":
         cached_image = data.get("cached_image", "")
-        book_id = data.get("book_id")
-        slug = data.get("slug")
-
         if not cached_image:
             return jsonify({"error": "No image URL provided"}), 400
-
         cover_url = cached_image
-
-        # Update or create HardcoverDetails with the cover URL
-        existing = database_service.get_hardcover_details(book.id)
-        if existing:
-            existing.hardcover_cover_url = cover_url
-            if book_id:
-                existing.hardcover_book_id = str(book_id)
-            if slug:
-                existing.hardcover_slug = slug
-            database_service.save_hardcover_details(existing)
-        else:
-            details = HardcoverDetails(
-                abs_id=abs_id,
-                book_id=book.id,
-                hardcover_book_id=str(book_id) if book_id else "",
-                hardcover_slug=slug,
-                hardcover_cover_url=cover_url,
-                matched_by="cover_picker",
-            )
-            database_service.save_hardcover_details(details)
-
-        # Promote to custom_cover_url so it takes highest waterfall priority
         book.custom_cover_url = cover_url
         database_service.save_book(book)
 
@@ -407,12 +276,6 @@ def set_book_cover(abs_id):
         book.custom_cover_url = url
         database_service.save_book(book)
         cover_url = url
-
-        # Clear hardcover_cover_url when picking a custom cover
-        hc_details = database_service.get_hardcover_details(book.id)
-        if hc_details and hc_details.hardcover_cover_url:
-            hc_details.hardcover_cover_url = None
-            database_service.save_hardcover_details(hc_details)
 
     else:
         return jsonify({"error": "Invalid source"}), 400
@@ -428,17 +291,12 @@ def delete_book_cover(abs_id):
         return error_response
     database_service = cast(Any, database_service)
 
-    book = database_service.get_book_by_ref(abs_id)
+    book = _local_book(database_service, abs_id)
     if not book:
         return jsonify({"error": "Book not found"}), 404
 
     if book.custom_cover_url:
         book.custom_cover_url = None
         database_service.save_book(book)
-
-    hc_details = database_service.get_hardcover_details(book.id)
-    if hc_details and hc_details.hardcover_cover_url:
-        hc_details.hardcover_cover_url = None
-        database_service.save_hardcover_details(hc_details)
 
     return jsonify({"success": True})

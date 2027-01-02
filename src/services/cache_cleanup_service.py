@@ -1,5 +1,7 @@
 import logging
 
+from src.utils.managed_epub import cache_lock
+
 logger = logging.getLogger(__name__)
 
 
@@ -11,6 +13,10 @@ class CacheCleanupService:
         self.epub_cache_dir = epub_cache_dir
 
     def cleanup(self):
+        with cache_lock:
+            self._cleanup()
+
+    def _cleanup(self):
         if not self.epub_cache_dir.exists():
             return
 

@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING
 
+from src.services.reading_progress import max_reading_progress
+
 if TYPE_CHECKING:
     from src.db.database_service import DatabaseService
 
@@ -31,6 +33,13 @@ class ReadingStatsService:
         books_finished = 0
         currently_reading = 0
         ratings = []
+
+        if any(getattr(book, "current_read_start_id", None) for book in books):
+            for finished, rating in self.database_service.get_previous_read_finishes(year):
+                books_finished += 1
+                monthly_finished[finished.month - 1] += 1
+                if rating is not None:
+                    ratings.append(float(rating))
 
         for book in books:
             progress = self._max_progress_percent(states_by_book.get(book.id, []))
@@ -69,12 +78,7 @@ class ReadingStatsService:
 
     @staticmethod
     def _max_progress_percent(states) -> float:
-        max_progress = 0.0
-        for state in states:
-            pct = getattr(state, "percentage", None)
-            if pct is not None:
-                max_progress = max(max_progress, float(pct) * 100.0)
-        return min(max_progress, 100.0)
+        return min(max_reading_progress(states) * 100, 100.0)
 
     @staticmethod
     def _is_genuinely_reading(book, progress_percent: float) -> bool:

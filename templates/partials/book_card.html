@@ -1,5 +1,5 @@
 {# Book card macro — extracted from index.html for reuse and readability #}
-{% macro render_book_card(mapping, integrations, grimmory_label='Grimmory') %}
+{% macro render_book_card(mapping, integrations) %}
 {# Calculate sync discrepancy for highlighting #}
 {% set progress_values = [] %}
 {% if mapping.states.abs is defined and mapping.states.abs.percentage is not none %}
@@ -29,17 +29,17 @@ else 0 %}
 
     {# Cover image section — clickable link to book detail page #}
     <div class="book-cover-section">
-        <a href="/reading/book/{{ mapping.id }}?from=dashboard" class="book-cover-link">
+        <a href="/reading/book/{{ mapping.id }}?from=dashboard" class="book-cover-link" aria-label="Open {{ mapping.title }}">
             <div class="book-cover-inner">
                 {% if mapping.cover_url %}
-                <img src="{{ mapping.cover_url }}" alt="Cover" class="book-cover" loading="lazy"
+                <img src="{{ mapping.cover_url }}" alt="" class="book-cover" loading="lazy"
                     onerror="{% if mapping.kosync_doc_id %}this.onerror=function(){this.style.display='none'; this.nextElementSibling.classList.remove('hidden');}; this.src='/covers/{{ mapping.kosync_doc_id }}.jpg';{% else %}this.style.display='none'; this.nextElementSibling.classList.remove('hidden');{% endif %}">
                 <div class="book-cover-placeholder hidden">
-                    {% if mapping.placeholder_logo %}<img src="{{ mapping.placeholder_logo }}" alt="" class="book-cover-placeholder-logo">{% endif %}
+                    {% if mapping.placeholder_logo %}<img src="{{ mapping.placeholder_logo }}" alt="" class="book-cover-placeholder-logo">{% else %}<span class="cover-fallback">{{ mapping.title }}</span>{% endif %}
                 </div>
                 {% else %}
                 <div class="book-cover-placeholder">
-                    {% if mapping.placeholder_logo %}<img src="{{ mapping.placeholder_logo }}" alt="" class="book-cover-placeholder-logo">{% endif %}
+                    {% if mapping.placeholder_logo %}<img src="{{ mapping.placeholder_logo }}" alt="" class="book-cover-placeholder-logo">{% else %}<span class="cover-fallback">{{ mapping.title }}</span>{% endif %}
                 </div>
                 {% endif %}
             </div>
@@ -54,7 +54,7 @@ else 0 %}
             </div>
         </div>
 
-        <div class="book-author">{{ mapping.abs_author or mapping.ebook_filename or '—' }}</div>
+        <div class="book-author">{{ mapping.abs_author or mapping.calibre_filename or mapping.ebook_filename or '—' }}</div>
 
         <p data-job-action-status role="status"></p>
         {% if mapping.status == 'processing' %}
@@ -231,27 +231,27 @@ else 0 %}
                             {% endif %}
 
                             {# Grimmory - hide for audio-only #}
-                            {% if bt != 'audio-only' and integrations.grimmory %}
-                            {% if mapping.states.grimmory is defined or mapping.grimmory_id %}
+                            {% if bt != 'audio-only' and integrations.grimmory and not mapping.calibre_filename %}
+                            {% if mapping.grimmory_state or mapping.grimmory_id %}
                             <a href="{{ mapping.grimmory_url|default('#') }}" target="_blank" rel="noopener noreferrer"
-                                class="service-item" title="Open in {{ grimmory_label }}">
+                                class="service-item" title="Open in {{ mapping.grimmory_label }}">
                                 <img src="/static/grimmory.png" alt="GR" class="service-icon">
-                                <span class="service-name">{{ grimmory_label }}</span>
+                                <span class="service-name">{{ mapping.grimmory_label }}</span>
                                 <span class="service-value">
-                                    {% if mapping.states.grimmory is defined %}
-                                    {{ '%.1f' | format(mapping.states.grimmory.percentage) }}%
+                                    {% if mapping.grimmory_state %}
+                                    {{ '%.1f' | format(mapping.grimmory_state.percentage) }}%
                                     {% else %}
-                                    0.0%
+                                    --
                                     {% endif %}
                                 </span>
                             </a>
                             {% else %}
                             <div class="service-item">
                                 <img src="/static/grimmory.png" alt="GR" class="service-icon grayscale-muted">
-                                <span class="service-name">{{ grimmory_label }}</span>
+                                <span class="service-name">Grimmory</span>
                                 <span class="service-value cursor-pointer color-inherit"
                                     onclick='openGrimmoryModal({{ mapping.id }}, {{ mapping.title|tojson }})'
-                                    title="Link to {{ grimmory_label }}">
+                                    title="Link to Grimmory">
                                     <span class="link-icon">+</span>
                                 </span>
                             </div>
@@ -259,7 +259,7 @@ else 0 %}
                             {% endif %}
 
                             {# Hardcover #}
-                            {% if integrations.hardcover %}
+                            {% if integrations.hardcover or mapping.hardcover_linked %}
                             <div class="service-item progress-item-hc">
                                 <a href="{{ mapping.hardcover_url or 'https://hardcover.app' }}" target="_blank"
                                     rel="noopener noreferrer"
@@ -268,20 +268,24 @@ else 0 %}
                                     <span class="service-icon-wrap">
                                         <img src="/static/hardcover.svg" alt="HC"
                                             class="service-icon {% if not mapping.hardcover_book_id %}grayscale-muted{% endif %}">
-                                        {% if mapping.hardcover_status_mismatch %}
-                                        <span class="hc-mismatch-dot" title="Hardcover status out of sync (push pending)"></span>
+                                        {% if mapping.hardcover_pending or mapping.hardcover_status_mismatch %}
+                                        <span class="hc-mismatch-dot" title="{{ 'Sync pending' if mapping.hardcover_pending else 'Hardcover status differs' }}"></span>
                                         {% endif %}
                                     </span>
                                 </a>
                                 <span class="service-name">Hardcover</span>
                                 <span class="service-value cursor-pointer color-inherit" title="Click to edit Hardcover link"
-                                    data-book-id="{{ mapping.id }}" data-title="{{ mapping.hardcover_title|default('')|escape }}"
+                                    data-book-id="{{ mapping.id }}" data-title="{{ mapping.title }}" data-linked="{{ 'true' if mapping.hardcover_linked else 'false' }}"
                                     onclick="linkHardcover(event)">
                                     {% if mapping.hardcover_book_id %}
-                                    {% if mapping.states.hardcover is defined %}
+                                    {% if mapping.hardcover_protected %}
+                                    Check read
+                                    {% elif mapping.hardcover_pending %}
+                                    Pending
+                                    {% elif mapping.states.hardcover is defined %}
                                     {{ '%.0f' | format(mapping.states.hardcover.percentage|default(0)) }}%
                                     {% else %}
-                                    0%
+                                    --
                                     {% endif %}
                                     {% else %}
                                     <span class="link-icon">+</span>
@@ -291,19 +295,30 @@ else 0 %}
                             {% endif %}
 
                             {# BookFusion #}
-                            {% if integrations.bookfusion is defined and integrations.bookfusion %}
-                            <div class="service-item">
-                                <img src="/static/bookfusion-logo.svg" alt="BF" class="service-icon {% if not mapping.bookfusion_linked %}grayscale-muted{% endif %}">
+                            {% set bf_progress = mapping.bookfusion_progress_available %}
+                            {% set bf_count = mapping.bookfusion_highlight_count %}
+                            {% if bf_progress or bf_count or (integrations.bookfusion and mapping.bookfusion_linked) %}
+                            {% set bf_tab = 'overview#bf-progress' if bf_progress else 'highlights' if bf_count else 'overview' %}
+                            <a class="service-item" href="/reading/book/{{ mapping.id }}?from=dashboard&amp;tab={{ bf_tab }}"
+                                title="{{ 'BookFusion progress' if bf_progress else 'BookFusion highlights' }}">
+                                <img src="/static/bookfusion-logo.svg" alt="" class="service-icon {% if bf_progress and not mapping.bookfusion_progress_linked %}grayscale-muted{% endif %}">
                                 <span class="service-name">BookFusion</span>
                                 <span class="service-value color-inherit">
-                                    {% if mapping.bookfusion_linked %}Linked{% else %}<span class="link-icon">+</span>{% endif %}
+                                    {% if bf_progress and not mapping.bookfusion_progress_linked %}
+                                    <span class="link-icon" aria-label="Link EPUB">+</span>
+                                    {% elif bf_progress and mapping.states.bookfusion is defined %}
+                                    {{ '%.0f' | format(mapping.states.bookfusion.percentage|default(0)) }}%
+                                    {% elif not bf_progress and bf_count %}
+                                    {{ bf_count }} highlight{{ 's' if bf_count != 1 }}
+                                    {% else %}Linked{% endif %}
                                 </span>
-                            </div>
+                            </a>
                             {% endif %}
                         </div>
                         {% endif %}
 
                         <div class="card-menu-divider"></div>
+                        {% set clear_progress_message = "Clear progress and unlink BookFusion? Your position in BookFusion will stay unchanged." if mapping.bookfusion_progress_linked else "Clear all reading progress for this book across all synced platforms?" %}
                         {# Direct actions (always in main view) #}
                         {% if mapping.status == 'active' %}
                         <button class="card-menu-item" onclick='syncNow({{ mapping.id }}, this)'>Sync Now</button>
@@ -350,7 +365,7 @@ else 0 %}
                         <button class="card-menu-item" onclick='dnfBook({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark DNF</button>
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         <button type="button" class="card-menu-item card-menu-warning"
-                            onclick='showConfirmModal("Clear Progress", "Clear all reading progress for this book across all synced platforms?", {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
+                            onclick='showConfirmModal("Clear Progress", {{ clear_progress_message|tojson }}, {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
                         {% elif mapping.status == 'paused' %}
                         <button class="card-menu-item" onclick='resumeBook({{ mapping.id }}, this)'>Resume</button>
                         <button class="card-menu-item" onclick='dnfBook({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark DNF</button>
@@ -362,12 +377,11 @@ else 0 %}
                         <button class="card-menu-item" onclick='dnfBook({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark DNF</button>
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         {% elif mapping.status == 'completed' %}
-                        <button type="button" class="card-menu-item card-menu-warning"
-                            onclick='showConfirmModal("Clear Progress", "Clear all reading progress for this book across all synced platforms?", {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
+                        <button type="button" class="card-menu-item" onclick='closeAllMenus(); startReread({{ mapping.id }}{% if mapping.bookfusion_progress_linked %}, true{% endif %})'>Read Again</button>
                         {% else %}
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         <button type="button" class="card-menu-item card-menu-warning"
-                            onclick='showConfirmModal("Clear Progress", "Clear all reading progress for this book across all synced platforms?", {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
+                            onclick='showConfirmModal("Clear Progress", {{ clear_progress_message|tojson }}, {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
                         {% endif %}
 
                         <div class="card-menu-divider"></div>

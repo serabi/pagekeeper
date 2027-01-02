@@ -5,7 +5,9 @@ import os
 import time
 
 from src.db.models import State
+from src.services.hardcover_service import hardcover_lock
 from src.services.mapping_cleanup_service import cleanup_mapping_resources
+from src.services.reading_progress import max_reading_progress, push_reading_progress
 from src.services.status_machine import StatusMachine
 
 logger = logging.getLogger(__name__)
@@ -23,11 +25,7 @@ class ReadingService:
         If as_percent=True, returns 0-100 (rounded to 1 decimal).
         Otherwise returns 0.0-1.0.
         """
-        raw = 0.0
-        for state in states:
-            pct = getattr(state, "percentage", None)
-            if pct is not None:
-                raw = max(raw, float(pct))
+        raw = max_reading_progress(states)
         if as_percent:
             return min(round(raw * 100, 1), 100.0)
         return raw
@@ -39,6 +37,9 @@ class ReadingService:
 
         Returns a dict with 'success', 'status', 'previous_status', and optionally 'error'.
         """
+        if new_status == "completed":
+            return self.mark_complete_with_sync(book_id, container, allowed_from=allowed_from)
+
         book = self.database_service.get_book_by_id(book_id)
         if not book:
             return {"success": False, "error": "Book not found"}
@@ -51,99 +52,65 @@ class ReadingService:
             allowed_from=allowed_from,
         )
 
-    def mark_complete_with_sync(self, book_id, container, *, perform_delete=False):
-        """Full completion flow: push 100% to all clients, record locally, optionally delete.
+    def mark_complete_with_sync(self, book_id: int, container, *, perform_delete=False, allowed_from=None):
+        """Keep the same read through the local finish, reader updates and optional deletion."""
+        with hardcover_lock(book_id):
+            book = self.database_service.get_book_by_ref(book_id)
+            if not book:
+                return {"success": False, "error": "Book not found"}
 
-        This is the books.py mark_complete path which pushes progress to all sync clients
-        and handles the delete-after-completion flow.
-        """
-        from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest
-
-        book = self.database_service.get_book_by_ref(book_id)
-        if not book:
-            return {"success": False, "error": "Book not found"}
-
-        locator = LocatorResult(percentage=1.0)
-        update_req = UpdateProgressRequest(locator_result=locator, txt="Book finished", previous_location=None)
-
-        for client_name, client in container.sync_clients().items():
-            if client.is_configured():
-                try:
-                    if client_name.lower() == "abs":
-                        client.abs_client.mark_finished(book.abs_id)
-                    else:
-                        client.update_progress(book, update_req)
-                except Exception as e:
-                    logger.warning(f"Completion sync to {client_name} failed: {e}")
-
-                state = State(
-                    abs_id=book.abs_id,
-                    book_id=book.id,
-                    client_name=client_name.lower(),
-                    percentage=1.0,
-                    timestamp=int(time.time()),
-                    last_updated=int(time.time()),
-                )
-                self.database_service.save_state(state)
-
-        if book.status != "completed":
-            result = self.status_machine.transition(book, "completed", "completion_sync", container=container)
+            result = self.status_machine.transition(
+                book, "completed", "completion_sync", container=container, allowed_from=allowed_from,
+            )
             if not result["success"]:
                 return result
+            result.update(push_reading_progress(self.database_service, book, container, 1.0, completing=True))
+            if perform_delete and (result.get("hardcover_pending") or result.get("hardcover_protected")
+                                   or "Hardcover" in result.get("failed_clients", [])):
+                return {**result, "delete_skipped": True}
 
-        if perform_delete:
-            manager = container.sync_manager()
-            cleanup_mapping_resources(
-                book,
-                container=container,
-                manager=manager,
-                database_service=self.database_service,
-                abs_service=container.abs_service(),
-                grimmory_client=container.grimmory_client_group(),
-                collection_name=os.environ.get("ABS_COLLECTION_NAME", "Synced with KOReader"),
-            )
-            manager.background_job_service.stop_job(book.id, deleting=True)
+            if perform_delete:
+                manager = container.sync_manager()
+                cleanup_mapping_resources(
+                    book,
+                    container=container,
+                    manager=manager,
+                    database_service=self.database_service,
+                    abs_service=container.abs_service(),
+                    grimmory_client=container.grimmory_client_group(),
+                    collection_name=os.environ.get("ABS_COLLECTION_NAME", "Synced with KOReader"),
+                )
+                manager.background_job_service.stop_job(book.id, deleting=True)
 
-        return {"success": True}
+            return result
 
     def set_progress(self, book_id, percentage, container):
         """Save manual progress and propagate to sync clients.
 
         Returns a dict with 'success' and 'percentage', or 'success' and 'error'.
         """
-        book = self.database_service.get_book_by_id(book_id)
-        if not book:
-            return {"success": False, "error": "Book not found"}
+        with hardcover_lock(book_id):
+            book = self.database_service.get_book_by_id(book_id)
+            if not book:
+                return {"success": False, "error": "Book not found"}
 
-        if percentage > 0 and book.status not in ("active", "paused", "dnf", "completed"):
-            result = self.status_machine.transition(book, "active", "manual_progress", container=container)
-            if not result["success"]:
-                return result
+            if book.status == "completed" and percentage < 1:
+                return {"success": False, "error": "Use Read Again to start a new read."}
 
-        state = State(
-            abs_id=book.abs_id,
-            book_id=book.id,
-            client_name="manual",
-            percentage=percentage,
-            last_updated=time.time(),
-            timestamp=time.time(),
-        )
-        self.database_service.save_state(state)
+            if percentage > 0 and book.status not in ("active", "paused", "dnf", "completed"):
+                result = self.status_machine.transition(book, "active", "manual_progress", container=container)
+                if not result["success"]:
+                    return result
 
-        # Trigger sync to propagate progress to other linked services
-        try:
-            from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest
+            state = State(
+                abs_id=book.abs_id,
+                book_id=book.id,
+                client_name="manual",
+                percentage=percentage,
+                last_updated=time.time(),
+                timestamp=time.time(),
+            )
+            self.database_service.save_state(state)
 
-            sync_clients = container.sync_clients()
-            locator = LocatorResult(percentage=percentage)
-            req = UpdateProgressRequest(locator_result=locator)
-            for client_name, client in sync_clients.items():
-                if client.is_configured():
-                    try:
-                        client.update_progress(book, req)
-                    except Exception as e:
-                        logger.debug(f"Progress sync to {client_name} failed: {e}")
-        except Exception as e:
-            logger.debug(f"Could not propagate progress: {e}")
-
-        return {"success": True, "percentage": percentage}
+            warnings = push_reading_progress(self.database_service, book, container, percentage)
+            return {"success": True, "percentage": percentage, **warnings}
