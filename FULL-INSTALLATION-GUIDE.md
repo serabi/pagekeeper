@@ -49,11 +49,12 @@ Create a directory for PageKeeper and download the example compose file:
 ```bash
 mkdir pagekeeper && cd pagekeeper
 mkdir data
-curl -O https://raw.githubusercontent.com/serabi/pagekeeper/main/docker-compose.example.yml
-cp docker-compose.example.yml docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/serabi/pagekeeper/main/docker-compose.example.yml -o docker-compose.yml
 ```
 
-Here is the minimal configuration (what the example file provides):
+Compose creates a private project network automatically. On Linux, make sure UID 1000 can write to `./data`.
+
+Here is the minimal configuration:
 
 ```yaml
 services:
@@ -76,7 +77,7 @@ services:
   pagekeeper:
     image: ghcr.io/serabi/pagekeeper:latest
     # To pin a specific version:
-    # image: ghcr.io/serabi/pagekeeper:0.1.3
+    # image: ghcr.io/serabi/pagekeeper:0.1.18
     container_name: pagekeeper
     restart: unless-stopped
 
@@ -135,7 +136,7 @@ Open `http://<your-server-ip>:4477` in your browser. You should see the dashboar
 ```bash
 docker compose logs -f          # Watch logs in real time
 docker compose ps               # Check container status
-curl http://localhost:4477/healthcheck   # Quick health check
+curl -fsS http://localhost:4477/readyz   # Checks database readiness
 ```
 
 ---
@@ -556,6 +557,62 @@ All settings are configurable from the web UI and persist in the database. Envir
 
 ---
 
+### Securing API secrets at rest
+
+PageKeeper encrypts API keys, tokens, and passwords (e.g. `HARDCOVER_TOKEN`,
+`BOOKFUSION_API_KEY`, `KOSYNC_KEY`) before storing them in the SQLite database.
+Encryption uses Fernet with a key derived from a master secret that is **never
+written to the database**.
+
+The master secret is discovered in this order:
+
+1. `PAGEKEEPER_SETTINGS_ENCRYPTION_KEY` — the recommended, dedicated secret.
+2. The persistent Flask secret (`FLASK_SECRET_KEY`, or the auto-generated
+   `/data/.flask_secret_key` file) as a fallback.
+
+To set a dedicated key, generate a strong value and pass it as an environment
+variable:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+```yaml
+environment:
+  - PAGEKEEPER_SETTINGS_ENCRYPTION_KEY=your-generated-secret
+```
+
+Existing plaintext secrets are migrated to encrypted form automatically on the
+next startup — no manual steps are needed, and the migration is idempotent.
+Before that one-way migration encrypts the first secret, PageKeeper writes a
+timestamped backup of the database next to it
+(`database.db.pre-settings-encryption-YYYYMMDD-HHMMSS-*`). Backups are created
+with owner-only (`0600`) permissions, and older matching backups are tightened
+to `0600` on the next settings migration check. If the backup cannot be
+written the migration is skipped and your plaintext secrets are left untouched,
+so an upgrade never encrypts without leaving a recovery point. The backup is
+only created when there is at least one plaintext secret to migrate.
+
+Setting a dedicated `PAGEKEEPER_SETTINGS_ENCRYPTION_KEY` is **strongly
+recommended**: it keeps your encryption key independent of the Flask session
+secret, so rotating or regenerating the session secret never strands your stored
+secrets. The active key source is logged at startup (the source class only,
+never the key value) to help diagnose wrong-key errors.
+
+**Key loss still means re-entering secrets.** If you lose the master secret,
+encrypted secret *values* cannot be decrypted and must be re-entered in
+**Settings**. The pre-encryption backup gives you an upgrade recovery path (the
+pre-migration plaintext), but it is not a substitute for backing the key up
+alongside your `data/` directory. PageKeeper preserves undecryptable secret rows
+rather than overwriting them, and logs which secrets could not be decrypted (by
+name only) so the condition is visible.
+
+**Key rotation:** to rotate the master secret, move the old value to
+`PAGEKEEPER_SETTINGS_ENCRYPTION_KEY_PREVIOUS` and set the new value in
+`PAGEKEEPER_SETTINGS_ENCRYPTION_KEY`. PageKeeper keeps decrypting with the
+previous key while re-encrypting writes under the new key. Remove the previous
+key once all secrets have been re-saved.
+
 ## 8. Volume Reference
 
 | Container Path | Purpose | Required | Mode |
@@ -603,7 +660,7 @@ docker compose logs --tail=50    # Check for error messages
 
 Common issues:
 - **Port conflict**: Another service is using port 4477. Change the host port in your compose file (e.g. `8080:4477`).
-- **Permission error on `/data`**: Ensure the directory exists and is writable: `mkdir -p ./data && chmod 777 ./data`
+- **Permission error on `/data`**: PageKeeper runs as UID 1000. For a newly created, empty data directory on Linux, run `sudo chown 1000 ./data` from the Compose directory.
 
 ### Internal server error on dashboard
 
@@ -626,6 +683,13 @@ docker compose logs --tail=100 | grep -A 10 "ERROR"
 - Check `/data/logs/` for detailed error output
 
 ### Database issues
+
+Database upgrades fail closed when migration history or required schema is
+missing. Pre-Alembic databases are upgraded automatically only when all four
+original baseline tables (`books`, `hardcover_details`, `states`, and `jobs`)
+and their baseline columns are present. Partial or manually altered legacy
+schemas must be restored from backup or repaired before PageKeeper will start;
+they are never stamped as current automatically.
 
 The database is a SQLite file at `/data/database.db`. To reset:
 ```bash
