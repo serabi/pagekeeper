@@ -133,7 +133,7 @@ input[type="number"]:focus,
 textarea:focus {
   outline: none;
   border-color: var(--color-primary-hover);
-  background: rgba(53, 47, 80, 0.8);
+  background: var(--color-bg-input);
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.1);
 }
 
@@ -177,14 +177,14 @@ select option {
 }
 
 select:hover {
-  background: rgba(53, 47, 80, 0.8);
+  background: var(--color-bg-input);
   border-color: var(--color-primary-border);
 }
 
 select:focus {
   outline: none;
   border-color: var(--color-primary-hover);
-  background: rgba(53, 47, 80, 0.8);
+  background: var(--color-bg-input);
 }
 
 /* Input size variants */
@@ -261,7 +261,7 @@ select:focus {
   width: 28px;
   height: 28px;
   background: var(--color-primary-hover);
-  color: white;
+  color: var(--color-on-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -395,7 +395,7 @@ select:focus {
   width: 28px;
   height: 28px;
   background: var(--color-primary-hover);
-  color: white;
+  color: var(--color-on-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;

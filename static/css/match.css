@@ -174,7 +174,7 @@
   width: 28px;
   height: 28px;
   background: var(--color-primary-hover);
-  color: white;
+  color: var(--color-on-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -779,7 +779,7 @@ input[type="radio"] {
   width: 28px;
   height: 28px;
   background: var(--color-primary-hover);
-  color: white;
+  color: var(--color-on-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;
