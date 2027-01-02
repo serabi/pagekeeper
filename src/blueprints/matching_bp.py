@@ -386,6 +386,7 @@ def _serialize_detected_pairing(detected, members=None):
         "companions": list(companion_matches.values()),
         "review_url": _pairing_review_url(review_detected, top_match),
         "find_companion_url": _pairing_review_url(review_detected),
+        "companion_format": "ebook" if _effective_media_format(review_detected) == "audiobook" else "audiobook",
         "review_supported": review_supported,
         "top_match": _serialize_detected_match(top_match) if top_match else None,
         "alternatives": [_serialize_detected_match(match) for match in supported_matches[1:]],
