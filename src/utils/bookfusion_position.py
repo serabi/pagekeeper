@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from itertools import chain
 
 from bs4 import BeautifulSoup, CData, NavigableString, Tag
 
@@ -66,7 +67,7 @@ def _read_cfi(cfi):
 
 def _chapter(spine, index):
     chapter = next((part for part in spine if part["spine_index"] == index + 1), None)
-    if not chapter or chapter["end"] <= chapter["start"]:
+    if not chapter or chapter["end"] < chapter["start"]:
         raise _invalid()
     return chapter
 
@@ -122,6 +123,8 @@ def _resolve_point(chapter, steps, offset):
         if not isinstance(node, Tag) or step <= 0:
             raise _invalid()
         node, offset = _resolve_step(node, step, offset)
+    if isinstance(node, Tag) and not offset and not soup.body.get_text(strip=True):
+        return chapter["start"]
     for string, start, leading, length in _strings(soup, chapter):
         if isinstance(node, Tag) and any(parent is node for parent in string.parents):
             if offset:
@@ -141,7 +144,7 @@ def _resolve_point(chapter, steps, offset):
 
 def reading_offset(position, text, spine):
     """Prefer the start of a reported CFI. Only estimate when no CFI was supplied."""
-    if not text or not spine:
+    if not text or text.isspace() or not spine:
         raise _invalid()
     if position.get("cfi"):
         index, steps, offset = _read_cfi(position["cfi"])
@@ -161,13 +164,16 @@ def reading_offset(position, text, spine):
     return round(len(text) * float(position["percentage"]) / 100)
 
 
-def _point_cfi(chapter, target, index):
+def _body_point(chapter, target):
     soup = BeautifulSoup(chapter["content"], "html.parser")
     body = soup.body
+    if not body:
+        raise _invalid()
     for string, start, leading, length in _strings(soup, chapter):
         if target > start + length or not any(parent is body for parent in string.parents):
             continue
-        chars = leading + max(0, target - start)
+        target = max(target, start)
+        chars = leading + target - start
         units = len(string[:chars].encode("utf-16-le")) // 2
         node = string
         steps = []
@@ -180,21 +186,33 @@ def _point_cfi(chapter, target, index):
             else:
                 raise _invalid()
             node = node.parent
-        return f"epubcfi(/6/{(index + 1) * 2}!/4/{'/'.join(reversed(steps))}:{units})"
-    raise _invalid()
+        cfi = f"epubcfi(/6/{chapter['spine_index'] * 2}!/4/{'/'.join(reversed(steps))}:{units})"
+        return target, cfi
+    return None
 
 
 def reading_position(target, text, spine):
     if not text or not spine or not 0 <= target <= len(text):
         raise _invalid()
-    chapter = next((item for item in spine if item["start"] <= target <= item["end"]), None)
-    if not chapter or chapter["end"] <= chapter["start"]:
+    page = next((i for i, item in enumerate(spine) if item["start"] <= target <= item["end"]), None)
+    if page is None:
         raise _invalid()
-    index = chapter["spine_index"] - 1
-    fraction = (target - chapter["start"]) / (chapter["end"] - chapter["start"])
-    return {
-        "percentage": round(target * 100 / len(text), 4),
-        "chapter_index": index,
-        "page_position_in_book": round((index + fraction) / spine[-1]["spine_index"], 10),
-        "cfi": _point_cfi(chapter, target, index),
-    }
+    # Image-only pages have no text anchor. Prefer the next passage, then the end of the last one.
+    for i in chain(range(page, len(spine)), range(page - 1, -1, -1)):
+        chapter = spine[i]
+        start, end = chapter["start"], chapter["end"]
+        if start == end:
+            continue
+        point = _body_point(chapter, min(end, max(target, start)))
+        if point is None:
+            continue
+        offset, cfi = point
+        index = chapter["spine_index"] - 1
+        fraction = (offset - start) / (end - start)
+        return {
+            "percentage": round(offset * 100 / len(text), 4),
+            "chapter_index": index,
+            "page_position_in_book": round((index + fraction) / spine[-1]["spine_index"], 10),
+            "cfi": cfi,
+        }
+    raise _invalid()
