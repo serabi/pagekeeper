@@ -183,7 +183,9 @@ class StatusMachine:
             if not book.finished_at:
                 updates["finished_at"] = (dates or {}).get("finished_at") or date.today().isoformat()
             if not book.started_at:
-                updates["started_at"] = self._resolve_started_at(book.id, container, dates)
+                started = self._resolve_started_at(book.id, container, dates)
+                if started <= (book.finished_at or updates["finished_at"]):
+                    updates["started_at"] = started
             if book.current_read_start_id:
                 updates["read_count"] = (book.read_count or 1) + 1
 

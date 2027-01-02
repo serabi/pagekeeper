@@ -796,16 +796,21 @@ class HardcoverClient(JsonHttpClientBase):
             return {"success": False, "protected": True, "read_id": None}
 
         today = self._get_today_date()
+        finished = (finished_at or today) if is_finished else None
         started = existing.get("started_at")
+        if started and finished and started > finished:
+            return {"success": False, "protected": True, "read_id": existing["id"]}
         if not started and current_percentage > 0.02:
-            started = started_at or today
+            candidate = started_at or today
+            if not finished or candidate <= finished:
+                started = candidate
         variables = {
             "id": existing.get("id", user_book_id),
             "editionId": int(edition_id) if edition_id else None,
             "pages": None if audio_seconds else page,
             "seconds": int(audio_seconds * (1 if is_finished else current_percentage)) if audio_seconds else None,
             "startedAt": started,
-            "finishedAt": (finished_at or today) if is_finished else None,
+            "finishedAt": finished,
         }
         if is_finished and before_complete:
             before_complete(existing.get("id"), variables["startedAt"], variables["finishedAt"])
