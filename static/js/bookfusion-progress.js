@@ -38,7 +38,7 @@
                 }
                 connect.hidden = true;
                 disconnect.hidden = false;
-                status.textContent = 'Connected. Open a book’s Overview tab to link its EPUB.';
+                status.textContent = 'Connected. Open a book’s Connections to link its EPUB.';
             } catch (err) {
                 status.textContent = err.message;
             } finally {
@@ -75,6 +75,7 @@
         const fromShortcut = location.hash === '#bf-progress';
         if (fromShortcut) {
             history.replaceState(history.state, '', location.pathname + location.search);
+            openDialog('connections-dialog');
             panel.scrollIntoView({block: 'center'});
         }
 
@@ -132,6 +133,7 @@
                 for (const book of books) {
                     const choice = document.createElement('button');
                     choice.type = 'button';
+                    choice.className = 'bp-result';
                     choice.textContent = [book.title, book.author, book.filename, '#' + book.id].filter(Boolean).join(' · ');
                     choice.addEventListener('click', () => PKModal.confirm({
                         title: 'Link this BookFusion edition?',

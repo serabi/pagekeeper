@@ -30,6 +30,10 @@ function closeGrimmoryModal() {
     grimmoryModalState.searchRequestId += 1;
 }
 
+document.addEventListener('keydown', function(event) {
+    if (event.key === 'Escape' && grimmoryModalState.bookId) closeGrimmoryModal();
+});
+
 function searchGrimmory() {
     var query = document.getElementById('bl-search-input').value.trim();
     if (!query) return;

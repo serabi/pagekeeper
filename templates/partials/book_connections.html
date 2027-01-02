@@ -1,0 +1,103 @@
+{% from 'partials/book_page_macros.html' import close_button, chevron %}
+{% macro percent(state) %}{% if state %}<span class="bp-conn-value">{{ '%.1f' | format(state.percentage) }}%</span>{% endif %}{% endmacro %}
+{% macro row(icon, name, url=None, note=None) %}
+<div class="bp-conn bp-conn-row">
+    <img src="/static/{{ icon }}" alt="" class="bp-conn-icon">
+    <div class="bp-conn-text">
+        {% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ name }}</a>{% else %}{{ name }}{% endif %}
+        {% if note %}<small>{{ note }}</small>{% endif %}
+    </div>
+    {{ caller() }}
+</div>
+{% endmacro %}
+
+<dialog class="bp-dialog" id="connections-dialog" aria-labelledby="connections-title">
+    <div class="bp-dialog-head">
+        <div><h2 id="connections-title">Connections</h2><p>Where this book syncs and links.</p></div>
+        {{ close_button() }}
+    </div>
+
+    {% if integrations.abs %}
+    {% call row('audiobookshelf.png', 'Audiobookshelf', metadata.abs_url) %}{{ percent(service_states.get('abs')) }}{% endcall %}
+    {% elif services_enabled.abs and book.book_type == 'ebook-only' %}
+    {% call row('audiobookshelf.png', 'Audiobookshelf') %}<a class="bp-link" href="/match?search={{ book.title|urlencode }}&amp;link_to={{ book.id }}">Link</a>{% endcall %}
+    {% endif %}
+
+    {% if calibre_filename %}
+    <div class="bp-conn bp-conn-row">
+        <svg class="bp-conn-icon" aria-hidden="true"><use href="#nav-icon-library"></use></svg>
+        <div class="bp-conn-text">Calibre EPUB<small>{{ calibre_filename }}</small></div>
+        {% if calibre_number and get_bool('CALIBRE_ENABLED') %}
+        <form method="post" action="/library/calibre/saved/{{ book.id }}/check"><button class="bp-link">Check edition</button></form>
+        {% else %}
+        <span class="bp-conn-value">Saved locally</span>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    {% if integrations.kosync %}
+    {% call row('koreader-logo.svg', 'KoSync') %}{{ percent(service_states.get('kosync')) }}{% endcall %}
+    {% endif %}
+
+    {% if services_enabled.storyteller %}
+    {% call row('Storyteller_Logo.png', 'Storyteller') %}
+    {% if integrations.storyteller %}{{ percent(service_states.get('storyteller')) }}{% endif %}
+    <button type="button" class="bp-link" data-action="storyteller" aria-label="{{ 'Change' if integrations.storyteller else 'Link' }} Storyteller book">{{ 'Change' if integrations.storyteller else 'Link' }}</button>
+    {% endcall %}
+    {% endif %}
+
+    {% if services_enabled.grimmory and not calibre_filename %}
+    {% call row('grimmory.png', metadata.grimmory_label if integrations.grimmory and metadata.grimmory_url else 'Grimmory', metadata.grimmory_url if integrations.grimmory) %}
+    {% if integrations.grimmory %}{{ percent(service_states.get(metadata.grimmory_client)) }}{% endif %}
+    <button type="button" class="bp-link" data-action="grimmory" aria-label="{{ 'Change' if integrations.grimmory else 'Link' }} Grimmory book">{{ 'Change' if integrations.grimmory else 'Link' }}</button>
+    {% endcall %}
+    {% endif %}
+
+    {% if services_enabled.hardcover or hardcover_linked %}
+    {% set hardcover_note = 'Check the latest Hardcover read' if metadata.hardcover_protected else 'Sync pending' if metadata.hardcover_pending else metadata.hardcover_status %}
+    {% call row('hardcover.svg', 'Hardcover', metadata.hardcover_url if integrations.hardcover, hardcover_note if integrations.hardcover) %}
+    {% if integrations.hardcover %}{{ percent(service_states.get('hardcover')) }}{% endif %}
+    <button type="button" class="bp-link" data-book-id="{{ book.id }}" data-title="{{ book.title }}" data-linked="{{ 'true' if hardcover_linked else 'false' }}" data-action="hardcover" aria-label="{{ 'Change' if integrations.hardcover else 'Link' }} Hardcover book">{{ 'Change' if integrations.hardcover else 'Link' }}</button>
+    {% endcall %}
+    {% endif %}
+
+    {% if bookfusion_progress_available or (services_enabled.bookfusion and (integrations.bookfusion or bookfusion_upload_eligible)) %}
+    {% include 'partials/bookfusion_progress.html' %}
+    {% endif %}
+
+    {% if show_alignment %}
+    <details class="bp-conn">
+        <summary>
+            <span class="bp-conn-text">Audio and text match
+                <small>{% if preparing %}Working on it{% elif not alignment_info %}Not matched yet{% elif alignment_info.status == 'partial' %}Partly matched{% else %}Matched{% endif %}</small>
+            </span>
+            {{ chevron() }}
+        </summary>
+        <div>
+            {% if alignment_info %}
+            <dl class="bp-details-list">
+                {% if alignment_info.coverage is not none %}
+                <dt>Covered</dt><dd>{{ '%.1f'|format(alignment_info.coverage_hours) }} of {{ '%.1f'|format(alignment_info.total_hours) }} hours ({{ (alignment_info.coverage * 100)|round(1) }}%)</dd>
+                {% endif %}
+                <dt>Source</dt><dd>{{ (alignment_info.source or 'unknown')|capitalize }}</dd>
+                <dt>Match points</dt><dd>{{ '{:,}'.format(alignment_info.num_points) }}</dd>
+                {% if alignment_info.last_updated %}<dt>Updated</dt><dd>{{ alignment_info.last_updated|short_date }}</dd>{% endif %}
+            </dl>
+            {% else %}
+            <p class="bp-facts">Matching lets PageKeeper keep your place when you switch between listening and reading.</p>
+            {% endif %}
+            {% if not preparing %}
+            {% if has_saved_transcript %}
+            <label class="bp-check"><input type="checkbox" id="fresh-transcript"> Delete the saved transcript too</label>
+            {% endif %}
+            <button type="button" class="bp-link" data-action="realign">{{ 'Match again' if alignment_info else 'Match now' }}</button>
+            {% endif %}
+        </div>
+    </details>
+    {% endif %}
+
+    {% if not preparing %}
+    <div class="bp-conn"><button type="button" class="bp-link" data-action="sync-now">Sync now</button></div>
+    {% endif %}
+    <p class="bp-feedback" id="connections-status" role="status"></p>
+</dialog>

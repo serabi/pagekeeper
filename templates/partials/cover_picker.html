@@ -1,0 +1,18 @@
+{% from 'partials/book_page_macros.html' import close_button, chevron %}
+<dialog class="bp-dialog" id="cover-picker-modal" aria-labelledby="cover-picker-title">
+    <div class="bp-dialog-head"><h2 id="cover-picker-title">Change cover</h2>{{ close_button() }}</div>
+    <form class="bp-search" id="cp-search-form">
+        <input type="search" id="cp-search-input" aria-label="Search Hardcover for a cover" placeholder="Search by title">
+        <button type="submit" class="bp-quiet">Search</button>
+    </form>
+    <div class="bp-cover-grid" id="cp-results"></div>
+    <p class="bp-feedback" id="cp-status" role="status"></p>
+    <details>
+        <summary class="bp-row">Use an image link {{ chevron() }}</summary>
+        <form class="bp-search" id="cp-custom-form">
+            <input type="url" id="cp-custom-url" aria-label="Image link" placeholder="https://" required>
+            <button type="submit" class="bp-quiet">Use</button>
+        </form>
+    </details>
+    <button type="button" class="bp-row bp-danger" id="cp-remove">Remove cover</button>
+</dialog>
