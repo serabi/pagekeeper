@@ -158,6 +158,14 @@
                             <div class="help-text" id="theme-help">Applies immediately in this browser.</div>
                         </div>
                         <div class="form-group">
+                            <label for="appearance-font">Body font</label>
+                            <select id="appearance-font" aria-describedby="font-help">
+                                <option value="default">Theme default</option>
+                                <option value="kinky">OpenMono Kinky</option>
+                            </select>
+                            <div class="help-text" id="font-help">Applies immediately in this browser.</div>
+                        </div>
+                        <div class="form-group">
                             <label for="timezone">Timezone</label>
                             <input type="text" id="timezone" name="TZ" value="{{ get_val('TZ') }}"
                                 aria-describedby="timezone-help{% if timezone_error %} timezone-error{% endif %}"
