@@ -140,7 +140,7 @@
                     <span class="r-qs-item"><strong>{{ stats.total_tracked|default(0) }}</strong> tracked</span>
                 </div>
             </div>
-            {% if get_bool('READING_GOALS_ENABLED') and not get_bool('READING_STATS_ENABLED') %}{{ goal_card() }}{% endif %}
+            {% if total_books > 0 and get_bool('READING_GOALS_ENABLED') and not get_bool('READING_STATS_ENABLED') %}{{ goal_card() }}{% endif %}
         </div>
 
         {% set effective_tab = active_tab if (active_tab == 'tbr' or total_books > 0) else 'tbr' %}

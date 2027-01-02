@@ -351,6 +351,12 @@ def reading_index():
             "description": "Books you may revisit or archive.",
             "books": paused + dnf,
         },
+        {
+            "id": "not_started",
+            "title": "Not Started",
+            "description": "Books in your library you haven't opened yet.",
+            "books": not_started,
+        },
     ]
 
     # TBR count for tab badge

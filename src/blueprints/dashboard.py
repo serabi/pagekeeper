@@ -81,7 +81,9 @@ def _sync_gap(states):
         "abs": "Audiobookshelf", "storyteller": "Storyteller", "kosync": "KoSync",
         "grimmory": grimmory_label("default"), "grimmory2": grimmory_label("2"),
     }
-    positions = sorted((states[client]["percentage"], name) for client, name in names.items() if client in states)
+    positions = sorted(
+        ((state.percentage or 0) * 100, names[state.client_name]) for state in states if state.client_name in names
+    )
     if len(positions) < 2:
         return None
     (low, behind), (high, ahead) = positions[0], positions[-1]
@@ -162,9 +164,12 @@ def index():
         return ReadingService.max_progress(states_by_book.get(book.id, []))
 
     reading = [book for book in reading if book.status == "active" and 0 < progress_of(book) < 1]
+    out_of_sync = [
+        book for book in unstarted if 0 < progress_of(book) < 1 and _sync_gap(states_by_book.get(book.id, []))
+    ]
     waiting = [book for book in unstarted if not progress_of(book)][:UP_NEXT_LIMIT]
     books = list({
-        book.id: book for book in [*attention, *reading, *waiting, *([last_finished] if last_finished else [])]
+        book.id: book for book in [*attention, *reading, *out_of_sync, *waiting, *([last_finished] if last_finished else [])]
     }.values())
 
     book_ids = [book.id for book in books]
@@ -380,7 +385,7 @@ def index():
 
         mapping["unified_progress"] = ReadingService.max_progress(state_by_client.values(), as_percent=True)
         mapping["last_sync"] = _sync_age(latest_update_time)
-        mapping["sync_gap"] = _sync_gap(mapping["states"])
+        mapping["sync_gap"] = _sync_gap(states)
         mapping["apps"] = _app_links(mapping)
 
         covers = resolve_book_covers(
@@ -436,7 +441,7 @@ def index():
         mappings=mappings,
         reading_books=reading_books,
         attention_books=[mapping_by_id[book.id] for book in attention],
-        out_of_sync_books=[mapping for mapping in reading_books if mapping["sync_gap"]],
+        out_of_sync_books=[mapping_by_id[book.id] for book in out_of_sync],
         last_finished=mapping_by_id[last_finished.id] if last_finished else None,
         up_next=_up_next(tbr_items, [mapping_by_id[book.id] for book in waiting]),
         tbr_count=len(tbr_items),

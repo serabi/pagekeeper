@@ -7,6 +7,7 @@ from flask import current_app, request
 
 from src.api.bookfusion_client import bookfusion_enabled
 from src.utils.grimmory_labels import GRIMMORY_SERVERS, grimmory_custom_label, grimmory_enabled, grimmory_label
+from src.utils.runtime_config import get_bool
 
 TEMPLATE_DEFAULTS = {
     "TZ": "America/New_York",
@@ -37,8 +38,6 @@ TEMPLATE_DEFAULTS = {
     "SUGGESTIONS_ENABLED": "false",
     "BOOKFUSION_ENABLED": "false",
     "REPROCESS_ON_CLEAR_IF_NO_ALIGNMENT": "true",
-    "READING_GOALS_ENABLED": "true",
-    "READING_STATS_ENABLED": "true",
 }
 
 _PAIRING_COUNT_CACHE = {"value": None, "expires": 0}
@@ -57,6 +56,8 @@ def _get_bool(key):
         return grimmory_enabled(key.removesuffix("_ENABLED"))
     if key == "BOOKFUSION_ENABLED":
         return bookfusion_enabled()
+    if key in ("READING_GOALS_ENABLED", "READING_STATS_ENABLED"):
+        return get_bool(key, True)
     return _get_val(key, "false").lower() in ("true", "1", "yes", "on")
 
 
