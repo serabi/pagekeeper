@@ -22,7 +22,7 @@ This guide walks you through installing, configuring, and running PageKeeper fro
   - [Ebook Sources](#ebook-sources)
   - [Whisper Transcription](#whisper-transcription)
   - [GPU Acceleration](#gpu-acceleration)
-  - [Storyteller Native Alignment](#storyteller-native-alignment)
+  - [Storyteller Alignment](#storyteller-alignment)
 - [6. Split-Port Mode (Exposing KoSync)](#6-split-port-mode-exposing-kosync)
 - [7. Environment Variable Reference](#7-environment-variable-reference)
 - [8. Volume Reference](#8-volume-reference)
@@ -77,7 +77,7 @@ services:
   pagekeeper:
     image: ghcr.io/serabi/pagekeeper:latest
     # To pin a specific version:
-    # image: ghcr.io/serabi/pagekeeper:0.1.20
+    # image: ghcr.io/serabi/pagekeeper:0.1.21
     container_name: pagekeeper
     restart: unless-stopped
 
@@ -95,10 +95,10 @@ services:
       # - /path/to/ebooks:/books:ro
 
       # === OPTIONAL — Storyteller ===
-      # For submitting books to Storyteller (PageKeeper copies ebook + audio here)
+      # Optional watched folder. Leave unmounted for direct uploads.
       # - /path/to/storyteller/import:/storyteller-import
-      # For detecting when Storyteller finishes processing (native alignment)
-      # - /path/to/storyteller/data:/storyteller-data:ro
+      # Optional legacy v2 timing files. Leave unmounted for v3.
+      # - /path/to/storyteller/processing:/storyteller-data:ro
 
     ports:
       - "4477:4477"                # Dashboard — LAN only, do NOT forward
@@ -203,32 +203,24 @@ Then in KOReader on your e-reader:
 
 ### Storyteller
 
-A narrated ebook platform that creates aligned EPUB3s with read-along audio. PageKeeper can submit books to Storyteller for processing and use its word-level timing data for alignment (instead of running Whisper locally).
+PageKeeper syncs progress in both directions with Storyteller. It detects the server version automatically. On v3, it uses reading positions from the ebook, read-aloud and audiobook editions. On v2, it uses the older position format.
 
-Configure in **Settings > Storyteller**:
+In **Settings > Storyteller**, enable Storyteller, enter the server URL and credentials, then test the connection. Use a server address PageKeeper can reach, including any URL prefix. For v3, leave both directories blank for the standard setup.
 
 | Field | Description |
 |---|---|
-| **Server URL** | e.g. `http://storyteller:8001` |
-| **Username** | Storyteller login username |
-| **Password** | Storyteller login password |
-| **Import Directory** | Path inside the container to Storyteller's import folder (for submitting books) |
-| **Assets Directory** | Path inside the container to Storyteller's data folder (for detecting completion) |
-| **Force Storyteller** | When enabled, all books are automatically submitted to Storyteller instead of using Whisper |
+| **API URL** | Server root, such as `http://storyteller:8001` |
+| **Username or email** | Storyteller account with permission to read books |
+| **Password** | Storyteller password |
+| **Import Directory** | Optional shared folder watched by Storyteller. Leave blank for direct uploads. |
+| **Assets Directory** | Optional v2 directory containing the `assets` folder. Leave blank for v3. |
+| **Force Storyteller (skip Whisper)** | Require Storyteller alignment for audiobook and EPUB pairs. Unlinked pairs upload automatically. |
 
-Add the volume mounts to your `docker-compose.yml`:
+**To link a book**, choose its Storyteller edition when matching or edit the Storyteller link on an existing entry. Pick the edition that matches your audio and text. When you pair an Audiobookshelf item with Storyteller and leave the ebook blank, PageKeeper saves a local copy of the original EPUB if available. A pair with only audio can sync playback directly. You can also track a Storyteller edition on its own.
 
-```yaml
-volumes:
-  # For submitting books — PageKeeper copies ebook + audio here
-  - /path/to/storyteller/import:/storyteller-import
-  # For detecting completion and native alignment
-  - /path/to/storyteller/data:/storyteller-data:ro
-```
+**To request alignment**, select **Use Storyteller for alignment** when matching an audiobook and an EPUB. PageKeeper uses the chosen edition if you selected one. Otherwise it sends the EPUB and audio files to Storyteller. Allow book creation for uploads and book processing to start alignment. See [Storyteller Alignment](#storyteller-alignment) for progress and recovery.
 
-Then set **Import Directory** to `/storyteller-import` and **Assets Directory** to `/storyteller-data` in Settings.
-
-**How submission works:** When matching a book, check "Submit to Storyteller" (or enable Force Storyteller mode). PageKeeper copies the EPUB and audio files to Storyteller's import directory, waits for Storyteller to detect them, then triggers processing via the API. Once Storyteller finishes, PageKeeper uses its word-level timeline for alignment — Whisper does not run locally.
+**Optional watched folder.** Give PageKeeper write access to the directory used by a Storyteller watch rule, then set **Import Directory** to the mount path inside PageKeeper. Use unique titles that match the EPUB metadata. Link existing books by edition to avoid ambiguity. If the mount does not relay filesystem events, run a library scan in Storyteller or use direct uploads for new submissions.
 
 ### Calibre Desktop
 
@@ -244,6 +236,8 @@ See [Calibre setup, sending and edition changes](BOOKFUSION.md#send-an-epub-from
 ### Grimmory
 
 An ebook library manager. PageKeeper can fetch ebook metadata and files through Grimmory's API, removing the need for a direct volume mount.
+
+To read on a Kobo, follow the [Kobo setup](KOBO.md).
 
 Configure in **Settings > Grimmory**:
 
@@ -351,19 +345,11 @@ To use an NVIDIA GPU for Whisper transcription:
 
 ### Storyteller Alignment
 
-If you already use Storyteller for narrated EPUB3s, PageKeeper can reuse its word-level timing data for alignment instead of running Whisper separately. This avoids duplicating transcription work — Storyteller already did it.
+For a linked book, PageKeeper reads the chapter text and sentence timing from Storyteller v3 over the API. It checks these against the local ebook and audiobook before saving the alignment. The audio stays on Storyteller during this step. For v2 word timing, mount the processing directory read-only and set **Assets Directory** to the path containing `assets/`.
 
-Two ways to use it:
+While Storyteller processes a book, PageKeeper checks its status without using up transcription retries. It waits up to 12 hours by default. If the job fails, check the book’s files, permissions and processing status in Storyteller. Link the imported edition if needed, then retry in PageKeeper.
 
-1. **Submit via PageKeeper** — When matching a book, check "Submit to Storyteller" or enable Force Storyteller mode. PageKeeper copies the EPUB and audio to Storyteller's import directory, triggers processing, and waits for completion. The book skips Whisper entirely.
-
-2. **Use existing Storyteller books** — If a book already exists in Storyteller and has been processed, PageKeeper reads its timing data directly.
-
-Requirements:
-- Mount Storyteller's import and data directories (see [Storyteller integration](#storyteller))
-- Configure the Server URL, credentials, Import Directory, and Assets Directory in Settings
-
-PageKeeper checks for Storyteller data first, then SMIL data in the EPUB, and only falls back to Whisper if neither is available.
+If Storyteller timing is unavailable, PageKeeper normally checks the EPUB for embedded SMIL timing and then tries Whisper. With **Force Storyteller** enabled, the job stops for review instead.
 
 ---
 
@@ -476,12 +462,13 @@ All settings are configurable from the web UI and persist in the database. Envir
 |---|---|---|
 | `STORYTELLER_ENABLED` | `false` | Enable Storyteller integration |
 | `STORYTELLER_API_URL` | (none) | Storyteller server URL |
-| `STORYTELLER_USER` | (none) | Storyteller username |
+| `STORYTELLER_USER` | (none) | Storyteller username or email |
 | `STORYTELLER_PASSWORD` | (none) | Storyteller password |
-| `STORYTELLER_IMPORT_DIR` | (none) | Path to Storyteller's import directory (for submissions) |
-| `STORYTELLER_ASSETS_DIR` | (none) | Path to Storyteller's data directory (for completion detection) |
-| `STORYTELLER_FORCE_MODE` | `false` | Auto-submit all books to Storyteller, skip Whisper |
-| `STORYTELLER_IMPORT_DETECT_TIMEOUT` | `120` | Seconds to wait for Storyteller to detect imported files |
+| `STORYTELLER_IMPORT_DIR` | (none) | Optional watched folder for submissions |
+| `STORYTELLER_ASSETS_DIR` | (none) | Optional v2 directory containing the assets folder |
+| `STORYTELLER_FORCE_MODE` | `false` | Require Storyteller alignment for audiobook and EPUB pairs |
+| `STORYTELLER_IMPORT_DETECT_TIMEOUT` | `120` | Seconds to wait initially for a watched folder import |
+| `STORYTELLER_MAX_WAIT_HOURS` | `12` | Maximum time to wait for Storyteller processing |
 
 ### Grimmory
 
@@ -619,8 +606,8 @@ key once all secrets have been re-saved.
 |---|---|---|---|
 | `/data` | Database, cache, logs, transcripts | Yes | `rw` |
 | `/books` | EPUB ebook files (for alignment) | No* | `ro` |
-| `/storyteller-import` | Storyteller import directory (for book submissions) | No | `rw` |
-| `/storyteller-data` | Storyteller data directory (for completion detection and native alignment) | No | `ro` |
+| `/storyteller-import` | Optional Storyteller watched folder | No | `rw` |
+| `/storyteller-data` | Storyteller v2 processing directory for word timing | No | `ro` |
 
 \* Calibre Desktop and Grimmory can supply EPUBs without a `/books` mount.
 
@@ -732,7 +719,7 @@ The server starts at `http://localhost:4477` with the database at `data/database
 
 ### Running Tests
 
-Tests require Docker (for `epubcfi` and `ffmpeg` dependencies):
+Tests require Docker (for the `ffmpeg` dependency):
 
 ```bash
 ./run-tests.sh                              # Full suite

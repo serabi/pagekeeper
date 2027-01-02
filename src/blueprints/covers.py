@@ -2,6 +2,7 @@
 
 import io
 import logging
+import re
 
 import requests
 from flask import Blueprint, Response, send_from_directory
@@ -27,6 +28,10 @@ def serve_cover(filename):
 
     if not is_safe_path_within(COVERS_DIR / filename, COVERS_DIR):
         return "Cover not found", 404
+
+    storyteller = re.fullmatch(r"storyteller-([0-9a-fA-F-]{36})[.]jpg", filename)
+    if storyteller:
+        return _storyteller_cover(storyteller[1])
 
     doc_hash = filename.replace(".jpg", "")
 
@@ -55,6 +60,28 @@ def serve_cover(filename):
             logger.debug(f"Lazy cover extraction failed: {e}")
 
     return "Cover not found", 404
+
+
+def _storyteller_cover(book_uuid):
+    if not dashboard_admin_allowed():
+        return "", 403
+    client = get_container().storyteller_client()
+    if not client.is_configured():
+        return "", 404
+    try:
+        data = client.download_cover(book_uuid)
+        if not data:
+            return "", 404
+        with Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as image:
+            if max(image.size) > 4096:
+                return "", 404
+            image.thumbnail((320, 320))
+            output = io.BytesIO()
+            image.convert("RGB").save(output, "JPEG", quality=85)
+    except (OSError, RuntimeError, ValueError, Image.DecompressionBombError) as exc:
+        logger.debug("Storyteller cover unavailable: %s", exc)
+        return "", 404
+    return Response(output.getvalue(), mimetype="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @covers_bp.get("/api/cover-proxy/calibre/<token>")

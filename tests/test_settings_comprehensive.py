@@ -298,6 +298,7 @@ class TestSettingsComprehensive(unittest.TestCase):
         os.environ["STORYTELLER_API_URL"] = "http://story.local:8000"
         mock_response = Mock()
         mock_response.status_code = 200
+        mock_response.json.return_value = {"access_token": "test-token"}
         mock_post.return_value = mock_response
 
         response = self.client.post(
@@ -310,8 +311,10 @@ class TestSettingsComprehensive(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["success"])
         args, kwargs = mock_post.call_args
-        self.assertEqual(args[0], "http://story.local:8000/api/token")
+        self.assertEqual(args[0], "http://story.local:8000/api/v2/token")
+        self.assertEqual(kwargs["data"]["usernameOrEmail"], "sarah")
         self.assertEqual(kwargs["data"]["password"], "saved-secret")
 
 

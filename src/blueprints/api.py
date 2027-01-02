@@ -4,6 +4,7 @@ ABS-specific routes (/api/abs/*, /api/cover-proxy/*) are in abs_bp.py.
 """
 
 import logging
+from uuid import UUID
 
 from flask import Blueprint, current_app, jsonify, request
 
@@ -403,23 +404,30 @@ def api_storyteller_link(book_ref):
     database_service = get_database_service()
 
     data = request.get_json()
-    if not data or "uuid" not in data:
+    if not isinstance(data, dict) or "uuid" not in data:
         return json_error("Missing 'uuid' in JSON payload", 400)
 
     storyteller_uuid = data["uuid"]
+    if storyteller_uuid in ("none", "", None):
+        storyteller_uuid = None
+    else:
+        try:
+            storyteller_uuid = str(UUID(str(storyteller_uuid)))
+        except ValueError:
+            return json_error("Invalid Storyteller UUID", 400)
     book = get_book_or_404(book_ref)
-
-    # Handle explicit unlinking
-    if storyteller_uuid == "none" or not storyteller_uuid:
-        logger.info(f"Unlinking Storyteller for '{book.title}'")
-        book.storyteller_uuid = None
-        book.status = "pending"
-        database_service.save_book(book)
+    if storyteller_uuid:
+        client = get_container().storyteller_client()
+        details = client.get_book_details(storyteller_uuid) if client.is_configured() else None
+        if not details or details.get("uuid") != storyteller_uuid:
+            return json_error("The selected Storyteller edition is unavailable. Check the server and try again.", 409)
+    if not database_service.set_storyteller_link(book.id, storyteller_uuid):
+        return json_error("Book not found", 404)
+    if not storyteller_uuid:
         return jsonify({"message": "Storyteller unlinked successfully", "filename": book.ebook_filename}), 200
 
-    book.storyteller_uuid = storyteller_uuid
-    book.status = "pending"
-    database_service.save_book(book)
+    database_service.resolve_suggestion(storyteller_uuid, source="storyteller")
+    database_service.resolve_detected_book(storyteller_uuid, source="storyteller")
     if book.abs_id:
         database_service.resolve_suggestion(book.abs_id)
     return jsonify({"message": "Linked successfully"}), 200

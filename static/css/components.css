@@ -729,6 +729,20 @@ select:focus {
   white-space: nowrap;
 }
 
+.storyteller-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.storyteller-link:hover,
+.storyteller-link:focus-visible {
+  text-decoration: underline;
+}
+
 .link-icon {
   opacity: 0.5;
 }

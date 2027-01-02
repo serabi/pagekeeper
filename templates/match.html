@@ -90,7 +90,8 @@
             {% endif %}
 
             {% set single_match = audiobooks|length == 1 and not pairing_review %}
-            {% set single_st_match = storyteller_books|length == 1 %}
+            {% set st_choice = selected_storyteller_uuid or (storyteller_books[0].uuid if storyteller_books|length == 1 else none) %}
+            {% set has_st_choice = st_choice in storyteller_books|map(attribute="uuid") %}
             {% set single_eb_match = ebooks|length == 1 and not missing_calibre %}
 
             {# ── Selected audiobook chip (Match mode phase 2) ── #}
@@ -226,12 +227,12 @@
                         </summary>
                         <div class="match-storyteller-body" id="storytellerBody">
                             <p class="storyteller-helper-text" id="storytellerHelperText">
-                                If this book already exists in Storyteller, select it to sync your reading position and use its word-level timings for more precise audio-to-text alignment.
+                                Select an edition to sync progress and reuse its read-aloud timing. If you leave the ebook blank, PageKeeper saves the original EPUB from Storyteller when available.
                             </p>
                             <div class="resource-grid">
                                 <label
-                                    class="audiobook-option resource-card st-option ghost-card batch-select-card {% if not single_st_match %}selected{% endif %}">
-                                    <input type="radio" name="storyteller_uuid" value="" {% if not single_st_match %}checked{% endif %}>
+                                    class="audiobook-option resource-card st-option ghost-card batch-select-card {% if not has_st_choice %}selected{% endif %}">
+                                    <input type="radio" name="storyteller_uuid" value="" {% if not has_st_choice %}checked{% endif %}>
                                     <div class="resource-icon"></div>
                                     <div class="resource-title">{% if storyteller_submit_available %}Not listed{% else %}Skip Storyteller{% endif %}</div>
                                     {% if storyteller_submit_available %}
@@ -243,8 +244,8 @@
 
                                 {% for st in storyteller_books %}
                                 <label
-                                    class="audiobook-option resource-card st-option batch-select-card {% if single_st_match %}selected{% endif %}">
-                                    <input type="radio" name="storyteller_uuid" value="{{ st.uuid }}" {% if single_st_match %}checked{% endif %}>
+                                    class="audiobook-option resource-card st-option batch-select-card {% if st.uuid == st_choice %}selected{% endif %}">
+                                    <input type="radio" name="storyteller_uuid" value="{{ st.uuid }}" {% if st.uuid == st_choice %}checked{% endif %}>
                                     <div class="resource-icon"></div>
                                     <div class="resource-title" title="{{ st.title }}{% if st.subtitle %}: {{ st.subtitle }}{% endif %}">
                                         {{ st.title }}{% if st.subtitle %}: {{ st.subtitle }}{% endif %}
@@ -252,25 +253,28 @@
                                     {% if st.authors %}
                                     <div class="resource-subtitle">{{ st.authors|join(', ') }}</div>
                                     {% endif %}
+                                    {% if st.alignment %}
+                                    <div class="resource-subtitle">Alignment {{ st.alignment }}</div>
+                                    {% endif %}
                                 </label>
                                 {% endfor %}
                             </div>
                             {% if storyteller_submit_available %}
                             <div class="storyteller-divider">
-                                <span>or submit a new book</span>
+                                <span>Alignment</span>
                             </div>
                             <label class="storyteller-submit-option">
                                 {% if storyteller_force_mode %}
                                 <input type="checkbox" name="storyteller_submit" value="1" checked disabled>
                                 <input type="hidden" name="storyteller_submit" value="1">
-                                Send to Storyteller for transcription
+                                Use Storyteller for alignment
                                 <span class="storyteller-submit-note">(auto-enabled in Settings)</span>
                                 {% else %}
                                 <input type="checkbox" name="storyteller_submit" value="1">
-                                Send to Storyteller for transcription
+                                Use Storyteller for alignment
                                 {% endif %}
                             </label>
-                            <div class="storyteller-submit-detail">Storyteller will transcribe the audiobook audio and sync it with the ebook text, enabling word-highlighted playback. This runs on your Storyteller server, not inside PageKeeper.</div>
+                            <div class="storyteller-submit-detail">PageKeeper uses the selected Storyteller edition or sends the EPUB and audiobook to your server for alignment.</div>
                             {% endif %}
                         </div>
                     </details>

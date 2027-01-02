@@ -4,6 +4,7 @@ from pathlib import Path
 
 from src.api.grimmory_client import GrimmoryClient
 from src.db.models import Book, State
+from src.services.write_tracker import record_write
 from src.sync_clients.sync_client_interface import ServiceState, SyncClient, SyncResult, UpdateProgressRequest
 from src.utils.ebook_utils import EbookParser
 
@@ -52,11 +53,11 @@ class GrimmorySyncClient(SyncClient):
             lookup_key = Path(epub).name.lower() if epub else ""
             book_info = bulk_context.get(lookup_key)
             if book_info:
-                gr_pct, _ = self.grimmory_client.extract_progress(book_info)
+                gr_pct, position = self.grimmory_client.extract_progress(book_info)
             else:
-                gr_pct = None
+                gr_pct = position = None
         else:
-            gr_pct, _ = self.grimmory_client.get_progress(epub)
+            gr_pct, position = self.grimmory_client.get_progress(epub)
 
         if gr_pct is None:
             logger.debug("Grimmory percentage is None - returning None for service state")
@@ -68,7 +69,7 @@ class GrimmorySyncClient(SyncClient):
         delta = abs(_as_stored(gr_pct) - _as_stored(prev_grimmory_pct))
 
         return ServiceState(
-            current={"pct": gr_pct},
+            current={"pct": gr_pct, **(position or {})},
             previous_pct=prev_grimmory_pct,
             delta=delta,
             threshold=self.delta_kosync_thresh,
@@ -78,11 +79,8 @@ class GrimmorySyncClient(SyncClient):
         )
 
     def get_text_from_current_state(self, book: Book, state: ServiceState) -> str | None:
-        gr_pct = state.current.get("pct")
         epub = book.original_ebook_filename or book.ebook_filename
-        if gr_pct is not None and epub and self.ebook_parser:
-            return self.ebook_parser.get_text_at_percentage(epub, gr_pct)
-        return None
+        return self.ebook_parser.get_text_at_position(epub, state.current) if epub else None
 
     def update_progress(self, book: Book, request: UpdateProgressRequest) -> SyncResult:
         # FIX: Use original filename for updates too
@@ -90,14 +88,8 @@ class GrimmorySyncClient(SyncClient):
         pct = request.locator_result.percentage
         success = self.grimmory_client.update_progress(epub, pct, request.locator_result)
         if success:
-            try:
-                from src.services.write_tracker import record_write
-
-                record_write(self.client_name, book.id)
-            except ImportError:
-                pass
-        updated_state = {"pct": pct}
-        return SyncResult(pct, success, updated_state)
+            record_write(self.client_name, book.id)
+        return SyncResult(pct, success, {"pct": pct, "cfi": request.locator_result.cfi})
 
 
 class GrimmoryAudioSyncClient(GrimmorySyncClient):
@@ -146,10 +138,5 @@ class GrimmoryAudioSyncClient(GrimmorySyncClient):
         pct = request.locator_result.percentage
         success = bool(source_id and self.grimmory_client.update_audiobook_progress(source_id, pct))
         if success:
-            try:
-                from src.services.write_tracker import record_write
-
-                record_write(self.client_name, book.id)
-            except ImportError:
-                pass
+            record_write(self.client_name, book.id)
         return SyncResult(pct, success, {"pct": pct})

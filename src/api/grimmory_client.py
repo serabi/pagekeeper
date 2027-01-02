@@ -557,8 +557,8 @@ class GrimmoryClient:
                     logger.error(f"Failed to persist book {filename} to DB: {e}")
         return persisted_books
 
-    def extract_progress(self, book_info: dict) -> tuple[float | None, str | None]:
-        """Extract (percentage_as_fraction, cfi) from any book type's progress."""
+    def extract_progress(self, book_info: dict) -> tuple[float | None, dict | None]:
+        """Extract (percentage_as_fraction, text position if known) from any book type's progress."""
         if _is_audio_book(book_info):
             progress = book_info.get("audiobookProgress")
             if progress is not None and progress.get("percentage") is not None:
@@ -566,8 +566,11 @@ class GrimmoryClient:
         for key in ("epubProgress", "pdfProgress", "cbxProgress"):
             progress = book_info.get(key)
             if progress is not None and progress.get("percentage") is not None:
-                pct = progress["percentage"]
-                return (pct / 100.0, progress.get("cfi"))
+                position = {name: progress[name] for name in ("cfi", "href") if progress.get(name)}
+                # A Kobo reports its chapter and the progress through it, never a CFI.
+                if progress.get("contentSourceProgressPercent") is not None:
+                    position["chapter_pct"] = progress["contentSourceProgressPercent"] / 100.0
+                return progress["percentage"] / 100.0, position or None
         return None, None
 
     def audio_source_id(self, book_info: dict) -> str | None:
@@ -903,8 +906,9 @@ class GrimmoryClient:
                         if not cached.get(pk):
                             cached[pk] = {}
                         cached[pk]["percentage"] = pct_display
-                        if cfi and pk == "epubProgress":
-                            cached[pk]["cfi"] = cfi
+                        if pk == "epubProgress":
+                            # Grimmory replaces the whole position, so no older field may outlive it.
+                            cached[pk].update(cfi=cfi, href=href, contentSourceProgressPercent=None)
                     logger.debug(f"Grimmory: Cache updated in-place for book {book_id}")
             except Exception:
                 logger.debug("Grimmory: In-place cache update failed, will refresh on next read")
