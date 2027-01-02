@@ -360,6 +360,7 @@ class TestAutoCompleteFinishedBooks:
         book1 = _make_book(id=1, status="active")
         book2 = _make_book(id=2, status="active")
         mock_db.get_all_books.return_value = [book1, book2]
+        mock_db.get_book_by_id.side_effect = {1: book1, 2: book2}.get
 
         # Both books are "finished" by state
         state = MagicMock()

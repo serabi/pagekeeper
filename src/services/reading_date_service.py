@@ -212,11 +212,16 @@ class ReadingDateService:
         stats = {"completed": 0, "errors": 0}
         machine = StatusMachine(self.database_service)
 
-        for book in books:
-            if book.status != "active":
+        for candidate in books:
+            if candidate.status != "active":
                 continue
             try:
-                if self._is_finished_by_state(book.id):
+                with hardcover_lock(candidate.id):
+                    if not self._is_finished_by_state(candidate.id):
+                        continue
+                    book = self.database_service.get_book_by_id(candidate.id)
+                    if not book or book.status != "active":
+                        continue
                     dates = {} if book.current_read_start_id else self.pull_reading_dates(book.id)
                     machine.transition(book, "completed", "auto_complete", container=container, dates=dates)
                     self._push_completion_to_clients(book, container)
@@ -224,7 +229,7 @@ class ReadingDateService:
                     logger.info(f"Marked '{book.title}' as completed (client progress >= 99%)")
             except Exception as e:
                 stats["errors"] += 1
-                logger.debug(f"Could not auto-complete '{book.title}': {e}")
+                logger.debug(f"Could not auto-complete '{candidate.title}': {e}")
 
         return stats
 
