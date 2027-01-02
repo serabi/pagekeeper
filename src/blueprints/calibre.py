@@ -203,7 +203,7 @@ def _save_edition(edition_id, filename, action, audio, *, expected_id, checking=
     except EditionChange as change:
         return render_template(
             "calibre_pairing.html",
-            change=change,
+            change=change.review,
             action=action,
             audio=audio,
             edition_id=edition_id,

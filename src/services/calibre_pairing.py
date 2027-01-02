@@ -12,7 +12,14 @@ from src.db.kosync_repository import KoSyncRepository
 from src.db.models import Book, BookAlignment, BookFusionProgressLink, Job, KosyncDocument, State
 from src.services.calibre_library import CalibreLibrary
 from src.services.library_browser import LibraryEdition, LibraryError, fetch_edition
-from src.utils.managed_epub import MISSING_EPUB, cache_lock, managed_digest, managed_path, save_managed_epub
+from src.utils.managed_epub import (
+    MISSING_EPUB,
+    cache_lock,
+    managed_digest,
+    managed_filename,
+    managed_path,
+    save_managed_epub,
+)
 from src.utils.runtime_config import get_bool
 
 logger = logging.getLogger(__name__)
@@ -30,12 +37,14 @@ class Audiobook:
 class EditionChange(LibraryError):
     def __init__(self, book, filename, confirmation):
         super().__init__("The Calibre EPUB has changed.", 409)
-        self.book_id = book.id
-        self.title = book.title
-        self.saved_digest = managed_digest(book.ebook_filename)[:12]
-        self.new_digest = managed_digest(filename)[:12]
-        self.confirmation = confirmation
-        self.audio = bool(book.abs_id)
+        self.review = {
+            "book_id": book.id,
+            "title": book.title,
+            "saved_digest": managed_digest(book.ebook_filename)[:12],
+            "new_digest": managed_digest(filename)[:12],
+            "confirmation": confirmation,
+            "audio": bool(book.abs_id),
+        }
 
 
 def _invalidate_positions(session, book, *, replaced):
@@ -128,8 +137,7 @@ def _save_selection(session, edition, filename, ko_id, audio, confirmation, expe
 
 
 def _retain(container, edition, content, audio, confirmation=None, expected_id=None):
-    digest = hashlib.sha256(content).hexdigest()
-    filename = f"pk-calibre-{digest}.epub"
+    filename = managed_filename(content)
     ko_id = container.ebook_parser().get_kosync_id_from_bytes(edition.filename, content)
     if not ko_id:
         raise LibraryError("Could not identify this EPUB.", 409)
@@ -140,7 +148,7 @@ def _retain(container, edition, content, audio, confirmation=None, expected_id=N
                 raise LibraryError("A sync is still running. Try again when it finishes.", 409)
             with container.bookfusion_reader().lock, cache_lock, database.db_manager.SessionLocal.begin() as session:
                 book = _save_selection(session, edition, filename, ko_id, audio, confirmation, expected_id)
-                save_managed_epub(container.epub_cache_dir(), filename, content)
+                save_managed_epub(container.epub_cache_dir(), content)
                 session.flush()
                 session.expunge(book)
     except IntegrityError:
