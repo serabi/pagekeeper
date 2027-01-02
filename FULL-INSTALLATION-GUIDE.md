@@ -297,6 +297,7 @@ Local model settings:
 | **Model** | `WHISPER_MODEL` | `tiny` | Whisper model size: `tiny`, `base`, `small`, `medium`, `large` |
 | **Device** | `WHISPER_DEVICE` | `auto` | `auto`, `cpu`, or `cuda` |
 | **Compute Type** | `WHISPER_COMPUTE_TYPE` | `auto` | `auto`, `int8`, `float16`, `float32` |
+| **CPU workers** (environment only) | `WHISPER_CPU_WORKERS` | `auto` | For `tiny` on CPU int8, use `1` for serial processing or cap parallel processing at `2` or `4` workers. |
 
 Larger models are more accurate but slower and use more memory:
 
@@ -497,6 +498,7 @@ All settings are configurable from the web UI and persist in the database. Envir
 | `WHISPER_MODEL` | `tiny` | Whisper model size |
 | `WHISPER_DEVICE` | `auto` | `auto`, `cpu`, or `cuda` |
 | `WHISPER_COMPUTE_TYPE` | `auto` | Compute precision |
+| `WHISPER_CPU_WORKERS` | `auto` | Maximum concurrent chunks for `tiny` CPU int8. Accepts `auto`, `1`, `2` or `4`. |
 
 ### Sync Tuning
 
