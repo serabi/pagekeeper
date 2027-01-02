@@ -120,6 +120,14 @@
     "kind": "api"
   },
   {
+    "rule": "/api/calibre/libraries",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "settings_page.calibre_libraries",
+    "kind": "api"
+  },
+  {
     "rule": "/api/cancel-transcription/<book_ref>",
     "methods": [
       "POST"

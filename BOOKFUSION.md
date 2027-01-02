@@ -1,6 +1,38 @@
 # BookFusion Integration
 
-PageKeeper includes an optional [BookFusion](https://www.bookfusion.com) integration that allows you to upload books from Grimmory to BookFusion and then syncs your reading highlights back to PageKeeper. This integration is disabled by default and must be enabled in the settings. This document explains how the integration works. 
+Enable [BookFusion](https://www.bookfusion.com) in Settings to send selected EPUBs from Grimmory or Calibre Desktop. You can also sync reading highlights back to PageKeeper.
+
+## Send an EPUB from Calibre Desktop
+
+PageKeeper reads one named library through Calibre’s built-in Content server.
+You can use it without Grimmory, KOReader or an audiobook. PageKeeper only
+requests the catalog and the EPUB you choose. It never opens Calibre’s database
+or starts an automatic upload.
+
+1. In Calibre Desktop, choose **Connect/share → Start Content server**.
+   Keep the computer awake and the server running while you browse or send.
+2. In PageKeeper, open **Settings → Calibre** and enable **Content server**.
+   Enter the base URL reachable from PageKeeper, such as `http://desktop.local:8080`.
+   Omit `/opds`. In Docker, `localhost` refers to the container.
+3. If the server requires authentication, use a read-only Calibre account.
+   Use HTTPS for Basic authentication. Digest also works on a trusted local
+   network over HTTP. Use the final address, including any configured URL prefix,
+   since PageKeeper skips redirects. Re-enter the password when changing the
+   server or username. Clear both credential fields to return to anonymous access.
+4. Choose **Find libraries** and select your library. You can also copy the
+   `library_id` from its link in the server’s `/opds` catalog. For example,
+   `/opds?library_id=Family+Books` means the ID is `Family Books`.
+   Use **Display Label** to give the library a shorter name.
+5. Choose **Test connection**, then **Save Settings**. Enable BookFusion and
+   enter its upload key in **Settings → BookFusion**.
+6. Open **Library Browser**, select your library, and browse or
+   search with Calibre’s search syntax. Check the Calibre book number in the
+   filename to distinguish similar editions. Send only the EPUBs you want.
+
+PageKeeper checks the library, book number, UUID and available file metadata
+again before downloading. If a book changed, refresh and select the edition again.
+Only EPUBs up to 100 MiB can be sent. If an upload is interrupted, check
+BookFusion before retrying.
 
 ## Acknowledgements
 
