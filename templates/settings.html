@@ -552,6 +552,9 @@
                                     <button type="button" class="btn btn-sm" onclick="testConnection('bookfusion_upload', this)">Test Upload</button>
                                 </div>
                                 <div class="help-text">BookFusion &rarr; Settings &rarr; <strong>Calibre</strong> section. Used for book uploads.</div>
+                                {% if bookfusion_enabled %}
+                                <a href="/bookfusion" class="help-text">Choose EPUBs in Library Browser</a>
+                                {% endif %}
                             </div>
                             {% if bookfusion_enabled and get_val('BOOKFUSION_API_KEY') %}
                             <div class="section-divider"></div>

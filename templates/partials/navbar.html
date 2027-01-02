@@ -54,6 +54,7 @@
     <symbol id="nav-icon-current" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></symbol>
     <symbol id="nav-icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.1A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.1A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.4 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.15.38.36.72.65 1 .3.27.68.42 1.08.4H21v4h-.1A1.7 1.7 0 0 0 19.4 15z"/></symbol>
     <symbol id="nav-icon-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="nav-icon-library" viewBox="0 0 24 24"><path d="M3 4v16M7 4v16M12 4v16M16 4l5 16"/></symbol>
     <symbol id="nav-icon-logs" viewBox="0 0 24 24"><path d="M6 4h12M6 9h12M6 14h12M6 19h8"/></symbol>
     <symbol id="nav-icon-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
 </svg>
@@ -82,6 +83,11 @@
         <a href="/suggestions" class="sidebar-nav-link {% if pairings_active %}active{% endif %}" {% if pairings_active %}aria-current="page"{% endif %} title="Reading Activity" aria-label="Reading Activity{% if suggestion_count %}, {{ suggestion_count }} source {% if suggestion_count == 1 %}activity{% else %}activities{% endif %}{% endif %}">
             {{ nav_icon('current') }}<span class="sidebar-label">Reading Activity</span>{% if suggestion_count %}<span class="nav-badge" aria-hidden="true" title="{{ suggestion_count }} source {% if suggestion_count == 1 %}activity{% else %}activities{% endif %}">{{ suggestion_count }}</span>{% endif %}
         </a>
+        {% if show_bookfusion_icon %}
+        <a href="/bookfusion" class="sidebar-nav-link {% if is_active_path('/bookfusion') %}active{% endif %}" {% if is_active_path('/bookfusion') %}aria-current="page"{% endif %} title="Library Browser">
+            {{ nav_icon('library') }}<span class="sidebar-label">Library Browser</span>
+        </a>
+        {% endif %}
         <a href="/settings" class="sidebar-nav-link {% if is_active_path('/settings') %}active{% endif %}" {% if is_active_path('/settings') %}aria-current="page"{% endif %} title="Settings">
             {{ nav_icon('settings') }}<span class="sidebar-label">Settings</span>
         </a>
@@ -103,6 +109,7 @@
     <details class="mobile-more">
         <summary class="mobile-nav-link">{{ nav_icon('more') }}<span>More</span></summary>
         <div class="mobile-more-menu">
+            {% if show_bookfusion_icon %}<a href="/bookfusion">{{ nav_icon('library') }}<span>Library Browser</span></a>{% endif %}
             <a href="/settings">{{ nav_icon('settings') }}<span>Settings</span></a>
             <a href="/logs">{{ nav_icon('logs') }}<span>Logs</span></a>
             {% if has_any_link %}{{ service_links('mobile-service-links') }}{% endif %}
