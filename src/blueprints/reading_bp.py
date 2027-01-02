@@ -9,6 +9,7 @@ from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, render_template, request
 
+from src.api.bookfusion_client import bookfusion_enabled
 from src.api.bookfusion_reader import BookFusionReader
 from src.blueprints.helpers import (
     find_grimmory_metadata,
@@ -19,6 +20,7 @@ from src.blueprints.helpers import (
     get_enabled_grimmory_server_ids,
     get_hardcover_book_url,
 )
+from src.db.models import BookFusionProgressLink
 from src.services.book_metadata_service import build_book_metadata, build_service_info
 from src.services.reading_service import ReadingService
 from src.services.reading_stats_service import ReadingStatsService
@@ -447,9 +449,7 @@ def reading_detail(book_ref):
     bookfusion_refresh_eligible = bool(linked_catalog and bookfusion and bookfusion.highlights_api_key)
     progress_connected = BookFusionReader.is_configured()
     progress_link = database_service.get_bookfusion_progress_link(book.id) if BookFusionReader.has_account() else None
-    progress_available = progress_connected and (progress_link or (
-        book.sync_mode == "audiobook" and book.abs_id and not book.abs_id.startswith("bf-") and book.ebook_filename
-    ))
+    progress_available = bookfusion_enabled() and (progress_link or BookFusionProgressLink.can_link(book))
     metadata = build_book_metadata(book, container, database_service, abs_service, grimmory_source_id=grimmory_source)
     author_override = _metadata_override_value(book, "author_override")
     if author_override:
@@ -512,6 +512,7 @@ def reading_detail(book_ref):
         bookfusion_upload_eligible=bookfusion_upload_eligible,
         bookfusion_refresh_eligible=bookfusion_refresh_eligible,
         bookfusion_progress_available=bool(progress_available),
+        bookfusion_progress_connected=progress_connected,
         bookfusion_progress_link=progress_link,
         bookfusion_progress_changed=progress_link and not progress_link.matches(book),
         has_linked_tbr=has_linked_tbr,

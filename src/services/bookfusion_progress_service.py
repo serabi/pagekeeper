@@ -1,4 +1,4 @@
-"""Two-way handoff for explicitly linked BookFusion and Audiobookshelf editions."""
+"""Track explicitly linked BookFusion editions and hand off to paired audiobooks."""
 
 import logging
 import math
@@ -24,7 +24,7 @@ class BookFusionProgressService:
 
     def sync_linked(self, target_book_id, pending, container):
         updates = {}
-        if not self.reader.is_configured() or not self.audio.is_configured():
+        if not self.reader.is_configured():
             return updates
 
         for link in self.db.get_bookfusion_progress_candidates(target_book_id):
@@ -45,7 +45,7 @@ class BookFusionProgressService:
 
     def _book(self, link):
         book = self.db.get_book_by_id(link.book_id)
-        if not book or not link.matches(book) or book.sync_mode != "audiobook":
+        if not link.matches(book):
             raise ReaderError("The paired files changed. Unlink this edition and select the correct EPUB.")
         if book.status not in ("active", "not_started"):
             raise ReaderError("Resume reading to sync this book.")
@@ -60,16 +60,67 @@ class BookFusionProgressService:
             raise ReaderError("This audiobook is marked finished in Audiobookshelf.")
         return timestamp
 
+    def _active_book(self, link):
+        """Recheck the link under the account lock after reading the remote position."""
+        active = self.db.get_bookfusion_progress_link(link.book_id)
+        if (
+            not active
+            or active.user_book_id != link.user_book_id
+            or active.ebook_sha256 != link.ebook_sha256
+            or not self.reader.is_configured()
+        ):
+            return None
+        return self._book(link)
+
+    def _track_ebook(self, link, position):
+        percentage = float(position["percentage"]) / 100
+        with self.reader.lock:
+            book = self._active_book(link)
+            if not book:
+                return
+            previous = self.db.get_state(book.id, "bookfusion")
+            if previous and (
+                previous.percentage > percentage
+                or (previous.percentage == percentage and previous.cfi == position.get("cfi"))
+            ):
+                return
+            verified_epub(self.parser, book, link.ebook_sha256)
+            if book.status == "not_started":
+                result = StatusMachine(self.db).promote_not_started(book, percentage, source_label="BookFusion")
+                if not result or not result.get("success"):
+                    return
+            self._save_position(book, position)
+
+    def _save_position(self, book, position, audio_time=None):
+        self.db.save_state(
+            State(
+                book_id=book.id,
+                abs_id=book.abs_id,
+                client_name="bookfusion",
+                last_updated=time.time(),
+                percentage=float(position["percentage"]) / 100,
+                cfi=position.get("cfi"),
+                timestamp=audio_time,
+            )
+        )
+
     def _handoff(self, link, container):
         book = self._book(link)
-        if not self.alignment.has_alignment(book.id):
-            raise ReaderError("Finish aligning the audiobook and EPUB to start syncing.")
+        if book.sync_mode == "audiobook":
+            if not self.audio.is_configured():
+                raise ReaderError("Connect Audiobookshelf in Settings to sync progress.")
+            if not self.alignment.has_alignment(book.id):
+                raise ReaderError("Finish aligning the audiobook and EPUB to start syncing.")
         path, digest = verified_epub(self.parser, book, link.ebook_sha256)
         text, spine = self.parser.extract_text_and_map(path, content_digest=digest)
         if not text or not spine:
             raise ReaderError("Could not read text from the paired EPUB.")
         position = self.reader.get_position(link.user_book_id)
         index = reading_offset(position, text, spine)
+        if book.sync_mode == "ebook_only":
+            self._track_ebook(link, position)
+            return None
+
         ebook_time = self.alignment.get_time_for_text(book.id, char_offset_hint=index) if index else 0
         current_time = self._audio_position(book)
         if ebook_time is None or book.duration and max(current_time, ebook_time) > book.duration + 1:
@@ -96,16 +147,9 @@ class BookFusionProgressService:
             outgoing = reading_position(target, text, spine)
 
         with self.reader.lock:
-            # The book could have been disconnected, paused, or re-paired during the reads.
-            active = self.db.get_bookfusion_progress_link(book.id)
-            if (
-                not active
-                or active.user_book_id != link.user_book_id
-                or active.ebook_sha256 != digest
-                or not self.reader.is_configured()
-            ):
+            book = self._active_book(link)
+            if not book:
                 return None
-            book = self._book(link)
             if to_audio or to_reader:
                 if (
                     self.reader.get_position(link.user_book_id) != position
@@ -134,17 +178,6 @@ class BookFusionProgressService:
             elif to_reader:
                 self.reader.put_position(link.user_book_id, outgoing)
                 position = outgoing
-                percentage = outgoing["percentage"] / 100
 
-            self.db.save_state(
-                State(
-                    book_id=book.id,
-                    abs_id=book.abs_id,
-                    client_name="bookfusion",
-                    last_updated=time.time(),
-                    percentage=percentage,
-                    cfi=position.get("cfi"),
-                    timestamp=current_time,
-                )
-            )
+            self._save_position(book, position, current_time)
             return current_time if to_audio else None

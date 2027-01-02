@@ -45,6 +45,9 @@ def services():
         def do_GET(self):
             self.handle_request("GET")
 
+        def do_PATCH(self):
+            self.handle_request("PATCH")
+
         def do_POST(self):
             self.handle_request("POST")
 
@@ -194,10 +197,8 @@ def test_cross_origin_cannot_initiate_account_link(reader, services):
 
 
 @pytest.fixture
-def linked(reader, services, tmp_path, monkeypatch):
+def local_edition(reader, tmp_path, monkeypatch):
     from ebooklib import epub
-
-    from src.sync_manager import SyncManager
 
     monkeypatch.setenv("BOOKFUSION_ACCESS_TOKEN", "local-reader-token")
     epub_book = epub.EpubBook()
@@ -217,6 +218,34 @@ def linked(reader, services, tmp_path, monkeypatch):
     reader.epub = tmp_path / "epub_cache" / "winter.epub"
     reader.epub.parent.mkdir(exist_ok=True)
     epub.write_epub(str(reader.epub), epub_book)
+    return reader
+
+
+def _connect_book(reader, tmp_path):
+    from src.sync_manager import SyncManager
+
+    c = reader.container
+    reader.manager = SyncManager(
+        abs_client=c.abs_client(),
+        database_service=reader.db,
+        ebook_parser=c.ebook_parser(),
+        alignment_service=c.alignment_service(),
+        sync_clients={"ABS": c.abs_sync_client()},
+        bookfusion_progress=c.bookfusion_progress(),
+        data_dir=tmp_path,
+        books_dir=tmp_path / "books",
+    )
+    reader.app.config["sync_manager"] = reader.manager
+    reader.url = f"{ROOT}/{reader.book.id}"
+    selected = {"query": "Winter", "id": "73"}
+    response = reader.web.post(reader.url + "/link", json=selected)
+    assert response.status_code == 200, response.json
+    return reader
+
+
+@pytest.fixture
+def linked(local_edition, tmp_path):
+    reader = local_edition
     c = reader.container
     text, _ = c.ebook_parser().extract_text_and_map(reader.epub)
     reader.book = reader.db.save_book(
@@ -238,22 +267,78 @@ def linked(reader, services, tmp_path, monkeypatch):
             {"char": len(text), "ts": 1000},
         ],
     )
-    reader.manager = SyncManager(
-        abs_client=c.abs_client(),
-        database_service=reader.db,
-        ebook_parser=c.ebook_parser(),
-        alignment_service=c.alignment_service(),
-        sync_clients={"ABS": c.abs_sync_client()},
-        bookfusion_progress=c.bookfusion_progress(),
-        data_dir=tmp_path,
-        books_dir=tmp_path / "books",
+    return _connect_book(reader, tmp_path)
+
+
+@pytest.fixture
+def ebook_only(local_edition, tmp_path, monkeypatch):
+    monkeypatch.setenv("ABS_ENABLED", "false")
+    reader = local_edition
+    reader.book = reader.db.save_book(
+        Book(title="Winter", ebook_filename="winter.epub", sync_mode="ebook_only", status="not_started")
     )
-    reader.app.config["sync_manager"] = reader.manager
-    reader.url = f"{ROOT}/{reader.book.id}"
-    selected = {"query": "Winter", "id": "73"}
-    response = reader.web.post(reader.url + "/link", json=selected)
-    assert response.status_code == 200, response.json
-    return reader
+    return _connect_book(reader, tmp_path)
+
+
+def test_ebook_only_tracks_reading_without_audio_or_repeat_activity(ebook_only, services):
+    book_id = ebook_only.book.id
+    services.position = {"percentage": 27.5, "cfi": "epubcfi(/6/2!/4/2/1:3)"}
+    assert ebook_only.web.post(f"/api/sync-now/{book_id}").json == {"success": True, "reload": True}
+    progress = ebook_only.db.get_state(book_id, "bookfusion")
+    assert (progress.percentage, progress.cfi, progress.timestamp) == (0.275, services.position["cfi"], None)
+    assert ebook_only.db.get_book_by_id(book_id).status == "active"
+    assert [entry.event for entry in ebook_only.db.get_reading_journals(book_id)] == ["started"]
+    ebook_only.manager.sync_cycle()
+    assert ebook_only.db.get_state(book_id, "bookfusion").last_updated == progress.last_updated
+    assert [(method, path) for method, path, _ in services.requests] == [
+        ("POST", "/api/user/books/search"),
+        ("GET", "/api/user/books/73/reading_position"),
+        ("GET", "/api/user/books/73/reading_position"),
+    ]
+
+
+def test_ebook_only_finishing_never_marks_an_audiobook_finished(ebook_only, services, monkeypatch):
+    from src.services.reading_service import ReadingService
+
+    book_id = ebook_only.book.id
+    services.position = {"percentage": 100}
+    ebook_only.manager.sync_cycle()
+    monkeypatch.setenv("ABS_ENABLED", "true")
+    container = ebook_only.container
+    summary = container.reading_date_service().auto_complete_finished_books(container)
+    assert summary == {"completed": 1, "errors": 0}
+    assert ebook_only.db.get_book_by_id(book_id).status == "completed"
+    ReadingService(ebook_only.db).mark_complete_with_sync(book_id, container)
+    assert not any(method == "PATCH" for method, _, _ in services.requests)
+    assert ebook_only.db.get_state(book_id, "abs") is None
+
+
+def test_ebook_only_link_cannot_start_writing_to_newly_paired_audio(ebook_only, services, monkeypatch):
+    monkeypatch.setenv("ABS_ENABLED", "true")
+    book = ebook_only.db.attach_audiobook_to_book(
+        ebook_only.book.id, None, "audio", {"sync_mode": "audiobook", "duration": 1000, "status": "active"}
+    )
+    assert book.abs_id == "audio"
+    ebook_only.container.alignment_service()._save_alignment(book.id, [{"char": 0, "ts": 0}, {"char": 100, "ts": 1000}])
+    services.position = {"percentage": 40}
+    ebook_only.manager.sync_cycle(book.id)
+    assert not any(path.endswith("/reading_position") for _, path, _ in services.requests)
+    assert services.audio_updates == []
+
+
+def test_ebook_only_ignores_stale_progress_and_a_replaced_epub(ebook_only, services):
+    book_id = ebook_only.book.id
+    services.position = {"percentage": 45}
+    ebook_only.manager.sync_cycle(book_id)
+    services.position = {"percentage": 35}
+    ebook_only.manager.sync_cycle(book_id)
+    assert ebook_only.db.get_state(book_id, "bookfusion").percentage == 0.45
+    with ebook_only.epub.open("ab") as stream:
+        stream.write(b"new edition")
+    services.position = {"percentage": 78}
+    ebook_only.manager.sync_cycle(book_id)
+    assert ebook_only.db.get_state(book_id, "bookfusion").percentage == 0.45
+    assert ebook_only.db.get_bookfusion_progress_link(book_id).last_error
 
 
 def test_handoff_uses_cfi_and_alignment_in_both_directions(linked, services):

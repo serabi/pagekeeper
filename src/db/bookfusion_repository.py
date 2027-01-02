@@ -28,7 +28,7 @@ class BookFusionRepository(BaseRepository):
     def get_bookfusion_progress_candidates(self, book_id=None):
         with self.get_session() as session:
             query = session.query(BookFusionProgressLink).join(Book).filter(
-                Book.status.in_(("active", "not_started")), Book.sync_mode == "audiobook",
+                Book.status.in_(("active", "not_started")), Book.sync_mode.in_(("audiobook", "ebook_only")),
             )
             if book_id is not None:
                 query = query.filter(Book.id == book_id)
@@ -45,7 +45,8 @@ class BookFusionRepository(BaseRepository):
     def link_bookfusion_progress(self, book, user_book_id, title, ebook_sha256):
         link = BookFusionProgressLink(
             book_id=book.id, user_book_id=user_book_id, title=title,
-            abs_id=book.abs_id, ebook_filename=book.ebook_filename, ebook_sha256=ebook_sha256,
+            abs_id=None if book.sync_mode == "ebook_only" else book.abs_id,
+            ebook_filename=book.ebook_filename, ebook_sha256=ebook_sha256,
         )
         with self.get_session() as session:
             session.add(link)

@@ -17,7 +17,7 @@ def upgrade():
         sa.Column("user_book_id", sa.String(255), nullable=False, unique=True),
         sa.Column("last_error", sa.String(500), nullable=True),
         sa.Column("title", sa.String(500), nullable=False),
-        sa.Column("abs_id", sa.String(255), nullable=False),
+        sa.Column("abs_id", sa.String(255), nullable=True),
         sa.Column("ebook_filename", sa.String(500), nullable=False),
         sa.Column("ebook_sha256", sa.String(64), nullable=False),
     )
