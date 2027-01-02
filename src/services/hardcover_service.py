@@ -4,8 +4,9 @@ import logging
 import math
 import threading
 import time
+from contextlib import contextmanager
 
-from src.api.hardcover_client import HardcoverClient
+from src.api.hardcover_client import HardcoverClient, hardcover_credentials
 from src.db.models import HardcoverDetails, State
 from src.services.hardcover_log_service import log_hardcover_action
 from src.services.reading_progress import max_reading_progress
@@ -37,8 +38,10 @@ LOCAL_TO_HC_STATUS = {
 _LINK_LOCKS = tuple(threading.RLock() for _ in range(64))
 
 
+@contextmanager
 def hardcover_lock(book_id):
-    return _LINK_LOCKS[book_id % len(_LINK_LOCKS)]
+    with _LINK_LOCKS[book_id % len(_LINK_LOCKS)], hardcover_credentials():
+        yield
 
 
 def progress_mode(book, details):
@@ -156,7 +159,7 @@ class HardcoverService:
             reads = remote.get("user_book_reads") or []
             if reads and details.pending_link and details.reread_after_id is None:
                 read = reads[0]
-                if not read.get("finished_at") or book.status == "completed":
+                if not read.get("finished_at") or (book.status == "completed" and not book.current_read_start_id):
                     details.hardcover_user_book_read_id = read.get("id")
                     self._fill_missing_dates(book, read)
         else:
@@ -203,6 +206,8 @@ class HardcoverService:
                 return SyncResult()
             # A disabled integration must not replay an obsolete pending write when re-enabled.
             details.pending_progress = percentage
+            if percentage < PROGRESS_COMPLETE_THRESHOLD:
+                details.pending_completion = None
             if percentage >= PROGRESS_COMPLETE_THRESHOLD and book.status == "completed":
                 # A completed read supersedes a failed earlier pause or resume.
                 details.pending_status_id = None
@@ -284,16 +289,29 @@ class HardcoverService:
             position = units if finished else int(units * pct)
             if not audio and pct > 0:
                 position = max(1, position)
+
+            def remember_completion(read_id, started_at, finished_at):
+                # Persist the effective dates before the mutation, including any live start or default finish.
+                details.hardcover_user_book_read_id = read_id
+                details.pending_completion = {"started_at": started_at, "finished_at": finished_at}
+                self.database_service.save_hardcover_details(details)
+
+            dates = details.pending_completion or {"started_at": book.started_at, "finished_at": book.finished_at}
+            expected = details.hardcover_user_book_read_id
+            if details.pending_completion and not expected:
+                expected = 0
             response = self.hardcover_client.update_progress(
                 details.hardcover_user_book_id, 0 if audio else position, edition_id=edition,
-                is_finished=finished, current_percentage=pct, started_at=book.started_at, finished_at=book.finished_at,
-                **({"expected_read_id": details.hardcover_user_book_read_id} if details.hardcover_user_book_read_id else {}),
+                is_finished=finished, current_percentage=pct, **dates,
+                **({"before_complete": remember_completion} if finished else {}),
+                **({"expected_read_id": expected} if expected is not None else {}),
                 **({"audio_seconds": units} if audio else {}),
             )
             if response and response.get("protected"):
-                details.pending_progress = None
+                details.read_conflict = pct > 0
+                details.pending_progress = details.pending_completion = None
                 self.database_service.save_hardcover_details(details)
-                return SyncResult(updated_state={"protected": True})
+                return SyncResult()
             if not response or not response.get("success") or not response.get("read_id"):
                 self._log(book, "progress", {"percentage": pct}, "Hardcover did not confirm progress")
                 return result
@@ -312,7 +330,8 @@ class HardcoverService:
             record_write("Hardcover", book.id, values)
             result = SyncResult(actual_pct, True, values, state_saved=True)
 
-        details.pending_progress = None
+        details.read_conflict = False
+        details.pending_progress = details.pending_completion = None
         current = details.hardcover_status_id
         next_status = None
         if not details.pending_status_id and book.status not in ("paused", "dnf"):
@@ -377,16 +396,20 @@ class HardcoverService:
                 details.pending_progress = progress
             if previous and previous.hardcover_book_id == details.hardcover_book_id:
                 details.hardcover_cover_url = details.hardcover_cover_url or previous.hardcover_cover_url
-                if previous.has_pending_sync:
-                    # Changing format must not lose a failed completion or insert another reread.
-                    details.hardcover_user_id = previous.hardcover_user_id
-                    details.hardcover_user_book_id = previous.hardcover_user_book_id
-                    details.hardcover_user_book_read_id = previous.hardcover_user_book_read_id
-                    details.hardcover_status_id = previous.hardcover_status_id
-                    details.pending_status_id = previous.pending_status_id
-                    details.reread_after_id = previous.reread_after_id
-                    if previous.pending_progress is not None:
-                        details.pending_progress = previous.pending_progress
+                # Changing format preserves the exact account and reading session, even with an empty queue.
+                details.hardcover_user_id = previous.hardcover_user_id
+                details.hardcover_user_book_id = previous.hardcover_user_book_id
+                details.hardcover_user_book_read_id = previous.hardcover_user_book_read_id
+                details.hardcover_status_id = previous.hardcover_status_id
+                details.pending_status_id = previous.pending_status_id
+                details.reread_after_id = previous.reread_after_id
+                details.pending_completion = previous.pending_completion
+                details.read_conflict = previous.read_conflict and mode != "none"
+                if previous.pending_progress is not None:
+                    details.pending_progress = previous.pending_progress
+                if (book.current_read_start_id and previous.progress_mode == "none" and mode != "none"
+                        and not details.hardcover_user_book_read_id and details.reread_after_id is None):
+                    details.reread_after_id = 0
             self.database_service.save_hardcover_details(details, replace=True)
             if self.is_configured():
                 self._deliver(book, details)

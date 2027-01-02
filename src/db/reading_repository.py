@@ -52,6 +52,7 @@ class ReadingRepository(BaseRepository):
             if linked:
                 if details.has_pending_sync:
                     raise ValueError("Sync the previous read or unlink Hardcover before starting a new read.")
+                details.read_conflict = False
                 details.pending_status_id = hardcover_status
                 details.hardcover_user_book_read_id = None
                 if details.progress_mode != "none":
@@ -93,6 +94,7 @@ class ReadingRepository(BaseRepository):
             session.add_all(zero_states)
             session.execute(update(HardcoverDetails).where(HardcoverDetails.book_id == book_id).values(
                 pending_progress=None, pending_status_id=None, reread_after_id=None,
+                pending_completion=None, read_conflict=False,
             ))
             session.execute(
                 update(Book).where(Book.id == book_id).values(

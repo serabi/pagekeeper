@@ -54,6 +54,8 @@ percentage on the book page even without a connected reader.
 
 PageKeeper retries pending progress and status changes when sync runs. Edit dates
 locally in the journal, then use the date controls to send or import corrections.
+If you see **Check read**, the latest Hardcover session changed or already
+finished. Check the history there before unlinking and choosing a new match.
 Use **Read Again** on a completed book to start at zero and keep previous reads.
 **Unlink** cancels pending changes for that book and leaves your Hardcover history
 and PageKeeper journal intact.

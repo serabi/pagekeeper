@@ -278,6 +278,7 @@ def index():
                     "matched_by": hardcover_details.matched_by,
                     "hardcover_linked": True,
                     "hardcover_pending": hardcover_details.has_pending_sync,
+                    "hardcover_protected": hardcover_details.read_conflict,
                     "hardcover_title": display_title,
                     "hardcover_cover_url": hardcover_details.hardcover_cover_url,
                     "hardcover_status_mismatch": hc_mismatch,

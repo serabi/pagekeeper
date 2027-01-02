@@ -5,6 +5,9 @@ from unittest.mock import Mock
 import pytest
 
 from src.api.hardcover_client import HardcoverClient
+from src.db.database_service import DatabaseService
+from src.db.models import Book, HardcoverDetails
+from src.services.hardcover_service import HardcoverService
 
 
 @pytest.fixture
@@ -113,3 +116,56 @@ def test_cannot_advance_a_different_open_read(hardcover):
     result = hardcover.update_progress(10, 70, current_percentage=0.35, expected_read_id=33)
     assert result["protected"]
     assert hardcover.post_json_with_retries.call_count == 1
+
+
+@pytest.fixture
+def linked_book(tmp_path, hardcover):
+    db = DatabaseService(tmp_path / "linked.db")
+    book = db.save_book(Book(title="Lost responses", sync_mode="ebook_only", status="active"))
+    details = HardcoverDetails(
+        book_id=book.id, hardcover_book_id="21", hardcover_edition_id="9", hardcover_pages=320,
+        hardcover_user_book_id=10, hardcover_status_id=2,
+    )
+    details.hardcover_user_id = 1
+    db.save_hardcover_details(details)
+    yield HardcoverService(hardcover, db), book
+    db.db_manager.close()
+
+
+def test_completion_retry_uses_the_dates_actually_sent(linked_book, hardcover):
+    service, book = linked_book
+    book.started_at = "2026-01-02"
+    read = {"id": 31, "started_at": "2026-01-01", "finished_at": None}
+    http = hardcover.post_json_with_retries
+    http.side_effect = [response({"me": [{"id": 1}]}), response({"user_book_reads": [read]}), TimeoutError()]
+    service.push_progress(book, 1)
+    sent = http.call_args.kwargs["json_body"]["variables"]
+    read.update(finished_at=sent["finishedAt"], edition_id=9, progress_pages=320)
+    http.side_effect = [
+        response({"user_book_reads": [read]}),
+        response({"insert_user_book": {"user_book": {"id": 10, "status_id": 3}}}),
+    ]
+    service.retry_pending(book.id)
+    details = service.database_service.get_hardcover_details(book.id)
+    assert details.hardcover_status_id == 3 and details.hardcover_user_book_read_id == 31
+    assert not details.has_pending_sync
+    assert http.call_count == 5
+
+
+def test_token_change_during_account_lookup_cannot_redirect_a_write(linked_book, hardcover, monkeypatch):
+    service, book = linked_book
+    tokens = []
+
+    def respond(url, *, headers, json_body, **kwargs):
+        tokens.append(headers["Authorization"])
+        if "me {" in json_body["query"]:
+            monkeypatch.setenv("HARDCOVER_TOKEN", "new-account")
+            hardcover.reload_from_env()
+            return response({"me": [{"id": len(tokens)}]})
+        return response({"insert_user_book": {"user_book": {"id": 10, "status_id": 4}}})
+
+    hardcover.post_json_with_retries.side_effect = respond
+    assert service.push_local_status(book, "paused")
+    assert tokens == ["Bearer test-token", "Bearer test-token"]
+    assert not service.push_local_status(book, "active")
+    assert tokens[2:] == ["Bearer new-account"]

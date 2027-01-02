@@ -76,6 +76,8 @@ class ReadingDateService:
             raise ValueError("Book not found")
         if details.reread_after_id is not None or details.pending_link:
             raise ValueError("Wait for the reading session to sync before changing dates.")
+        if book.current_read_start_id and not details.hardcover_user_book_read_id:
+            raise ValueError("This reread has no linked Hardcover session. Select an edition and sync progress first.")
         if details.hardcover_user_id and details.hardcover_user_id != self.hardcover_client.get_user_id():
             raise ValueError("Hardcover account changed. Relink this book to continue.")
         return book, details
@@ -146,8 +148,6 @@ class ReadingDateService:
             _, read = self._remote_read(details)
             if not read:
                 return False, "No reading sessions found on Hardcover", {}
-            if book.current_read_start_id and not details.hardcover_user_book_read_id and read.get("finished_at"):
-                return False, "This Hardcover reading session is already finished.", {}
             hc_started = read.get("started_at")
             hc_finished = read.get("finished_at")
 

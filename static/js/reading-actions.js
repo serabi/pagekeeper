@@ -3,7 +3,7 @@ function showReadingDelivery(data, onClose) {
     const warnings = [];
     if (data.hardcover_pending) warnings.push('Hardcover sync is pending. PageKeeper will retry automatically.');
     if (data.hardcover_protected) warnings.push('The latest Hardcover read is finished or has changed. Its progress was left alone.');
-    if (data.delete_skipped) warnings.push('The mapping was kept so PageKeeper can retry.');
+    if (data.delete_skipped) warnings.push('The mapping was kept.');
     if (data.failed_clients?.length) warnings.push('Could not sync with ' + data.failed_clients.join(', ') + '.');
     if (warnings.length) {
         PKModal.alert({title: 'Saved in PageKeeper', message: warnings.join(' '), onClose});
