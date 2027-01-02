@@ -176,6 +176,17 @@ def test_library_scan_replaces_legacy_filename_with_exact_file(repository):
     assert repository.get_grimmory_book("book.epub", server_id="test").remote_file_id == "41"
 
 
+def test_flat_library_scan_keeps_book_id_separate_from_file_id(repository):
+    client = GrimmoryClient(repository, instance_id="test")
+    for _ in range(2):
+        client._apply_library_snapshot([{"id": 10, "fileName": "book.epub"}])
+        assert client.find_book_by_filename("book.epub", allow_refresh=False)["bookFileId"] is None
+
+    saved = repository.get_grimmory_book("book.epub", server_id="test")
+    assert saved.remote_book_id == "10"
+    assert saved.remote_file_id is None
+
+
 def test_bulk_reconcile_upserts_snapshot_and_prunes_stale_exact_rows(repository):
     repository.save_grimmory_book(
         GrimmoryBook(
