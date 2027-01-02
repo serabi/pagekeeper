@@ -685,6 +685,7 @@ class HardcoverClient(JsonHttpClientBase):
             error = result["insert_user_book"].get("error")
             if error:
                 logger.error(f"Hardcover update_status error: {error}")
+                return None
             return result["insert_user_book"].get("user_book")
         return None
 
@@ -775,6 +776,22 @@ class HardcoverClient(JsonHttpClientBase):
             return read["id"] if read else None
         return None
 
+    def get_latest_read(self, user_book_id: int) -> dict | None:
+        """Return the newest read, {} when the book has none, or None when the lookup fails."""
+        read_query = """
+        query ($userBookId: Int!) {
+            user_book_reads(where: { user_book_id: { _eq: $userBookId }}, order_by: {id: desc}, limit: 1) {
+                id
+                started_at
+                finished_at
+            }
+        }
+        """
+        result = self.query(read_query, {"userBookId": user_book_id})
+        if not result or not isinstance(result.get("user_book_reads"), list):
+            return None
+        return result["user_book_reads"][0] if result["user_book_reads"] else {}
+
     def update_progress(
         self,
         user_book_id: int,
@@ -785,7 +802,6 @@ class HardcoverClient(JsonHttpClientBase):
         audio_seconds: int = None,
         started_at: str = None,
         finished_at: str = None,
-        cached_read_id: int = None,
     ) -> dict | None:
         """
         Update reading progress. Returns {"success": bool, "read_id": int} or None.
@@ -795,29 +811,13 @@ class HardcoverClient(JsonHttpClientBase):
 
         Optional started_at/finished_at (YYYY-MM-DD strings) override the default
         of using today's date when filling missing dates on the Hardcover read.
-
-        If cached_read_id is provided, skips the fetch query for existing reads.
         """
         today = self._get_today_date()
         should_start = current_percentage > 0.02
 
-        # Use cached read ID if available, otherwise fetch
-        existing_read = None
-        if cached_read_id:
-            existing_read = {"id": cached_read_id, "started_at": "cached", "finished_at": "cached"}
-        else:
-            read_query = """
-            query ($userBookId: Int!) {
-                user_book_reads(where: { user_book_id: { _eq: $userBookId }}, order_by: {id: desc}, limit: 1) {
-                    id
-                    started_at
-                    finished_at
-                }
-            }
-            """
-            read_result = self.query(read_query, {"userBookId": user_book_id})
-            if read_result and read_result.get("user_book_reads") and len(read_result["user_book_reads"]) > 0:
-                existing_read = read_result["user_book_reads"][0]
+        existing_read = self.get_latest_read(user_book_id)
+        if existing_read is None:
+            return None
 
         if existing_read:
             # --- UPDATE EXISTING READ ---
@@ -1178,42 +1178,6 @@ class HardcoverClient(JsonHttpClientBase):
                 editions["audio"] = book["default_audio_edition"]
         return editions
 
-    def get_book_series(self, book_id: int) -> list[dict]:
-        """Fetch series info for a book (excluding compilations)."""
-        query = """
-        query ($bookId: Int!) {
-            books_by_pk(id: $bookId) {
-                book_series(where: {compilation: {_eq: false}}) {
-                    position
-                    details
-                    series {
-                        id
-                        name
-                        slug
-                        books_count
-                    }
-                }
-            }
-        }
-        """
-        result = self.query(query, {"bookId": book_id})
-        if not result or not result.get("books_by_pk"):
-            return []
-
-        entries = result["books_by_pk"].get("book_series", [])
-        return [
-            {
-                "position": bs.get("position"),
-                "details": bs.get("details"),
-                "series_id": bs["series"]["id"],
-                "series_name": bs["series"]["name"],
-                "series_slug": bs["series"].get("slug"),
-                "series_books_count": bs["series"].get("books_count"),
-            }
-            for bs in entries
-            if bs.get("series")
-        ]
-
     # ── TBR / Want-to-Read methods ──
 
     def get_want_to_read_books(self) -> list[dict]:
@@ -1239,15 +1203,14 @@ class HardcoverClient(JsonHttpClientBase):
         }
         """
         result = self.query(query)
-        if not result or not result.get("me"):
-            return []
-
-        me = result["me"]
+        me = result.get("me") if result else None
         if isinstance(me, list):
-            me = me[0] if me else {}
+            me = me[0] if me else None
+        if not isinstance(me, dict) or not isinstance(me.get("user_books"), list):
+            raise RuntimeError("Hardcover Want to Read shelf was unavailable")
 
         results = []
-        for ub in me.get("user_books", []):
+        for ub in me["user_books"]:
             book = ub.get("book") or {}
             normalized = self._normalize_book(book)
             # Fallback to user_book's book_id if book object lacks it

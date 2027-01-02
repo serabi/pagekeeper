@@ -3,7 +3,6 @@
 import logging
 import os
 import time
-from datetime import date
 
 from src.db.models import State
 from src.services.mapping_cleanup_service import cleanup_mapping_resources
@@ -32,15 +31,6 @@ class ReadingService:
         if as_percent:
             return min(round(raw * 100, 1), 100.0)
         return raw
-
-    def pull_started_at(self, book_id, container):
-        """Pull started_at from Hardcover/ABS before falling back to today."""
-        try:
-            dates = container.reading_date_service().pull_reading_dates(book_id)
-            return dates.get("started_at", date.today().isoformat())
-        except Exception as e:
-            logger.warning("Could not pull started_at for book_id=%s, defaulting to today: %s", book_id, e)
-            return date.today().isoformat()
 
     def update_status(self, book_id, new_status, container, *, allowed_from=None):
         """Transition a book's status with all appropriate side effects.
@@ -102,16 +92,17 @@ class ReadingService:
                 return result
 
         if perform_delete:
+            manager = container.sync_manager()
             cleanup_mapping_resources(
                 book,
                 container=container,
-                manager=container.sync_manager(),
+                manager=manager,
                 database_service=self.database_service,
                 abs_service=container.abs_service(),
                 grimmory_client=container.grimmory_client_group(),
                 collection_name=os.environ.get("ABS_COLLECTION_NAME", "Synced with KOReader"),
             )
-            self.database_service.delete_book(book.id)
+            manager.background_job_service.stop_job(book.id, deleting=True)
 
         return {"success": True}
 

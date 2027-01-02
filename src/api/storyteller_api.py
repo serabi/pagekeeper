@@ -429,7 +429,3 @@ class StorytellerAPIClient:
                 logger.warning(f"Storyteller: Failed to read transcript {filename}: {e}")
 
         return chapters if chapters else None
-
-
-def create_storyteller_client():
-    return StorytellerAPIClient()

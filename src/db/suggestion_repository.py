@@ -84,14 +84,6 @@ class SuggestionRepository(BaseRepository):
             order_by=PendingSuggestion.created_at.desc(),
         )
 
-    def delete_pending_suggestion(self, source_id, source="abs"):
-        return self._delete_one(
-            PendingSuggestion,
-            PendingSuggestion.source_id == source_id,
-            PendingSuggestion.source == source,
-            PendingSuggestion.status == "pending",
-        )
-
     def resolve_suggestion(self, source_id, source="abs"):
         return self._delete_one(
             PendingSuggestion,

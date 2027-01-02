@@ -74,11 +74,6 @@ class ABSService:
             return None
         return f"/api/cover-proxy/{abs_id}"
 
-    def get_abs_item_url(self, abs_id: str) -> str | None:
-        if not self.is_available() or not abs_id:
-            return None
-        return f"{self.abs_client.base_url}/item/{abs_id}"
-
     # --- Progress ---
 
     def mark_finished(self, abs_id: str) -> bool:

@@ -33,18 +33,14 @@ class TestApplySettingsSyncPeriod:
             "_abs_listener_key": "",
         }
 
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "SYNC_PERIOD_MINS": "10",
-                    "LOG_LEVEL": "INFO",
-                    "INSTANT_SYNC_ENABLED": "false",
-                    "ABS_SOCKET_ENABLED": "false",
-                    "TELEGRAM_ENABLED": "false",
-                },
-            ),
-            patch("src.utils.logging_utils.reconcile_telegram_logging"),
+        with patch.dict(
+            os.environ,
+            {
+                "SYNC_PERIOD_MINS": "10",
+                "LOG_LEVEL": "INFO",
+                "INSTANT_SYNC_ENABLED": "false",
+                "ABS_SOCKET_ENABLED": "false",
+            },
         ):
             apply_settings(app)
 
@@ -65,18 +61,14 @@ class TestApplySettingsSyncPeriod:
             "_abs_listener_key": "",
         }
 
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "SYNC_PERIOD_MINS": "abc",
-                    "LOG_LEVEL": "INFO",
-                    "INSTANT_SYNC_ENABLED": "false",
-                    "ABS_SOCKET_ENABLED": "false",
-                    "TELEGRAM_ENABLED": "false",
-                },
-            ),
-            patch("src.utils.logging_utils.reconcile_telegram_logging"),
+        with patch.dict(
+            os.environ,
+            {
+                "SYNC_PERIOD_MINS": "abc",
+                "LOG_LEVEL": "INFO",
+                "INSTANT_SYNC_ENABLED": "false",
+                "ABS_SOCKET_ENABLED": "false",
+            },
         ):
             with pytest.raises(RuntimeError, match="sync reschedule failed"):
                 apply_settings(app)
@@ -93,18 +85,14 @@ class TestApplySettingsSyncPeriod:
             "_abs_listener_key": "",
         }
 
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "SYNC_PERIOD_MINS": "0",
-                    "LOG_LEVEL": "INFO",
-                    "INSTANT_SYNC_ENABLED": "false",
-                    "ABS_SOCKET_ENABLED": "false",
-                    "TELEGRAM_ENABLED": "false",
-                },
-            ),
-            patch("src.utils.logging_utils.reconcile_telegram_logging"),
+        with patch.dict(
+            os.environ,
+            {
+                "SYNC_PERIOD_MINS": "0",
+                "LOG_LEVEL": "INFO",
+                "INSTANT_SYNC_ENABLED": "false",
+                "ABS_SOCKET_ENABLED": "false",
+            },
         ):
             with pytest.raises(RuntimeError, match="must be an integer greater than 0"):
                 apply_settings(app)
@@ -121,18 +109,14 @@ class TestApplySettingsSyncPeriod:
             "_abs_listener_key": "",
         }
 
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "SYNC_PERIOD_MINS": "-5",
-                    "LOG_LEVEL": "INFO",
-                    "INSTANT_SYNC_ENABLED": "false",
-                    "ABS_SOCKET_ENABLED": "false",
-                    "TELEGRAM_ENABLED": "false",
-                },
-            ),
-            patch("src.utils.logging_utils.reconcile_telegram_logging"),
+        with patch.dict(
+            os.environ,
+            {
+                "SYNC_PERIOD_MINS": "-5",
+                "LOG_LEVEL": "INFO",
+                "INSTANT_SYNC_ENABLED": "false",
+                "ABS_SOCKET_ENABLED": "false",
+            },
         ):
             with pytest.raises(RuntimeError, match="must be an integer greater than 0"):
                 apply_settings(app)
@@ -245,61 +229,6 @@ class TestSocketListenerReconciliation:
         old_listener.stop.assert_called_once()
         mock_listener_cls.assert_called_once()
         assert app.config["abs_listener"] is new_listener
-
-
-# ---------------------------------------------------------------------------
-# Telegram reconciliation failure
-# ---------------------------------------------------------------------------
-
-
-class TestTelegramReconciliationFailure:
-    """Telegram failure is collected but other settings still apply."""
-
-    def setup_method(self):
-        schedule.clear()
-
-    def teardown_method(self):
-        schedule.clear()
-
-    def test_telegram_failure_collects_error_others_still_apply(self):
-        """If reconcile_telegram_logging raises, error is collected in RuntimeError
-        but sync schedule and config refresh still happen."""
-        from src.web_server import apply_settings
-
-        app = MagicMock()
-        sync_mgr = Mock()
-        app.config = {
-            "sync_manager": sync_mgr,
-            "abs_listener": None,
-            "_abs_listener_server": "",
-            "_abs_listener_key": "",
-        }
-
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "SYNC_PERIOD_MINS": "7",
-                    "LOG_LEVEL": "INFO",
-                    "INSTANT_SYNC_ENABLED": "false",
-                    "ABS_SOCKET_ENABLED": "false",
-                    "ABS_COLLECTION_NAME": "MyCollection",
-                    "SUGGESTIONS_ENABLED": "true",
-                },
-            ),
-            patch("src.utils.logging_utils.reconcile_telegram_logging", side_effect=RuntimeError("telegram boom")),
-        ):
-            with pytest.raises(RuntimeError, match="telegram logging reconciliation failed"):
-                apply_settings(app)
-
-        # Sync schedule was still updated despite telegram failure
-        jobs = schedule.get_jobs("sync_cycle")
-        assert len(jobs) == 1
-        assert jobs[0].interval == 7
-
-        # Config refresh still happened
-        assert app.config["ABS_COLLECTION_NAME"] == "MyCollection"
-        assert app.config["SUGGESTIONS_ENABLED"] is True
 
 
 # ---------------------------------------------------------------------------

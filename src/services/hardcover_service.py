@@ -320,9 +320,8 @@ class HardcoverService:
 
     def push_initial_progress(self, book, hardcover_sync_client):
         """Push current local progress to Hardcover after initial linking."""
-        states = self.database_service.get_states_for_book(book.id)
-        percentages = [s.percentage for s in states if s.percentage is not None]
-        max_pct = max(percentages) if percentages else 0.0
+        states = [s for s in self.database_service.get_states_for_book(book.id) if s.percentage is not None]
+        max_pct = max((s.percentage for s in states), default=0.0)
         if max_pct <= 0:
             return  # Nothing to push
 
@@ -330,7 +329,11 @@ class HardcoverService:
             from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest
 
             locator = LocatorResult(percentage=max_pct)
-            request = UpdateProgressRequest(locator_result=locator, txt="Initial sync", previous_location=None)
+            request = UpdateProgressRequest(
+                locator_result=locator,
+                txt="Initial sync",
+                previous_location=None,
+            )
             result = hardcover_sync_client.update_progress(book, request)
             if result and result.success:
                 import time

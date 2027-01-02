@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import and_, or_
 
 from .base_repository import BaseRepository
-from .models import DetectedBook
+from .models import Book, DetectedBook
 
 
 class DetectedRepository(BaseRepository):
@@ -304,6 +304,29 @@ class DetectedRepository(BaseRepository):
 
     def resolve_detected_book(self, source_id, source="abs"):
         return self._set_detected_status(source_id, source, "resolved")
+
+    def mark_auto_linked(self, source_id, source, book_id):
+        with self.get_session() as session:
+            session.query(DetectedBook).filter(
+                DetectedBook.source_id == source_id, DetectedBook.source == source
+            ).update({DetectedBook.auto_linked_book_id: book_id}, synchronize_session=False)
+
+    def get_auto_linked_titles(self):
+        """Titles ever linked automatically, including those since undone."""
+        with self.get_session() as session:
+            rows = session.query(DetectedBook.title).filter(DetectedBook.auto_linked_book_id.isnot(None))
+            return [title for (title,) in rows]
+
+    def get_auto_linked_books(self, limit=10):
+        """Books still linked automatically, newest first."""
+        with self.get_session() as session:
+            query = (
+                session.query(Book)
+                .join(DetectedBook, DetectedBook.auto_linked_book_id == Book.id)
+                .order_by(Book.id.desc())
+                .limit(limit)
+            )
+            return self._query_and_expunge(session, query, one=False)
 
     def get_all_ebook_filenames(self):
         """Get all ebook filenames from detected books with matches."""

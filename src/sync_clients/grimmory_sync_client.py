@@ -10,6 +10,11 @@ from src.utils.ebook_utils import EbookParser
 logger = logging.getLogger(__name__)
 
 
+def _as_stored(pct):
+    """Grimmory keeps percentages to one decimal place, so compare at that precision."""
+    return round(pct or 0, 3)
+
+
 class GrimmorySyncClient(SyncClient):
     def __init__(self, grimmory_client: GrimmoryClient, ebook_parser: EbookParser, client_name: str = "Grimmory"):
         super().__init__(ebook_parser)
@@ -60,7 +65,7 @@ class GrimmorySyncClient(SyncClient):
         # Get previous Grimmory state
         prev_grimmory_pct = prev_state.percentage if prev_state else 0
 
-        delta = abs(gr_pct - prev_grimmory_pct)
+        delta = abs(_as_stored(gr_pct) - _as_stored(prev_grimmory_pct))
 
         return ServiceState(
             current={"pct": gr_pct},
@@ -102,11 +107,7 @@ class GrimmoryAudioSyncClient(GrimmorySyncClient):
         if not self.is_configured():
             return None
         books = self.grimmory_client.get_all_books()
-        states = {
-            source_id: book
-            for book in books or []
-            if (source_id := self.grimmory_client.audio_source_id(book))
-        }
+        states = {source_id: book for book in books or [] if (source_id := self.grimmory_client.audio_source_id(book))}
         return states or None
 
     def get_supported_sync_types(self) -> set:
@@ -133,7 +134,7 @@ class GrimmoryAudioSyncClient(GrimmorySyncClient):
         return ServiceState(
             current={"pct": pct},
             previous_pct=previous,
-            delta=abs(pct - previous),
+            delta=abs(_as_stored(pct) - _as_stored(previous)),
             threshold=self.delta_kosync_thresh,
             is_configured=self.is_configured(),
             display=(self.client_name, "{prev:.4%} -> {curr:.4%}"),

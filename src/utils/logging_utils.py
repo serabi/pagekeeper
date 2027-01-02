@@ -1,12 +1,13 @@
 import logging
 import os
+import re
 import time
+import traceback
 from datetime import datetime
 from functools import wraps
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-
-import requests
+from urllib.parse import quote, quote_plus
 
 from src.utils.secret_settings import SECRET_SETTING_KEYS
 
@@ -104,96 +105,47 @@ def setup_memory_logging():
     return memory_handler
 
 
-class TelegramHandler(logging.Handler):
-    """Log handler that sends logs to a Telegram chat via bot API."""
-
-    def __init__(self, bot_token, chat_id, min_level=logging.ERROR):
-        super().__init__(min_level)
-        self.bot_token = bot_token
-        self.chat_id = chat_id
-        self.api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-
-    def emit(self, record):
-        # Prevent infinite loops - don't log failures from this handler itself
-        if record.name == __name__ and "TelegramHandler" in record.getMessage():
-            return
-
-        try:
-            message = self.format(record)
-            payload = {"chat_id": self.chat_id, "text": message, "parse_mode": "HTML", "disable_notification": False}
-            response = requests.post(self.api_url, data=payload, timeout=5)
-            response.raise_for_status()  # Raise exception for HTTP errors
-        except Exception as e:
-            # Log telegram handler failures without causing loops
-            logger.error(f"TelegramHandler failed to send message: {str(e)}")  # Never raise from logging
+_SENSITIVE_QUERY = re.compile(
+    r"([?&](?:[^=&#\s]*(?:token|key|auth|password|signature)[^=&#\s]*|sig)=)[^&#\s\"'<>]+",
+    re.IGNORECASE,
+)
+_URL_USERINFO = re.compile(r"(https?://)[^/\s@]+@", re.IGNORECASE)
+_SECRET_ENV_VARS = SECRET_SETTING_KEYS | {"INTERNAL_SERVICE_TOKEN", "FLASK_SECRET_KEY", "PAGEKEEPER_SETTINGS_ENCRYPTION_KEY"}
 
 
-telegram_log_handler = None
+def redact_log_secrets(message: str) -> str:
+    """Redact URL credentials and known secret values, including URL encodings."""
+    message = _SENSITIVE_QUERY.sub(r"\1***", message)
+    message = _URL_USERINFO.sub(r"\1***@", message)
+    secrets = set()
+    for key in _SECRET_ENV_VARS:
+        value = os.environ.get(key)
+        if value:
+            secrets.update((value, quote(value, safe=""), quote_plus(value)))
+    for secret in sorted(secrets, key=len, reverse=True):
+        message = message.replace(secret, "***")
+    return message
 
 
-def _remove_telegram_handlers():
-    """Remove any Telegram handlers from the root logger."""
-    root_logger = logging.getLogger()
-    removed = False
-    for handler in list(root_logger.handlers):
-        if isinstance(handler, TelegramHandler):
-            root_logger.removeHandler(handler)
-            try:
-                handler.close()
-            except Exception:
-                pass
-            removed = True
-    return removed
+def install_log_redaction():
+    previous_factory = logging.getLogRecordFactory()
 
+    def redacting_factory(*args, **kwargs):
+        record = previous_factory(*args, **kwargs)
+        record.msg = redact_log_secrets(record.getMessage())
+        record.args = ()
+        if record.exc_info:
+            record.exc_text = redact_log_secrets("".join(traceback.format_exception(*record.exc_info)).rstrip())
+            record.exc_info = None
+        if record.stack_info:
+            record.stack_info = redact_log_secrets(record.stack_info)
+        return record
 
-def setup_telegram_logging():
-    """Setup Telegram logging handler if environment variables are set."""
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    log_level_name = os.environ.get("TELEGRAM_LOG_LEVEL", "ERROR").upper()
-    log_level = getattr(logging, log_level_name, logging.ERROR)
-
-    enabled_val = os.environ.get("TELEGRAM_ENABLED", "").lower()
-    if enabled_val == "false":
-        return None
-
-    if not bot_token or not chat_id:
-        return None
-
-    logger.info("Setting up telegram logger")
-    handler = TelegramHandler(bot_token, chat_id, min_level=log_level)
-    handler.setFormatter(
-        logging.Formatter(
-            "<b>[%(asctime)s]</b> <code>%(levelname)s</code> - <b>%(name)s</b>: %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-        )
-    )
-    root_logger = logging.getLogger()
-    root_logger.addHandler(handler)
-    return handler
-
-
-def reconcile_telegram_logging():
-    """Refresh Telegram logging to match current environment settings."""
-    global telegram_log_handler
-
-    _remove_telegram_handlers()
-    telegram_log_handler = setup_telegram_logging()
-    return telegram_log_handler
-
-
-# Backwards-compatible alias for the centralized secret-key list.
-_SECRET_ENV_VARS = SECRET_SETTING_KEYS
+    logging.setLogRecordFactory(redacting_factory)
 
 
 def sanitize_exception(exc: Exception) -> str:
-    """Return exception message with secret env-var values redacted."""
-    msg = f"{type(exc).__name__}: {exc}"
-    for var in _SECRET_ENV_VARS:
-        val = os.environ.get(var)
-        if val:
-            msg = msg.replace(val, "***")
-    return msg
+    return redact_log_secrets(f"{type(exc).__name__}: {exc}")
 
 
 def sanitize_log_data(data):
@@ -204,6 +156,7 @@ def sanitize_log_data(data):
         s = str(data)
     except Exception:
         return "[unrepresentable]"
+    s = redact_log_secrets(s)
     if len(s) <= 100:
         return s
     return f"{s[:50]}... [truncated] ...{s[-50:]}"
@@ -228,7 +181,7 @@ def time_execution(func):
 
 
 # Global instances - initialize when module is imported (BEFORE main.py)
+install_log_redaction()
 LOG_PATH = setup_file_logging()  # Setup file logging first
 setup_console_logging()  # Setup console logging second
 memory_log_handler = setup_memory_logging()  # Then memory logging
-telegram_log_handler = setup_telegram_logging()  # Optionally setup Telegram logging

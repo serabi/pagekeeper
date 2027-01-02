@@ -83,22 +83,27 @@
             empty.className = 'pairings-empty';
             empty.setAttribute('aria-labelledby', 'empty-heading');
             empty.innerHTML = '<h2 id="empty-heading" tabindex="-1">All caught up</h2>' +
-                '<p>Every detected Currently Reading book has been resolved or dismissed.</p>';
+                '<p>Everything detected in your reading sources has been resolved or dismissed.</p>';
             inbox.appendChild(empty);
             var heading = empty.querySelector('h2');
             heading.focus();
         }
 
+        function setScanning(scanning, message) {
+            button.disabled = scanning;
+            button.textContent = scanning ? 'Scanning…' : 'Rescan';
+            status.textContent = message || '';
+        }
+
         function showIdleStatus(data) {
-            button.disabled = false;
-            status.textContent = data.message || '';
+            var needsAttention = data.phase === 'partial' || data.phase === 'error';
+            setScanning(false, needsAttention ? data.message : '');
         }
 
         var poller = createRescanPoller({
-            onRunning: function (data) {
+            onRunning: function () {
                 scanObserved = true;
-                button.disabled = true;
-                status.textContent = data.message || 'Rescan in progress...';
+                setScanning(true);
             },
             onComplete: function (data) {
                 if (scanObserved) {
@@ -110,19 +115,16 @@
             },
             onIdle: showIdleStatus,
             onRetry: function () {
-                button.disabled = true;
-                status.textContent = 'Connection interrupted. Retrying rescan status...';
+                setScanning(true, 'Connection interrupted. Retrying rescan status...');
             },
             onError: function (error) {
-                button.disabled = false;
-                status.textContent = 'Could not confirm rescan status: ' + (error.message || String(error));
+                setScanning(false, 'Could not confirm rescan status: ' + (error.message || String(error)));
             }
         });
 
         button.addEventListener('click', function () {
             poller.cancel();
-            button.disabled = true;
-            status.textContent = 'Queued source rescan...';
+            setScanning(true);
             fetch('/api/suggestions/rescan', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -131,17 +133,15 @@
                 .then(function (response) { return response.json(); })
                 .then(function (data) {
                     if (!data.success) throw new Error(data.error || 'Rescan failed');
-                    status.textContent = data.message || 'Rescan started...';
                     if (data.rate_limited) {
-                        button.disabled = false;
+                        setScanning(false, data.message);
                     } else {
                         scanObserved = true;
                         poller.start();
                     }
                 })
                 .catch(function (error) {
-                    button.disabled = false;
-                    status.textContent = error.message || String(error);
+                    setScanning(false, error.message || String(error));
                 });
         });
 
@@ -193,12 +193,26 @@
                 var title = card.querySelector('h2').textContent;
                 PKModal.confirm({
                     title: 'Dismiss Book?',
-                    message: '"' + title + '" will be removed from Currently Reading until new reading activity is detected.',
+                    message: '"' + title + '" will be removed from Reading Activity until new reading activity is detected.',
                     confirmLabel: 'Dismiss',
                     confirmClass: 'btn',
                     onConfirm: function () {
                         dismissCard(dismissButton, card, title);
                     }
+                });
+            });
+        });
+
+        document.querySelectorAll('[data-undo-link]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                var title = button.closest('li').querySelector('strong').textContent;
+                PKModal.confirmForm({
+                    title: 'Undo link?',
+                    message: '"' + title + '" and its PageKeeper history will be removed. You can still link it yourself.',
+                    formAction: button.dataset.undoLink,
+                    hiddenFields: { next: '/suggestions' },
+                    confirmLabel: 'Undo',
+                    confirmClass: 'btn btn-warning'
                 });
             });
         });
@@ -249,17 +263,15 @@
        Note: all user-facing strings are passed through escapeHtml() (from utils.js)
        before insertion into HTML markup strings. */
 
-    function renderCandidate(match, suggestion, index) {
-        var confidenceClass = 'chip--confidence-' + (match.confidence || 'low');
+    function renderCandidate(match, suggestion) {
+        var confidence = ['low', 'medium', 'high'].includes(match.confidence) ? match.confidence : 'low';
+        var confidenceClass = 'chip--confidence-' + confidence;
         var actions = [];
         var sgSource = suggestion.source || 'unknown';
 
         if (!suggestion.hidden) {
             if (match.source_family === 'bookfusion') {
-                actions.push('<button type="button" class="btn btn-sm" onclick=\'PK_Suggestions.linkBookFusion(' + JSON.stringify(suggestion.source_id) + ', ' + index + ', ' + JSON.stringify(sgSource) + ')\'>Link BookFusion</button>');
-                if (match.bookfusion_ids && match.bookfusion_ids.length) {
-                    actions.push('<button type="button" class="btn btn-sm btn-purple" onclick=\'PK_Suggestions.addBookFusionToDashboard(' + JSON.stringify(match.bookfusion_ids) + ')\'>Add BF Book</button>');
-                }
+                actions.push('');
             } else if (match.action_kind === 'create_ebook_mapping') {
                 var ebookMappingUrl = '/match?search=' + encodeURIComponent(match.title || suggestion.title || '');
                 actions.push('<a class="btn btn-sm" href="' + ebookMappingUrl + '">Create Ebook Mapping</a>');
@@ -296,14 +308,9 @@
     }
 
     function renderSuggestionCard(suggestion) {
-        var matches = (suggestion.matches || []).map(function (match, index) {
-            return renderCandidate(match, suggestion, index);
+        var matches = (suggestion.matches || []).map(function (match) {
+            return renderCandidate(match, suggestion);
         }).join('');
-
-        var suggestionSource = suggestion.source || 'unknown';
-        var actionButtons = suggestion.hidden
-            ? '<button type="button" class="btn btn-sm" onclick=\'PK_Suggestions.unhideSuggestion(' + JSON.stringify(suggestion.source_id) + ', ' + JSON.stringify(suggestionSource) + ', this)\'>Unhide</button>'
-            : '<button type="button" class="btn btn-sm" onclick=\'PK_Suggestions.hideSuggestion(' + JSON.stringify(suggestion.source_id) + ', ' + JSON.stringify(suggestionSource) + ', this)\'>Hide</button>';
 
         return '' +
             '<article class="suggestion-card' + (suggestion.hidden ? ' suggestion-card--hidden' : '') + '" data-has-bookfusion="' + (suggestion.has_bookfusion_evidence ? 'true' : 'false') + '">' +
@@ -323,11 +330,45 @@
                     '</div>' +
                 '</div>' +
                 '<div class="candidate-list">' + matches + '</div>' +
-                '<div class="suggestion-actions">' +
-                    actionButtons +
-                    '<button type="button" class="btn btn-sm btn-danger" onclick=\'PK_Suggestions.ignoreSuggestion(' + JSON.stringify(suggestion.source_id) + ', ' + JSON.stringify(suggestionSource) + ', this)\'>Never Ask</button>' +
-                '</div>' +
+                '<div class="suggestion-actions"></div>' +
             '</article>';
+    }
+
+    function appendAction(container, label, extraClass, action) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-sm' + extraClass;
+        button.textContent = label;
+        button.addEventListener('click', function () { action(button); });
+        container.appendChild(button);
+    }
+
+    function bindSuggestionActions(grid, suggestions) {
+        Array.from(grid.children).forEach(function (card, index) {
+            var suggestion = suggestions[index];
+            var source = suggestion.source || 'unknown';
+            var actions = card.querySelector('.suggestion-actions');
+            appendAction(actions, suggestion.hidden ? 'Unhide' : 'Hide', '', function (button) {
+                (suggestion.hidden ? unhideSuggestion : hideSuggestion)(suggestion.source_id, source, button);
+            });
+            appendAction(actions, 'Never Ask', ' btn-danger', function (button) {
+                ignoreSuggestion(suggestion.source_id, source, button);
+            });
+            if (suggestion.hidden) return;
+            card.querySelectorAll('.candidate').forEach(function (candidate, matchIndex) {
+                var match = suggestion.matches[matchIndex];
+                if (match.source_family !== 'bookfusion') return;
+                var matchActions = candidate.querySelector('.candidate-actions');
+                appendAction(matchActions, 'Link BookFusion', '', function () {
+                    linkBookFusion(suggestion.source_id, matchIndex, source);
+                });
+                if (match.bookfusion_ids?.length) {
+                    appendAction(matchActions, 'Add BF Book', ' btn-purple', function () {
+                        addBookFusionToDashboard(match.bookfusion_ids);
+                    });
+                }
+            });
+        });
     }
 
     /* ── view toggle ── */
@@ -379,10 +420,12 @@
 
         /* All values passed to renderSuggestionCard are escapeHtml-sanitized */
         grid.innerHTML = visible.map(renderSuggestionCard).join('');  // eslint-disable-line no-unsanitized/property
+        bindSuggestionActions(grid, visible);
 
         if (hidden.length) {
             hiddenSection.classList.remove('hidden');
             hiddenGrid.innerHTML = hidden.map(renderSuggestionCard).join('');  // eslint-disable-line no-unsanitized/property
+            bindSuggestionActions(hiddenGrid, hidden);
             hiddenCount.textContent = '(' + hidden.length + ')';
         } else {
             hiddenSection.classList.add('hidden');
@@ -617,7 +660,7 @@
     renderSuggestions();
     catalogPoller.start();
 
-    /* ── expose functions called from inline onclick in rendered HTML ── */
+    /* ── expose controls used by the page template ── */
     window.PK_Suggestions = {
         hideSuggestion: hideSuggestion,
         unhideSuggestion: unhideSuggestion,

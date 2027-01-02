@@ -1,59 +1,20 @@
-# Transcription Providers
-"""
-Abstract interface and implementations for transcription services.
-Supports local Whisper and cloud providers like Deepgram.
-"""
+"""Local Whisper transcription."""
 
 import logging
 import os
-from abc import ABC, abstractmethod
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 
-class TranscriptionSegment:
-    """Represents a single transcription segment with timing."""
-
-    def __init__(self, start: float, end: float, text: str):
-        self.start = start
-        self.end = end
-        self.text = text
-
-    def to_dict(self) -> dict:
-        return {"start": self.start, "end": self.end, "text": self.text}
-
-
-class TranscriptionProvider(ABC):
-    """Abstract base class for transcription providers."""
-
-    @abstractmethod
-    def transcribe(self, audio_path: Path, progress_callback=None) -> list[dict]:
-        """
-        Transcribe an audio file and return segments.
-
-        Args:
-            audio_path: Path to the audio file
-            progress_callback: Optional callback for progress updates (0.0 to 1.0)
-
-        Returns:
-            List of dicts with 'start', 'end', 'text' keys
-        """
-        pass
-
-    @abstractmethod
-    def get_name(self) -> str:
-        """Return the provider name for logging."""
-        pass
-
-
-class LocalWhisperProvider(TranscriptionProvider):
+class LocalWhisperProvider:
     """Local Whisper transcription using faster-whisper."""
 
-    def __init__(self):
-        self.model_size = os.environ.get("WHISPER_MODEL", "base")
-        self.whisper_device = os.environ.get("WHISPER_DEVICE", "auto").lower()
-        self.whisper_compute_type = os.environ.get("WHISPER_COMPUTE_TYPE", "auto").lower()
+    def __init__(self, settings=None):
+        settings = os.environ if settings is None else settings
+        self.model_size = settings.get("WHISPER_MODEL", "base")
+        self.whisper_device = settings.get("WHISPER_DEVICE", "auto").lower()
+        self.whisper_compute_type = settings.get("WHISPER_COMPUTE_TYPE", "auto").lower()
         self._model = None
 
     def get_name(self) -> str:
@@ -66,22 +27,23 @@ class LocalWhisperProvider(TranscriptionProvider):
 
         if device == "auto":
             try:
-                import torch
+                import ctranslate2
 
-                if torch.cuda.is_available():
-                    device = "cuda"
-                    logger.info(f"CUDA available: {torch.cuda.get_device_name(0)}")
-                else:
-                    device = "cpu"
-                    logger.info("CUDA not available, using CPU")
-            except ImportError:
+                device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
+            except (ImportError, RuntimeError):
                 device = "cpu"
-                logger.info("PyTorch not installed, using CPU")
 
         if compute_type == "auto":
             compute_type = "float16" if device == "cuda" else "int8"
 
         return device, compute_type
+
+    def prepare(self):
+        self._get_model()
+
+    def backend_description(self):
+        device, compute = self._get_device_config()
+        return f"{self.get_name()} on {device.upper()} ({compute})"
 
     def _get_model(self):
         """Lazy-load the Whisper model."""
@@ -111,131 +73,3 @@ class LocalWhisperProvider(TranscriptionProvider):
 
         logger.info(f"Transcription complete: {len(segments_out)} segments")
         return segments_out
-
-
-class DeepgramProvider(TranscriptionProvider):
-    """Cloud transcription using Deepgram API."""
-
-    def __init__(self):
-        self.api_key = os.environ.get("DEEPGRAM_API_KEY", "")
-        self.model = os.environ.get("DEEPGRAM_MODEL", "nova-2")
-
-    def get_name(self) -> str:
-        return f"Deepgram ({self.model})"
-
-    def transcribe(self, audio_path: Path, progress_callback=None) -> list[dict]:
-        """Transcribe using Deepgram API."""
-        if not self.api_key:
-            raise ValueError("DEEPGRAM_API_KEY not configured")
-
-        from deepgram import DeepgramClient
-
-        logger.info(f"Transcribing with {self.get_name()}: {audio_path.name}")
-
-        client = DeepgramClient(api_key=self.api_key)
-
-        with open(audio_path, "rb") as f:
-            buffer_data = f.read()
-
-        response = client.listen.v1.media.transcribe_file(
-            request=buffer_data,
-            model=self.model,
-            smart_format=True,
-            utterances=True,
-            punctuate=True,
-            request_options={
-                "timeout_in_seconds": 600  # Set to 10 minutes (default is 60s)
-            },
-        )
-
-        segments_out = []
-
-        # Parse Deepgram response
-        if hasattr(response, "results") and response.results:
-            # Try utterances first (preferred for sentence-level segments)
-            if hasattr(response.results, "utterances") and response.results.utterances:
-                for utterance in response.results.utterances:
-                    segments_out.append(
-                        {"start": utterance.start, "end": utterance.end, "text": utterance.transcript.strip()}
-                    )
-            # Fallback to channels/words
-            elif hasattr(response.results, "channels") and response.results.channels:
-                for channel in response.results.channels:
-                    for alternative in channel.alternatives:
-                        if hasattr(alternative, "words") and alternative.words:
-                            current_segment = {"start": 0, "end": 0, "text": ""}
-                            for word in alternative.words:
-                                if not current_segment["text"]:
-                                    current_segment["start"] = word.start
-                                current_segment["end"] = word.end
-                                word_text = getattr(word, "punctuated_word", word.word) or word.word
-                                current_segment["text"] += word_text + " "
-
-                                if word_text and word_text[-1] in ".!?":
-                                    current_segment["text"] = current_segment["text"].strip()
-                                    segments_out.append(current_segment)
-                                    current_segment = {"start": 0, "end": 0, "text": ""}
-
-                            if current_segment["text"]:
-                                current_segment["text"] = current_segment["text"].strip()
-                                segments_out.append(current_segment)
-                        elif hasattr(alternative, "transcript") and alternative.transcript:
-                            segments_out.append({"start": 0, "end": 0, "text": alternative.transcript.strip()})
-
-        logger.info(f"Deepgram transcription complete: {len(segments_out)} segments")
-        return segments_out
-
-
-class WhisperCppServerProvider(TranscriptionProvider):
-    """Transcription via whisper.cpp HTTP server (ggml-org)."""
-
-    def __init__(self):
-        url = os.environ.get("WHISPER_CPP_URL", "").strip()
-        if not url:
-            raise ValueError("WHISPER_CPP_URL is not configured. Set it in Settings → Advanced Options.")
-        self.server_url = url
-        self.model = os.environ.get("WHISPER_MODEL", "small")
-
-    def get_name(self) -> str:
-        return f"Whisper.cpp (server) - {self.model}"
-
-    def transcribe(self, audio_path: Path, progress_callback=None) -> list[dict]:
-        import requests
-
-        logger.info(f"Transcribing with {self.get_name()}: {audio_path.name}")
-
-        with open(audio_path, "rb") as f:
-            files = {"file": (audio_path.name, f, "audio/wav")}
-            data = {"model": self.model, "response_format": "verbose_json"}
-
-            response = requests.post(self.server_url, files=files, data=data, timeout=600)
-
-        response.raise_for_status()
-        result = response.json()
-
-        segments_out = []
-        for seg in result.get("segments", []):
-            segments_out.append({"start": float(seg["start"]), "end": float(seg["end"]), "text": seg["text"].strip()})
-
-        logger.info(f"whisper.cpp transcription complete: {len(segments_out)} segments")
-        return segments_out
-
-
-def get_transcription_provider() -> TranscriptionProvider:
-    """Factory function to get the configured transcription provider."""
-    provider_name = os.environ.get("TRANSCRIPTION_PROVIDER", "local").lower()
-
-    if provider_name == "deepgram":
-        api_key = os.environ.get("DEEPGRAM_API_KEY", "")
-        if not api_key:
-            logger.warning("Deepgram selected but no API key configured, falling back to local")
-            return LocalWhisperProvider()
-        return DeepgramProvider()
-    elif provider_name == "whispercpp":
-        url = os.environ.get("WHISPER_CPP_URL", "").strip()
-        if not url:
-            logger.warning("Whisper.cpp selected but no URL configured, falling back to local")
-            return LocalWhisperProvider()
-        return WhisperCppServerProvider()
-    else:
-        return LocalWhisperProvider()

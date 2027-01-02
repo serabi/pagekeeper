@@ -4,9 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <title>{{ title_prefix }}Batch Match - PageKeeper</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="icon" type="image/png" href="/static/icon.png">
-    <link rel="apple-touch-icon" href="/static/icon.png">
+    {% include 'partials/app_head.html' %}
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/variables.css">
     <link rel="stylesheet" href="/static/css/base.css">
@@ -30,6 +28,10 @@
             <h2>Batch Match</h2>
             <p class="subtitle">Build mappings quickly, review them in one place, then process the batch.</p>
         </div>
+
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+        <p class="flash-message {{ category }}" role="status">{{ message }}</p>
+        {% endfor %}
 
         <section class="search-section batch-search-section">
             <form method="GET" action="/batch-match" class="batch-search-form">

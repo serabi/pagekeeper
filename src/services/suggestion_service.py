@@ -5,8 +5,10 @@ import re
 import threading
 import time
 import traceback
+from collections import Counter
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 
 from src.api.grimmory_client import GRIMMORY_AUDIO_BOOK_TYPES
@@ -44,7 +46,6 @@ class SuggestionService:
         abs_client,
         grimmory_client,
         storyteller_client,
-        library_service,
         books_dir,
         ebook_parser,
     ):
@@ -52,9 +53,9 @@ class SuggestionService:
         self.abs_client = abs_client
         self.grimmory_client = grimmory_client
         self.storyteller_client = storyteller_client
-        self.library_service = library_service
         self.books_dir = books_dir
         self.ebook_parser = ebook_parser
+        self.auto_link = None  # set by create_app
 
         self._suggestion_lock = threading.Lock()
         self._suggestion_in_flight: set[str] = set()
@@ -78,7 +79,6 @@ class SuggestionService:
 
     SOURCE_PRIORITY = {
         "grimmory": 0.06,
-        "cwa": 0.03,
         "filesystem": 0.0,
         "bookfusion": -0.03,
     }
@@ -86,7 +86,9 @@ class SuggestionService:
     def _suggestions_disabled(self) -> bool:
         return os.environ.get("SUGGESTIONS_ENABLED", "true").lower() != "true"
 
-    def _normalize_title(self, title: str | None) -> str:
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _normalize_title(title: str | None) -> str:
         if not title:
             return ""
         title = clean_book_title(title)
@@ -95,14 +97,40 @@ class SuggestionService:
         title = re.sub(r"[^\w\s]", " ", title.lower())
         return " ".join(title.split())
 
-    def _normalize_author(self, author: str | None) -> str:
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _normalize_author(author: str | None) -> str:
         if not author:
             return ""
         author = re.sub(r"[^\w\s,]", " ", author.lower())
         return " ".join(author.split())
 
-    def _extract_title_numbers(self, normalized_title: str) -> set[str]:
-        return {token for token in normalized_title.split() if token.isdigit()}
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _title_characters(title: str) -> Counter:
+        return Counter(title)
+
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _extract_title_numbers(normalized_title: str) -> frozenset[str]:
+        return frozenset(token for token in normalized_title.split() if token.isdigit())
+
+    def _can_reach_candidate_cutoff(self, source_title, source_author, title, author, priority):
+        if not source_title or not title:
+            return priority >= _MIN_CANDIDATE_SCORE
+        if source_title in title or title in source_title:
+            return True
+
+        # SequenceMatcher cannot match more than the shared character count.
+        source_characters = self._title_characters(source_title)
+        candidate_characters = self._title_characters(title)
+        shared = sum(min(count, candidate_characters[char]) for char, count in source_characters.items())
+        ceiling = 2 * shared / (len(source_title) + len(title))
+        if source_author and author:
+            ceiling = ceiling * _TITLE_WEIGHT + _AUTHOR_WEIGHT
+        if self._extract_title_numbers(source_title) != self._extract_title_numbers(title):
+            ceiling -= _SERIES_NUMBER_PENALTY
+        return max(0.0, ceiling) + priority + 1e-12 >= _MIN_CANDIDATE_SCORE
 
     def _compute_match_score(
         self, source_title: str, source_author: str, candidate_title: str, candidate_author: str
@@ -450,19 +478,24 @@ class SuggestionService:
         source_media_format: str | None = None,
     ) -> list[dict]:
         ranked = []
+        normalized_source_title = self._normalize_title(source_title)
+        normalized_source_author = self._normalize_author(source_author)
         for candidate in candidates:
             candidate_format = candidate.get("media_format")
             if source_media_format and (
                 candidate_format not in {"audiobook", "ebook"} or candidate_format == source_media_format
             ):
                 continue
-            score, evidence = self._compute_match_score(
-                source_title,
-                source_author,
-                candidate.get("title") or candidate.get("filename") or "",
-                candidate.get("author") or "",
-            )
-            score += self.SOURCE_PRIORITY.get(candidate.get("source_family", ""), 0.0)
+            title = candidate.get("title") or candidate.get("filename") or ""
+            author = candidate.get("author") or ""
+            priority = self.SOURCE_PRIORITY.get(candidate.get("source_family", ""), 0.0)
+            if not self._can_reach_candidate_cutoff(
+                normalized_source_title, normalized_source_author,
+                self._normalize_title(title), self._normalize_author(author), priority,
+            ):
+                continue
+            score, evidence = self._compute_match_score(source_title, source_author, title, author)
+            score += priority
             if score < _MIN_CANDIDATE_SCORE:
                 continue
 
@@ -645,6 +678,12 @@ class SuggestionService:
         except Exception as e:
             logger.warning(f"Cross-ebook suggestions check failed: {e}")
             errors.add("ebook sources")
+
+        if self.auto_link:
+            try:
+                self.auto_link()
+            except Exception as e:
+                logger.warning(f"Automatic linking failed: {e}")
         return errors
 
     def _detected_book_is_terminal(self, source_id: str, source: str = "abs") -> bool:
@@ -928,9 +967,7 @@ class SuggestionService:
                     pass
         return mapped
 
-    def _check_cross_ebook_suggestions(
-        self, errors: set[str] | None = None, abs_audiobooks: list[dict] | None = None
-    ):
+    def _check_cross_ebook_suggestions(self, errors: set[str] | None = None, abs_audiobooks: list[dict] | None = None):
         """Check for cross-ebook pairings (Storyteller<->Grimmory, Storyteller<->KoSync, KoSync<->Grimmory)."""
         all_books = self.database_service.get_all_books()
         mapped_st_uuids = {b.storyteller_uuid for b in all_books if b.storyteller_uuid}
@@ -1392,7 +1429,7 @@ class SuggestionService:
         bookfusion_context: dict | None = None,
         source_media_format: str | None = None,
     ) -> list[dict]:
-        """Search Grimmory and CWA live APIs for opposite-format candidates."""
+        """Search the Grimmory live API for opposite-format candidates."""
         matches = []
         query = f"{title} {author}".strip() if author else title
 
@@ -1432,31 +1469,6 @@ class SuggestionService:
             except Exception as e:
                 logger.warning(f"Grimmory live search failed during suggestion: {e}")
 
-        if self.library_service and self.library_service.cwa_client and self.library_service.cwa_client.is_configured():
-            try:
-                cwa_results = self.library_service.cwa_client.search_ebooks(query)
-                for cr in cwa_results or []:
-                    cwa_candidate = {
-                        "source_family": "cwa",
-                        "source": "cwa",
-                        "source_key": f"cwa:{cr.get('id')}",
-                        "title": cr.get("title"),
-                        "author": cr.get("author"),
-                        "filename": f"cwa_{cr.get('id', 'unknown')}.{cr.get('ext', 'epub')}",
-                        "action_kind": "create_mapping",
-                        "media_format": "ebook",
-                    }
-                    cwa_ranked = self._rank_candidates_for_book(
-                        title,
-                        author,
-                        [cwa_candidate],
-                        bookfusion_context=bookfusion_context,
-                        source_media_format=source_media_format,
-                    )
-                    matches.extend(cwa_ranked)
-            except Exception as e:
-                logger.warning(f"CWA search failed during suggestion: {e}")
-
         return matches
 
     def _dedupe_matches(self, matches: list[dict], limit: int = 6) -> list[dict]:
@@ -1482,7 +1494,7 @@ class SuggestionService:
         supported_sources = (
             {"abs_audiobook", "abs", "grimmory"}
             if source_media_format == "ebook"
-            else {"grimmory", "kosync", "filesystem", "cwa", "abs_ebook"}
+            else {"grimmory", "kosync", "filesystem", "abs_ebook"}
         )
         ranked = self._rank_candidates_for_book(
             title,

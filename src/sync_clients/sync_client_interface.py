@@ -57,6 +57,8 @@ class SyncClient:
     - Exceptions are only raised for unexpected errors (connection issues, etc.)
     """
 
+    accepts_unaligned_progress = False
+
     def __init__(self, ebook_parser):
         self.ebook_parser = ebook_parser
 

@@ -19,7 +19,9 @@ sys.path.insert(0, str(os.path.join(os.path.dirname(__file__), "..")))
 os.environ.setdefault("DATA_DIR", "test_data")
 os.environ.setdefault("BOOKS_DIR", "test_data")
 
+from src.db.models import Book
 from src.sync_clients.sync_client_interface import LocatorResult, ServiceState
+from src.sync_manager import SyncManager
 
 
 def _make_state(pct, **extra):
@@ -203,3 +205,15 @@ class TestDetermineLeaderEbookOnly:
 
         assert leader == "KoSync"
         assert leader_pct == 0.45
+
+
+@pytest.mark.parametrize(
+    "ebook_seconds, same_place",
+    [(50_090, True), (50_300, False)],
+    ids=["percentage rounding", "reader is ahead"],
+)
+def test_only_a_real_gap_between_audiobook_and_ebook_is_synced(ebook_seconds, same_place):
+    positions = {"ABS": 50_000, "Grimmory": ebook_seconds}
+    book = Book(duration=100_000)
+
+    assert SyncManager._positions_match(positions, positions, positions, book) is same_place

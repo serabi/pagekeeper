@@ -2,13 +2,18 @@
 
 import logging
 import os
+import tempfile
+import wave
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests as http_requests
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 
-from src.blueprints.helpers import get_container, get_database_service
+from src.api.kosync_auth import _is_private_ip
+from src.blueprints.helpers import dashboard_origin_allowed, get_container, get_database_service
 from src.utils.config_loader import load_settings, validate_timezone
-from src.utils.logging_utils import sanitize_log_data
+from src.utils.logging_utils import redact_log_secrets, sanitize_exception
 from src.utils.secret_settings import SECRET_SETTING_KEYS
 from src.version import APP_VERSION, get_update_status
 
@@ -21,13 +26,11 @@ URL_SETTING_KEYS = {
     "GRIMMORY_SERVER",
     "GRIMMORY_2_SERVER",
     "STORYTELLER_API_URL",
-    "CWA_SERVER",
     "KOSYNC_SERVER",
     "ABS_WEB_URL",
     "GRIMMORY_WEB_URL",
     "GRIMMORY_2_WEB_URL",
     "STORYTELLER_WEB_URL",
-    "CWA_WEB_URL",
     "HARDCOVER_WEB_URL",
     "ABS_WEB_URL_INTERNAL",
     "ABS_WEB_URL_EXTERNAL",
@@ -37,8 +40,6 @@ URL_SETTING_KEYS = {
     "GRIMMORY_WEB_URL_EXTERNAL",
     "GRIMMORY_2_WEB_URL_INTERNAL",
     "GRIMMORY_2_WEB_URL_EXTERNAL",
-    "CWA_WEB_URL_INTERNAL",
-    "CWA_WEB_URL_EXTERNAL",
     "HARDCOVER_WEB_URL_EXTERNAL",
     "KOSYNC_PUBLIC_URL",
 }
@@ -53,15 +54,49 @@ BOOL_SETTING_KEYS = [
     "STORYTELLER_FORCE_MODE",
     "GRIMMORY_ENABLED",
     "GRIMMORY_2_ENABLED",
-    "CWA_ENABLED",
     "HARDCOVER_ENABLED",
-    "TELEGRAM_ENABLED",
     "SUGGESTIONS_ENABLED",
     "REPROCESS_ON_CLEAR_IF_NO_ALIGNMENT",
     "INSTANT_SYNC_ENABLED",
     "ABS_SOCKET_ENABLED",
     "BOOKFUSION_ENABLED",
 ]
+
+
+TEXT_SETTING_KEYS = {
+    "ABS_COLLECTION_NAME", "ABS_LIBRARY_IDS", "ABS_PROGRESS_OFFSET_SECONDS", "ABS_SOCKET_DEBOUNCE_SECONDS",
+    "FUZZY_MATCH_THRESHOLD", "JOB_MAX_RETRIES", "JOB_RETRY_DELAY_MINS",
+    "KOSYNC_HASH_METHOD", "KOSYNC_SERVER_USER", "KOSYNC_USER", "LOG_LEVEL", "SMIL_VALIDATION_THRESHOLD",
+    "STORYTELLER_ASSETS_DIR", "STORYTELLER_IMPORT_DETECT_TIMEOUT", "STORYTELLER_IMPORT_DIR",
+    "STORYTELLER_POLL_MODE", "STORYTELLER_POLL_SECONDS", "STORYTELLER_USER",
+    "SYNC_DELTA_ABS_SECONDS", "SYNC_DELTA_BETWEEN_CLIENTS_PERCENT", "SYNC_DELTA_KOSYNC_PERCENT",
+    "SYNC_PERIOD_MINS", "TZ",
+    "WHISPER_COMPUTE_TYPE", "WHISPER_DEVICE", "WHISPER_MODEL",
+} | {
+    f"{prefix}_{field}"
+    for prefix in ("GRIMMORY", "GRIMMORY_2")
+    for field in ("LABEL", "LIBRARY_ID", "POLL_MODE", "POLL_SECONDS", "SHELF_NAME", "USER")
+} | {
+    f"{prefix}_HEADER_URL_MODE" for prefix in ("ABS", "STORYTELLER", "GRIMMORY", "GRIMMORY_2")
+} | URL_SETTING_KEYS | SECRET_SETTING_KEYS
+
+CONNECTION_CREDENTIALS = {
+    "ABS_SERVER": ("ABS_KEY",),
+    "KOSYNC_SERVER": ("KOSYNC_SERVER_KEY", "KOSYNC_KEY"),
+    "STORYTELLER_API_URL": ("STORYTELLER_PASSWORD",),
+    "GRIMMORY_SERVER": ("GRIMMORY_PASSWORD",),
+    "GRIMMORY_2_SERVER": ("GRIMMORY_2_PASSWORD",),
+}
+
+
+def dashboard_admin_allowed():
+    """Keep direct LAN dashboards usable and require explicit trust for proxies."""
+    if _is_secret_request_authorized():
+        return True
+    trusted_proxy = os.environ.get("PAGEKEEPER_TRUST_DASHBOARD_PROXY", "").lower() == "true"
+    forwarded = any(name.lower().startswith("x-forwarded-") for name in request.headers.keys())
+    forwarded = forwarded or "Forwarded" in request.headers or "X-Real-IP" in request.headers
+    return dashboard_origin_allowed() and _is_private_ip(request.remote_addr) and (trusted_proxy or not forwarded)
 
 
 def _is_secret_request_authorized() -> bool:
@@ -75,14 +110,6 @@ def _is_secret_request_authorized() -> bool:
         return True
 
     return False
-
-
-def _mask_secret(value: str) -> str:
-    """Return a masked secret showing only the last 4 characters."""
-    if not value:
-        return ""
-    tail = value[-4:] if len(value) >= 4 else value
-    return f"{'*' * max(0, len(value) - len(tail))}{tail}"
 
 
 def secrets_compare(a: str, b: str) -> bool:
@@ -105,28 +132,42 @@ def _normalize_url_value(value: str) -> str:
 def _request_payload() -> dict:
     try:
         if request.method == "POST" and request.is_json:
-            return request.get_json(silent=True) or {}
+            payload = request.get_json(silent=True)
+            return payload if isinstance(payload, dict) else {}
     except RuntimeError:
         pass
     return {}
 
 
-def _request_value(key: str, env_key: str | None = None, *, secret: bool = False, normalize_url: bool = False) -> str:
-    payload = _request_payload()
-    source_key = env_key or key
+def _origin(url):
+    try:
+        parsed = urlsplit(_normalize_url_value(url))
+        if not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+            return None
+        if parsed.scheme not in {"http", "https"}:
+            return None
+        default_port = 443 if parsed.scheme == "https" else 80
+        return parsed.scheme, parsed.hostname, parsed.port if parsed.port is not None else default_port
+    except ValueError:
+        return None
 
-    if key in payload:
-        value = str(payload.get(key, "") or "").strip()
-        if secret and value == "":
-            value = os.environ.get(source_key, "")
-        if normalize_url:
-            return _normalize_url_value(value)
-        return value
 
-    value = os.environ.get(source_key, "")
-    if normalize_url:
-        return _normalize_url_value(value)
-    return value.strip()
+def _request_value(key: str, env_key: str, *, secret: bool = False, normalize_url: bool = False,
+                   use_saved: bool = True) -> str:
+    value = str(_request_payload().get(key, "") or "").strip()
+    if use_saved and (key not in _request_payload() or (secret and not value)):
+        value = os.environ.get(env_key, "").strip()
+    return _normalize_url_value(value) if normalize_url else value
+
+
+def _connection_credentials(url_key, url_env, *fields):
+    url = _request_value(url_key, url_env, normalize_url=True).rstrip("/")
+    origin = _origin(url)
+    if not origin:
+        return "", *("" for _ in fields)
+    same_origin = origin == _origin(os.environ.get(url_env, ""))
+    values = [_request_value(key, env, secret=True, use_saved=same_origin) for key, env in fields]
+    return url, *values
 
 
 def _reload_client_config(client_getter, label: str):
@@ -192,6 +233,35 @@ def _render_settings(*, message=None, is_error=False, form_values=None, timezone
     )
 
 
+_TRANSCRIPTION_SETTINGS = ("WHISPER_MODEL", "WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE")
+
+
+@settings_bp.route("/api/transcription/test", methods=["POST"])
+def test_transcription():
+    if not dashboard_admin_allowed():
+        return jsonify({"success": False, "detail": "Dashboard administrator access required."}), 403
+    from src.utils.transcription_providers import LocalWhisperProvider
+
+    values = request.get_json(silent=True)
+    if not isinstance(values, dict) or any(not isinstance(value, str) for value in values.values()):
+        return jsonify({"success": False, "detail": "Invalid transcription settings."}), 400
+    settings = dict(os.environ)
+    settings.update({key: values[key].strip() for key in _TRANSCRIPTION_SETTINGS if key in values})
+    try:
+        backend = LocalWhisperProvider(settings)
+        with tempfile.TemporaryDirectory() as directory:
+            sample = Path(directory) / "pagekeeper-test.wav"
+            with wave.open(str(sample), "wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                wav.writeframes(bytes(16000 * 2))
+            backend.transcribe(sample)
+        name = backend.backend_description()
+    except Exception as exc:
+        logger.warning("Transcription test failed (%s)", sanitize_exception(exc))
+        return jsonify({"success": False, "detail": "The sample failed. Check the Whisper settings and try again."}), 502
+    return jsonify({"success": True, "detail": f"Sample processed by {name}."})
+
+
 @settings_bp.route("/settings", methods=["GET", "POST"])
 def settings():
     """
@@ -212,6 +282,26 @@ def settings():
     database_service = get_database_service()
 
     if request.method == "POST":
+        if not dashboard_admin_allowed():
+            return "Dashboard administrator access required", 403
+        for url_key, credentials in CONNECTION_CREDENTIALS.items():
+            if url_key not in request.form:
+                continue
+            posted_url = request.form[url_key].strip()
+            posted_origin = _origin(posted_url)
+            old_origin = _origin(os.environ.get(url_key, ""))
+            if posted_url and not posted_origin:
+                return _render_settings(message="Enter a valid HTTP or HTTPS service URL.", is_error=True, status=400)
+            if posted_origin and posted_origin != old_origin:
+                # A built-in KoSync credential belongs to the local server.
+                if url_key == "KOSYNC_SERVER" and posted_origin[1] in {"localhost", "127.0.0.1", "::1"}:
+                    continue
+                key = credentials[0]
+                if any(os.environ.get(name) for name in credentials) and not request.form.get(key, "").strip():
+                    return _render_settings(
+                        message=f"Re-enter the credential when changing the destination for {url_key}.",
+                        is_error=True, status=400,
+                    )
         timezone = request.form.get("TZ")
         if timezone is not None and validate_timezone(timezone) is None:
             error = "Invalid timezone. Use an IANA name such as America/New_York."
@@ -234,9 +324,7 @@ def settings():
 
         # 2. Handle Text Inputs
         for key, value in request.form.items():
-            if key == "_active_tab":
-                continue
-            if key in BOOL_SETTING_KEYS:
+            if key not in TEXT_SETTING_KEYS:
                 continue
 
             clean_value = _normalize_url_value(value) if key in URL_SETTING_KEYS else value.strip()
@@ -301,15 +389,15 @@ def test_kosync_connection():
 @settings_bp.route("/api/test-connection/<service>", methods=["GET", "POST"])
 def test_connection(service):
     """Test connectivity to a configured service. Returns JSON with success/detail."""
+    if not dashboard_admin_allowed():
+        return jsonify({"success": False, "detail": "Dashboard administrator access required"}), 403
     testers = {
         "abs": _test_abs,
         "kosync": _test_kosync,
         "storyteller": _test_storyteller,
         "grimmory": _test_grimmory,
         "grimmory2": _test_grimmory2,
-        "cwa": _test_cwa,
         "hardcover": _test_hardcover,
-        "telegram": _test_telegram,
         "bookfusion": _test_bookfusion,
         "bookfusion_upload": _test_bookfusion_upload,
     }
@@ -319,18 +407,9 @@ def test_connection(service):
     try:
         success, detail = tester()
     except Exception as e:
-        logger.warning(f"Connection test for '{service}' failed: {_redact_secrets(str(sanitize_log_data(e)))}")
+        logger.warning(f"Connection test for '{service}' failed: {redact_log_secrets(str(e))}")
         success, detail = False, _test_conn_error(e)
     return jsonify({"success": success, "detail": detail})
-
-
-def _redact_secrets(msg: str) -> str:
-    """Replace any known secret values in a string with a fixed mask."""
-    for key in SECRET_SETTING_KEYS:
-        val = os.environ.get(key, "")
-        if val and val in msg:
-            msg = msg.replace(val, "***")
-    return msg
 
 
 def _test_conn_error(e: Exception) -> str:
@@ -342,7 +421,7 @@ def _test_conn_error(e: Exception) -> str:
         return "Request timed out"
     if "NameResolutionError" in msg or "getaddrinfo" in msg:
         return "Server hostname could not be resolved — check the URL"
-    return str(sanitize_log_data(_redact_secrets(msg)))
+    return redact_log_secrets(msg)[:300]
 
 
 _HTTP_FRIENDLY = {
@@ -364,14 +443,14 @@ def _http_error(status_code: int) -> str:
 
 
 def _test_abs() -> tuple[bool, str]:
-    url = _request_value("server", "ABS_SERVER", normalize_url=True).rstrip("/")
-    token = _request_value("token", "ABS_KEY", secret=True)
+    url, token = _connection_credentials("server", "ABS_SERVER", ("token", "ABS_KEY"))
     if not url or not token:
         return False, "Server URL or API token not configured"
     resp = http_requests.get(
         f"{url}/api/me",
         headers={"Authorization": f"Bearer {token}"},
         timeout=10,
+        allow_redirects=False,
     )
     if resp.status_code == 200:
         username = resp.json().get("username", "unknown")
@@ -380,21 +459,15 @@ def _test_abs() -> tuple[bool, str]:
 
 
 def _test_kosync() -> tuple[bool, str]:
-    from urllib.parse import urlparse
-
-    url = _request_value("server", "KOSYNC_SERVER", normalize_url=True).rstrip("/")
-    hostname = urlparse(url).hostname or "" if url else ""
-    is_external = hostname not in ("127.0.0.1", "::1", "localhost", "")
-    if is_external:
-        user = _request_value("user", "KOSYNC_SERVER_USER") or _request_value("user", "KOSYNC_USER")
-        key = _request_value("key", "KOSYNC_SERVER_KEY", secret=True) or _request_value(
-            "key", "KOSYNC_KEY", secret=True
-        )
-    else:
-        user = _request_value("user", "KOSYNC_USER")
-        key = _request_value("key", "KOSYNC_KEY", secret=True)
-    if not url or not user:
-        return False, "Server URL or credentials not configured"
+    url, user, key = _connection_credentials(
+        "server", "KOSYNC_SERVER", ("user", "KOSYNC_SERVER_USER"), ("key", "KOSYNC_SERVER_KEY")
+    )
+    origin = _origin(url)
+    if origin and origin == _origin(os.environ.get("KOSYNC_SERVER", "")):
+        user = user or os.environ.get("KOSYNC_USER", "")
+        key = key or os.environ.get("KOSYNC_KEY", "")
+    if not url or not user or not key:
+        return False, "Server URL and credentials are required"
 
     headers = {}
     if key:
@@ -402,10 +475,10 @@ def _test_kosync() -> tuple[bool, str]:
 
         headers = kosync_auth_headers(user, hash_kosync_key(key))
     try:
-        resp = http_requests.get(f"{url}/healthcheck", timeout=5, headers=headers)
+        resp = http_requests.get(f"{url}/healthcheck", timeout=5, headers=headers, allow_redirects=False)
         if resp.status_code == 200:
             return True, "Connected"
-        fallback = http_requests.get(f"{url}/syncs/progress/test-connection", timeout=5, headers=headers)
+        fallback = http_requests.get(f"{url}/syncs/progress/test-connection", timeout=5, headers=headers, allow_redirects=False)
         if fallback.status_code == 200:
             return True, "Connected"
         return False, _http_error(fallback.status_code)
@@ -414,16 +487,17 @@ def _test_kosync() -> tuple[bool, str]:
 
 
 def _test_storyteller() -> tuple[bool, str]:
-    url = _request_value("api_url", "STORYTELLER_API_URL", normalize_url=True).rstrip("/")
-    user = _request_value("user", "STORYTELLER_USER")
-    pw = _request_value("password", "STORYTELLER_PASSWORD", secret=True)
-    if not url or not user:
+    url, user, pw = _connection_credentials(
+        "api_url", "STORYTELLER_API_URL", ("user", "STORYTELLER_USER"), ("password", "STORYTELLER_PASSWORD")
+    )
+    if not url or not user or not pw:
         return False, "API URL or credentials not configured"
     resp = http_requests.post(
         f"{url}/api/token",
         data={"username": user, "password": pw},
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         timeout=10,
+        allow_redirects=False,
     )
     if resp.status_code == 200:
         return True, "Authenticated"
@@ -439,38 +513,19 @@ def _test_grimmory2() -> tuple[bool, str]:
 
 
 def _test_grimmory_instance(prefix: str) -> tuple[bool, str]:
-    url = _request_value("server", f"{prefix}_SERVER", normalize_url=True).rstrip("/")
-    user = _request_value("user", f"{prefix}_USER")
-    pw = _request_value("password", f"{prefix}_PASSWORD", secret=True)
-    if not url or not user:
+    url, user, pw = _connection_credentials(
+        "server", f"{prefix}_SERVER", ("user", f"{prefix}_USER"), ("password", f"{prefix}_PASSWORD")
+    )
+    if not url or not user or not pw:
         return False, "Server URL or credentials not configured"
     resp = http_requests.post(
         f"{url}/api/v1/auth/login",
         json={"username": user, "password": pw},
         timeout=10,
+        allow_redirects=False,
     )
     if resp.status_code == 200:
         return True, "Authenticated"
-    return False, _http_error(resp.status_code)
-
-
-def _test_cwa() -> tuple[bool, str]:
-    url = _request_value("server", "CWA_SERVER", normalize_url=True).rstrip("/")
-    user = _request_value("user", "CWA_USERNAME")
-    pw = _request_value("password", "CWA_PASSWORD", secret=True)
-    if not url or not user:
-        return False, "Server URL or credentials not configured"
-    resp = http_requests.get(
-        f"{url}/opds",
-        auth=(user, pw),
-        timeout=10,
-        allow_redirects=False,
-    )
-    # CWA redirects to login page on auth failure
-    if resp.status_code == 200 and "login" not in resp.text[:500].lower():
-        return True, "Connected"
-    if resp.status_code in (301, 302):
-        return False, "Redirected to login — check credentials"
     return False, _http_error(resp.status_code)
 
 
@@ -486,11 +541,12 @@ def _test_hardcover() -> tuple[bool, str]:
         },
         json={"query": "{ me { id username } }"},
         timeout=10,
+        allow_redirects=False,
     )
     if resp.status_code == 200:
         data = resp.json()
         if data.get("errors"):
-            err_msg = data["errors"][0].get("message", "Unknown GraphQL error")
+            err_msg = redact_log_secrets(data["errors"][0].get("message", "Unknown GraphQL error"))
             return False, f"GraphQL error: {err_msg}"
         me = data.get("data", {}).get("me")
         if isinstance(me, list):
@@ -502,44 +558,6 @@ def _test_hardcover() -> tuple[bool, str]:
         username = me.get("username", "unknown")
         return True, f"Connected as {username}"
     return False, _http_error(resp.status_code)
-
-
-def _test_telegram() -> tuple[bool, str]:
-    token = _request_value("bot_token", "TELEGRAM_BOT_TOKEN", secret=True)
-    chat_id = _request_value("chat_id", "TELEGRAM_CHAT_ID")
-    if not token:
-        return False, "Bot token not configured"
-    if not chat_id:
-        return False, "Chat ID not configured"
-
-    me_resp = http_requests.get(
-        f"https://api.telegram.org/bot{token}/getMe",
-        timeout=10,
-    )
-    if me_resp.status_code != 200:
-        return False, _http_error(me_resp.status_code)
-
-    data = me_resp.json()
-    bot_name = data.get("result", {}).get("first_name", "Bot")
-
-    send_resp = http_requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        data={
-            "chat_id": chat_id,
-            "text": "PageKeeper test message: Telegram notifications are configured correctly.",
-        },
-        timeout=10,
-    )
-    if send_resp.status_code == 200:
-        return True, f"Test message sent via {bot_name}"
-
-    try:
-        description = send_resp.json().get("description", "")
-    except Exception:
-        description = ""
-    if description:
-        return False, _redact_secrets(description)
-    return False, _http_error(send_resp.status_code)
 
 
 def _test_bookfusion() -> tuple[bool, str]:

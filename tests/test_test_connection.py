@@ -14,7 +14,6 @@ from src.blueprints.settings_bp import (
     _test_hardcover,
     _test_kosync,
     _test_storyteller,
-    _test_telegram,
 )
 
 
@@ -93,56 +92,6 @@ class TestStorytellerConnection(unittest.TestCase):
             ok, detail = _test_storyteller()
             assert ok
             assert "Authenticated" in detail
-
-
-class TestTelegramConnection(unittest.TestCase):
-    def test_missing_token(self):
-        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": ""}, clear=False):
-            ok, detail = _test_telegram()
-            assert not ok
-            assert "not configured" in detail.lower()
-
-    def test_missing_chat_id(self):
-        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "123:ABC", "TELEGRAM_CHAT_ID": ""}, clear=False):
-            ok, detail = _test_telegram()
-            assert not ok
-            assert "chat id" in detail.lower()
-
-    @patch("src.blueprints.settings_bp.http_requests.post")
-    @patch("src.blueprints.settings_bp.http_requests.get")
-    def test_success(self, mock_get, mock_post):
-        me_resp = MagicMock()
-        me_resp.status_code = 200
-        me_resp.json.return_value = {"result": {"first_name": "SyncBot"}}
-        mock_get.return_value = me_resp
-
-        send_resp = MagicMock()
-        send_resp.status_code = 200
-        mock_post.return_value = send_resp
-
-        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "123:ABC", "TELEGRAM_CHAT_ID": "456"}):
-            ok, detail = _test_telegram()
-            assert ok
-            assert "SyncBot" in detail
-            mock_post.assert_called_once()
-
-    @patch("src.blueprints.settings_bp.http_requests.post")
-    @patch("src.blueprints.settings_bp.http_requests.get")
-    def test_send_failure_returns_telegram_description(self, mock_get, mock_post):
-        me_resp = MagicMock()
-        me_resp.status_code = 200
-        me_resp.json.return_value = {"result": {"first_name": "SyncBot"}}
-        mock_get.return_value = me_resp
-
-        send_resp = MagicMock()
-        send_resp.status_code = 400
-        send_resp.json.return_value = {"description": "Bad Request: chat not found"}
-        mock_post.return_value = send_resp
-
-        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "123:ABC", "TELEGRAM_CHAT_ID": "456"}):
-            ok, detail = _test_telegram()
-            assert not ok
-            assert "chat not found" in detail.lower()
 
 
 class TestHardcoverConnection(unittest.TestCase):

@@ -142,6 +142,7 @@ function flush() {
     assert.equal(caughtUpAppended, true);
     assert.equal(caughtUpFocused, true);
     assert.match(script, /failures <= 3/);
+
     console.log('pairings inbox JS checks passed');
 })().catch(function (error) {
     console.error(error);

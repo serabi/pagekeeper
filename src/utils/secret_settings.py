@@ -11,12 +11,9 @@ SECRET_SETTING_KEYS = frozenset(
         "STORYTELLER_PASSWORD",
         "GRIMMORY_PASSWORD",
         "GRIMMORY_2_PASSWORD",
-        "CWA_PASSWORD",
         "KOSYNC_KEY",
         "KOSYNC_SERVER_KEY",
-        "TELEGRAM_BOT_TOKEN",
         "HARDCOVER_TOKEN",
-        "DEEPGRAM_API_KEY",
         "BOOKFUSION_API_KEY",
         "BOOKFUSION_UPLOAD_API_KEY",
     }

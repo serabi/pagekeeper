@@ -8,7 +8,6 @@ import logging
 import os
 
 from src.api.api_clients import ABSClient
-from src.api.cwa_client import CWAClient
 from src.db.database_service import DatabaseService
 from src.db.models import Book
 
@@ -20,13 +19,11 @@ class LibraryService:
         self,
         database_service: DatabaseService,
         grimmory_client,
-        cwa_client: CWAClient,
         abs_client: ABSClient,
         epub_cache_dir: str,
     ):
         self.database_service = database_service
         self.grimmory = grimmory_client
-        self.cwa_client = cwa_client
         self.abs_client = abs_client
         self.epub_cache_dir = epub_cache_dir
 
@@ -49,9 +46,8 @@ class LibraryService:
         Priority Chain:
         1. ABS Direct Match (Audiobook item has ebook file)
         2. Grimmory (Curated DB Match)
-        3. CWA (Automated Library Search via OPDS)
-        4. ABS Search (Search other libraries for title)
-        5. Filesystem (Fallback - handled by caller)
+        3. ABS Search (Search other libraries for title)
+        4. Filesystem (Fallback - handled by caller)
 
         Returns:
             Absolute path to the downloaded/found ebook, or None.
@@ -70,9 +66,6 @@ class LibraryService:
         logger.info(f"Acquiring ebook for: {title} ({item_id})")
         logger.debug(f"   Author: {author}")
         logger.debug(f"   ABS Client available: {self.abs_client is not None}")
-        logger.debug(
-            f"   CWA Client available: {self.cwa_client is not None}, configured: {self.cwa_client.is_configured() if self.cwa_client else 'N/A'}"
-        )
 
         # 1. ABS Direct Match
         if self.abs_client:
@@ -97,31 +90,11 @@ class LibraryService:
         # Placeholder for curated DB lookup.
         # Future: Check self.db.find_grimmory_match(title, author)
 
-        # 3. CWA (OPDS)
-        if self.cwa_client and self.cwa_client.is_configured():
-            # Use title + author for better precision
-            query = f"{title}"
-            if author:
-                query += f" {author}"
-
-            results = self.cwa_client.search_ebooks(query)
-            if results:
-                logger.info(f"   Priority 3 (CWA): Found {len(results)} matches for '{query}'")
-                target = results[0]
-                filename = f"{item_id}_cwa.{target['ext']}"
-                output_path = os.path.join(self.epub_cache_dir, filename)
-
-                if self.cwa_client.download_ebook(target["download_url"], output_path):
-                    logger.info(f"   Downloaded CWA match to {output_path}")
-                    return output_path
-            else:
-                logger.debug(f"   CWA: No matches for '{query}'")
-
-        # 4. ABS Search
+        # 3. ABS Search
         if self.abs_client:
             results = self.abs_client.search_ebooks(title)
             if results:
-                logger.info(f"   Priority 4 (ABS Search): Found {len(results)} matches for '{title}'")
+                logger.info(f"   Priority 3 (ABS Search): Found {len(results)} matches for '{title}'")
                 # Try to find one with ebook files
                 for res in results:
                     # Check if author matches loosely
