@@ -259,7 +259,6 @@ class CleanFlaskIntegrationTest(unittest.TestCase):
             # Check required template variables
             self.assertIn("mappings", render_kwargs)
             self.assertIn("integrations", render_kwargs)
-            self.assertIn("dashboard_page", render_kwargs)
 
             # Verify mappings data structure
             mappings = render_kwargs["mappings"]
@@ -306,8 +305,6 @@ class CleanFlaskIntegrationTest(unittest.TestCase):
 
             # Check hardcover fields are properly initialized
             self.assertFalse(mapping["hardcover_linked"])
-            self.assertIsNone(mapping["hardcover_book_id"])
-            self.assertIsNone(mapping["hardcover_title"])
 
             # Verify integrations data
             integrations = render_kwargs["integrations"]

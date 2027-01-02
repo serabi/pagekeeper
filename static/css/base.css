@@ -253,13 +253,56 @@ html:is([data-theme^="lilac-dusk-"], [data-theme^="raspberry-sunrise-"]) body {
 }
 
 html[data-theme="vici"]
-  :is(h1:not(.visually-hidden), .sidebar-brand-name, .section-header h2) {
+  :is(h1:not(.visually-hidden), .sidebar-brand-name) {
   font-family: var(--font-heading);
   font-weight: 400;
-  letter-spacing: -0.04em;
 }
 
-html[data-theme="vici"] .btn {
-  font-family: Kinky, monospace;
-  box-shadow: 2px 3px #090b0d;
+/* Titan has one weight; a browser-made bold smears it. */
+html[data-theme="vici"] {
+  font-synthesis: none;
+}
+
+html[data-theme="vici"] :is(h1, h2, h3) {
+  color: var(--vici-cream);
+  letter-spacing: 0;
+}
+
+/* Matches the DeckKey buttons in the VICI app. */
+html[data-theme="vici"] :is(.btn, .bp-main, .bp-quiet, .sidebar-nav-link, .sidebar-add-book) {
+  font-family: var(--font-heading);
+  font-weight: 400;
+  color: #17132b;
+  background: var(--vici-cream);
+  border: 2px solid var(--vici-cream);
+  border-radius: 12px;
+  box-shadow: 0 4px var(--vici-ledge);
+  transform: none;
+}
+
+html[data-theme="vici"] :is(.btn, .bp-main, .bp-quiet, .sidebar-nav-link, .sidebar-add-book):hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+html[data-theme="vici"] :is(.btn, .bp-main, .bp-quiet, .sidebar-nav-link, .sidebar-add-book):active:not(:disabled) {
+  box-shadow: none;
+  transform: translateY(4px);
+}
+
+html[data-theme="vici"] :is(.btn-primary, .bp-main, .btn-success, .btn-accent, .sidebar-nav-link.active):not(.sidebar-add-book) {
+  color: #fff;
+  background: var(--vici-red);
+  border-color: var(--vici-red-edge);
+  box-shadow: 0 4px #000;
+}
+
+html[data-theme="vici"] .btn:disabled {
+  opacity: 0.55;
+}
+
+html[data-theme="vici"] .btn-danger {
+  color: #ffaaa0;
+  background: var(--color-bg-input);
+  border-color: var(--vici-red-edge);
+  box-shadow: 0 4px #000;
 }

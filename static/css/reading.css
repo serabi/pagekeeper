@@ -1688,3 +1688,21 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+
+html[data-theme="vici"] :is(.r-main-tab-btn, .r-filter-chip).active {
+  color: #fff;
+  background: var(--vici-red);
+  border-color: var(--vici-red-edge);
+}
+
+html[data-theme="vici"] :is(.r-card-cover, .r-tbr-card-cover) {
+  border: 2px solid var(--color-primary);
+}
+
+html[data-theme="vici"] :is(.r-cover-placeholder, .r-tbr-card-cover-placeholder) {
+  background: #26323d;
+}
+
+html[data-theme="vici"] .r-card-progress-fill {
+  background: var(--color-primary);
+}

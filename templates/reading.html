@@ -50,6 +50,7 @@
    data-started="{{ book.started_at or '' }}"
    data-finished="{{ book.finished_at or '' }}"
    data-activity="{{ recent_activity }}"
+   data-type="{{ book.book_type }}"
    data-year="{{ book.finished_at[:4] if book.finished_at else '' }}">
     <div class="r-card-cover">
         {{ book_cover(book) }}
@@ -100,6 +101,29 @@
 </a>
 {% endmacro %}
 
+{% macro goal_card() %}
+<button class="r-goal-widget r-goal-widget--stats" id="goal-card" type="button">
+    {% if goal %}
+    {% set goal_pct = stats.goal_percent|default(0, true) %}
+    <svg class="r-goal-ring" viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="20" fill="none" stroke="var(--color-border)" stroke-width="3"/>
+        <circle cx="24" cy="24" r="20" fill="none" stroke="var(--color-success)" stroke-width="3"
+            stroke-dasharray="{{ [goal_pct * 1.257, 125.7]|min }} 125.7"
+            stroke-linecap="round" transform="rotate(-90 24 24)"/>
+    </svg>
+    <div class="r-goal-text">
+        <span class="r-goal-count" id="stats-goal-count">{{ stats.goal_completed|default(0) }}/{{ goal.target_books }}</span>
+        <span class="r-goal-label" id="stats-goal-label">{{ current_year }} goal</span>
+    </div>
+    {% else %}
+    <div class="r-goal-text r-goal-unset">
+        <span class="r-goal-count" id="stats-goal-count">+</span>
+        <span class="r-goal-label" id="stats-goal-label">Set goal</span>
+    </div>
+    {% endif %}
+</button>
+{% endmacro %}
+
 <body>
     {% include 'partials/navbar.html' %}
 
@@ -116,6 +140,7 @@
                     <span class="r-qs-item"><strong>{{ stats.total_tracked|default(0) }}</strong> tracked</span>
                 </div>
             </div>
+            {% if total_books > 0 and get_bool('READING_GOALS_ENABLED') and not get_bool('READING_STATS_ENABLED') %}{{ goal_card() }}{% endif %}
         </div>
 
         {% set effective_tab = active_tab if (active_tab == 'tbr' or total_books > 0) else 'tbr' %}
@@ -126,7 +151,7 @@
             <button class="r-main-tab-btn{% if effective_tab == 'tbr' %} active{% endif %}" type="button" id="tab-tbr" role="tab" data-main-tab="tbr" aria-selected="{{ 'true' if effective_tab == 'tbr' else 'false' }}" aria-controls="panel-tbr">
                 Want to Read{% if tbr_count %} <span class="r-tab-badge">{{ tbr_count }}</span>{% endif %}
             </button>
-            {% if total_books > 0 %}
+            {% if total_books > 0 and get_bool('READING_STATS_ENABLED') %}
             <button class="r-main-tab-btn{% if effective_tab == 'stats' %} active{% endif %}" type="button" id="tab-stats" role="tab" data-main-tab="stats" aria-selected="{{ 'true' if effective_tab == 'stats' else 'false' }}" aria-controls="panel-stats">Stats</button>
             {% endif %}
         </div>
@@ -146,10 +171,15 @@
                 </div>
                 <div class="r-toolbar-actions">
                     <button class="r-mobile-control-btn" id="reading-controls-open" type="button">
-                        Search / Sort
+                        Search / Filter
                     </button>
                     <div class="r-desktop-controls">
-                        <label class="r-control-field"><span>Search</span><input type="text" id="reading-search" placeholder="Search title or author..." class="search-box"></label>
+                        <label class="r-control-field"><span>Search</span><input type="text" id="reading-search" value="{{ request.args.get('q', '') }}" placeholder="Search title or author..." class="search-box"></label>
+                        <label class="r-control-field"><span>Format</span><select id="reading-format" class="r-sort-select">
+                            <option value="all">All formats</option>
+                            <option value="audio">Audiobooks</option>
+                            <option value="ebook">Ebooks only</option>
+                        </select></label>
                         <label class="r-control-field"><span>Sort</span><select id="reading-sort" class="r-sort-select">
                             <option value="activity-desc">Recent activity</option>
                             <option value="title-asc">Title</option>
@@ -182,6 +212,14 @@
                     <label class="r-control-field">
                         <span>Search</span>
                         <input type="text" id="reading-search-mobile" autofocus placeholder="Search title or author..." class="search-box">
+                    </label>
+                    <label class="r-control-field">
+                        <span>Format</span>
+                        <select id="reading-format-mobile" class="r-sort-select">
+                            <option value="all">All formats</option>
+                            <option value="audio">Audiobooks</option>
+                            <option value="ebook">Ebooks only</option>
+                        </select>
                     </label>
                     <label class="r-control-field">
                         <span>Sort</span>
@@ -368,6 +406,7 @@
             </div>
         </dialog>
 
+        {% if get_bool('READING_STATS_ENABLED') %}
         <div class="r-main-panel" id="panel-stats" data-main-panel="stats" role="tabpanel" aria-labelledby="tab-stats"{% if effective_tab != 'stats' %} hidden{% endif %}>
             <section class="r-stats-shell" id="reading-stats-shell"
                      data-current-year="{{ current_year }}"
@@ -386,26 +425,7 @@
                                 {% endfor %}
                             </select>
                         </label>
-                        <button class="r-goal-widget r-goal-widget--stats" id="goal-card" type="button">
-                            {% if goal %}
-                            {% set goal_pct = stats.goal_percent|default(0, true) %}
-                            <svg class="r-goal-ring" viewBox="0 0 48 48" aria-hidden="true">
-                                <circle cx="24" cy="24" r="20" fill="none" stroke="var(--color-border)" stroke-width="3"/>
-                                <circle cx="24" cy="24" r="20" fill="none" stroke="var(--color-success)" stroke-width="3"
-                                    stroke-dasharray="{{ [goal_pct * 1.257, 125.7]|min }} 125.7"
-                                    stroke-linecap="round" transform="rotate(-90 24 24)"/>
-                            </svg>
-                            <div class="r-goal-text">
-                                <span class="r-goal-count" id="stats-goal-count">{{ stats.goal_completed|default(0) }}/{{ goal.target_books }}</span>
-                                <span class="r-goal-label" id="stats-goal-label">{{ current_year }} goal</span>
-                            </div>
-                            {% else %}
-                            <div class="r-goal-text r-goal-unset">
-                                <span class="r-goal-count">+</span>
-                                <span class="r-goal-label">Set goal</span>
-                            </div>
-                            {% endif %}
-                        </button>
+                        {% if get_bool('READING_GOALS_ENABLED') %}{{ goal_card() }}{% endif %}
                     </div>
                 </div>
 
@@ -425,11 +445,13 @@
                         <strong class="r-stats-card-value" id="stats-average-rating">{{ '%.2f'|format(stats.average_rating) if stats.average_rating is not none else '—' }}</strong>
                         <span class="r-stats-card-meta">Finished and rated this year</span>
                     </article>
+                    {% if get_bool('READING_GOALS_ENABLED') %}
                     <article class="r-stats-card">
                         <span class="r-stats-card-label">Goal Progress</span>
                         <strong class="r-stats-card-value" id="stats-goal-progress">{{ '%.0f'|format(stats.goal_percent|default(0, true)) }}%</strong>
                         <span class="r-stats-card-meta" id="stats-total-tracked">{{ stats.total_tracked|default(0) }} tracked books total</span>
                     </article>
+                    {% endif %}
                 </div>
 
                 <div class="r-stats-chart-card">
@@ -458,9 +480,11 @@
                 </div>
             </section>
         </div>
+        {% endif %}
 
     </div>
 
+    {% if get_bool('READING_GOALS_ENABLED') %}
     <div id="goal-modal" class="modal-backdrop" style="display: none;">
         <div class="modal-content">
             <div class="modal-header">
@@ -477,8 +501,9 @@
             </div>
         </div>
     </div>
+    {% endif %}
 
-    <script src="/static/js/reading.js?v=7"></script>
+    <script src="/static/js/reading.js?v=8"></script>
     <script>
         initReadingPage({{ current_year }}, '{{ effective_tab }}');
         initTbrTab({{ 'true' if hc_configured else 'false' }});

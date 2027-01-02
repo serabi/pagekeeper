@@ -77,7 +77,7 @@ services:
   pagekeeper:
     image: ghcr.io/serabi/pagekeeper:latest
     # To pin a specific version:
-    # image: ghcr.io/serabi/pagekeeper:0.1.22
+    # image: ghcr.io/serabi/pagekeeper:0.1.23
     container_name: pagekeeper
     restart: unless-stopped
 
@@ -301,7 +301,7 @@ When Storyteller native alignment and SMIL data aren't available, PageKeeper fal
 
 Transcription runs on your own server. In the **Transcription** settings, choose **Test with audio sample** to try it with one second of silence. The model may download on first use.
 
-The dashboard book card shows which phase is running. If processing stops, open the card menu and choose **Retry Transcription**. PageKeeper reuses verified completed parts. Older jobs without a usable checkpoint start from the beginning. To stop a running job and keep the book, choose **Cancel transcription**.
+The top of the Dashboard shows which phase is running. If processing stops, choose **Retry Processing** there. PageKeeper reuses verified completed parts. Older jobs without a usable checkpoint start from the beginning. To stop a running job and keep the book, choose **Cancel transcription**.
 
 Local model settings:
 

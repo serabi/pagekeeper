@@ -4,9 +4,10 @@ import logging
 import os
 import threading
 import time
+from datetime import date
 from pathlib import Path
 
-from flask import Blueprint, render_template, request
+from flask import Blueprint, render_template
 
 from src.api.bookfusion_client import bookfusion_enabled
 from src.api.bookfusion_reader import BookFusionReader
@@ -17,10 +18,12 @@ from src.blueprints.helpers import (
     get_database_service,
     get_enabled_grimmory_server_ids,
 )
-from src.db.models import BookFusionProgressLink
+from src.blueprints.matching_bp import _group_detected_pairings
 from src.services.reading_service import ReadingService
+from src.services.reading_stats_service import ReadingStatsService
 from src.utils.cover_resolver import resolve_book_covers
 from src.utils.grimmory_labels import grimmory_label
+from src.utils.runtime_config import get_bool
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url
 from src.version import APP_VERSION
 
@@ -28,50 +31,147 @@ logger = logging.getLogger(__name__)
 
 dashboard_bp = Blueprint("dashboard", __name__)
 
+PROCESSING_STATUSES = ("pending", "processing", "failed_retry_later", "failed_permanent", "transcription_cancelled")
+CONTINUE_LIMIT = 10
+UP_NEXT_LIMIT = 4
+FOUND_LIMIT = 3
+OUT_OF_SYNC_PERCENT = 5
+
+
+def _sync_age(timestamp):
+    if not timestamp:
+        return "Never synced"
+    minutes = int(max(0, time.time() - timestamp) // 60)
+    if minutes < 1:
+        return "Synced just now"
+    if minutes < 60:
+        return f"Synced {minutes}m ago"
+    if minutes < 48 * 60:
+        return f"Synced {minutes // 60}h ago"
+    return f"Synced {minutes // 1440} days ago"
+
+
+def _app_links(mapping):
+    """List the apps that hold this book, with a link and progress where known."""
+    states = mapping["states"]
+
+    def percent(state):
+        return f"{state['percentage']:.1f}%" if state else None
+
+    abs_state = states.get("abs") or states.get("absebook")
+    candidates = (
+        (mapping["abs_url"] or abs_state, "audiobookshelf.png", "Audiobookshelf", mapping["abs_url"], abs_state),
+        ("kosync" in states, "koreader-logo.svg", "KoSync", None, states.get("kosync")),
+        ("storyteller" in states, "Storyteller_Logo.png", "Storyteller", None, states.get("storyteller")),
+        (
+            mapping["grimmory_url"] or mapping["grimmory_state"],
+            "grimmory.png", mapping["grimmory_label"], mapping["grimmory_url"], mapping["grimmory_state"],
+        ),
+        (mapping["hardcover_linked"], "hardcover.svg", "Hardcover", mapping["hardcover_url"], None),
+        (mapping["bookfusion_linked"], "bookfusion-logo.svg", "BookFusion", None, states.get("bookfusion")),
+    )
+    return [
+        {"icon": icon, "name": name, "url": url, "progress": percent(state)}
+        for present, icon, name, url, state in candidates if present
+    ]
+
+
+def _sync_gap(states):
+    """Describe the apps furthest apart, or return None when they agree."""
+    names = {
+        "abs": "Audiobookshelf", "absebook": "Audiobookshelf ebook", "storyteller": "Storyteller", "kosync": "KoSync",
+        "grimmory": grimmory_label("default"), "grimmory2": grimmory_label("2"),
+    }
+    positions = sorted(
+        ((state.percentage or 0) * 100, names[state.client_name]) for state in states if state.client_name in names
+    )
+    if len(positions) < 2:
+        return None
+    (low, behind), (high, ahead) = positions[0], positions[-1]
+    if round(high - low, 1) <= OUT_OF_SYNC_PERCENT:
+        return None
+    return f"{ahead} and {behind} are {high - low:.0f}% apart"
+
+
+def _up_next(tbr_items, waiting):
+    """Put prioritized Want to Read items first, then unstarted books, then the rest of the list."""
+    def from_tbr(item):
+        return {
+            "title": item.title, "url": f"/reading/tbr/{item.id}", "cover_url": item.cover_url,
+            "note": "Top of your list" if item.priority else "Want to Read",
+        }
+
+    def from_book(mapping):
+        hours = mapping["duration"] / 3600
+        return {
+            "title": mapping["title"], "url": f"/reading/book/{mapping['id']}?from=dashboard",
+            "cover_url": mapping["cover_url"], "note": f"{hours:.1f} hours" if hours else "Not started",
+        }
+
+    prioritized = [item for item in tbr_items if item.priority]
+    rest = [item for item in tbr_items if not item.priority]
+    linked = {item.book_id for item in prioritized}
+    books = [mapping for mapping in waiting if mapping["id"] not in linked]
+    shown = {mapping["id"] for mapping in books}
+    ordered = (
+        [from_tbr(item) for item in prioritized]
+        + [from_book(mapping) for mapping in books]
+        + [from_tbr(item) for item in rest if item.book_id is None or item.book_id not in shown]
+    )
+    return ordered[:UP_NEXT_LIMIT]
+
+
+def _year_summary(database_service):
+    """Build the year strip from the goal and stats settings, or None when both are off."""
+    show_goals = get_bool("READING_GOALS_ENABLED", True)
+    show_stats = get_bool("READING_STATS_ENABLED", True)
+    if not (show_goals or show_stats):
+        return None
+    service = ReadingStatsService(database_service)
+    stats = service.get_year_stats(date.today().year)
+    chart = None
+    if show_stats:
+        chart = stats if stats["books_finished"] else service.get_year_stats(stats["year"] - 1)
+        if not chart["books_finished"]:
+            chart = None
+    return {"stats": stats, "chart": chart, "show_goals": show_goals, "show_stats": show_stats}
+
 
 @dashboard_bp.route("/")
 def index():
-    """
-    Render the dashboard with enriched book and progress data.
-
-    Loads books, listening states, hardcover and Grimmory metadata, and integration statuses, then renders the dashboard page with per-book mappings, overall progress, app version and update information.
-
-    Returns:
-        Rendered template response for the dashboard page.
-    """
+    """Render what needs attention, what is being read, and what could come next."""
     container = get_container()
     database_service = get_database_service()
 
-    filters = {
-        "all": "All Books", "currently_reading": "Currently Reading", "finished": "Finished",
-        "paused": "Paused", "dnf": "Did Not Finish", "audiobook": "Audiobooks", "ebook_only": "Ebooks Only",
-    }
-    sorts = {"title": "Title", "progress": "Progress", "status": "Status",
-             "last_sync": "Last Synced", "finished_date": "Finished Date"}
-    search = request.args.get("q", "").strip()[:200]
-    filter_name = request.args.get("show", "all")
-    if filter_name not in filters:
-        filter_name = "all"
-    sort = request.args.get("sort", "title")
-    if sort not in sorts:
-        sort = "title"
-    direction = request.args.get("direction")
-    if direction not in ("asc", "desc"):
-        direction = "asc" if sort in ("title", "status") else "desc"
-    page = max(1, request.args.get("page", 1, type=int))
-    page_size = 36
-    recent_limit = 10  # One row at the dashboard’s maximum width.
-    books, total_books, page = database_service.get_dashboard_page(
-        page=page, page_size=page_size, search=search, filter_name=filter_name, sort=sort, direction=direction,
+    all_books = database_service.get_all_books()
+    reading, _, _ = database_service.get_dashboard_page(
+        page=1, page_size=CONTINUE_LIMIT, search="", filter_name="currently_reading", sort="last_sync", direction="desc",
     )
-    show_recent = page == 1 and filter_name == "all" and not search
-    library_size = len(books)
-    if show_recent and total_books > page_size:
-        recent, _, _ = database_service.get_dashboard_page(
-            page=1, page_size=recent_limit, search="", filter_name="currently_reading", sort="last_sync", direction="desc",
-        )
-        page_ids = {book.id for book in books}
-        books = books + [book for book in recent if book.id not in page_ids]
+    attention = [
+        book for book in all_books
+        if book.status in PROCESSING_STATUSES or (book.status in ("paused", "dnf") and book.activity_flag)
+    ]
+    newest_first = sorted(all_books, key=lambda book: book.id or 0, reverse=True)
+    # A newly matched book is active before any app reports progress.
+    unstarted = [book for status in ("active", "not_started") for book in newest_first if book.status == status]
+    finished = [book for book in all_books if book.status == "completed" and book.finished_at]
+    last_finished = max(finished, key=lambda book: str(book.finished_at), default=None)
+
+    candidates = {book.id: book for book in [*attention, *reading, *unstarted, *([last_finished] if last_finished else [])]}
+    # Fetch all states at once to avoid N+1 queries
+    states_by_book = database_service.get_states_by_book(list(candidates))
+
+    def progress_of(book):
+        return ReadingService.max_progress(states_by_book.get(book.id, []))
+
+    reading = [book for book in reading if book.status == "active" and 0 < progress_of(book) < 1]
+    out_of_sync = [
+        book for book in unstarted if 0 < progress_of(book) < 1 and _sync_gap(states_by_book.get(book.id, []))
+    ]
+    waiting = [book for book in unstarted if not progress_of(book)][:UP_NEXT_LIMIT]
+    books = list({
+        book.id: book for book in [*attention, *reading, *out_of_sync, *waiting, *([last_finished] if last_finished else [])]
+    }.values())
 
     book_ids = [book.id for book in books]
     filenames = {name for book in books for name in (book.ebook_filename, book.original_ebook_filename) if name}
@@ -117,9 +217,6 @@ def index():
     except Exception as e:
         logger.warning(f"Could not fetch ABS metadata for dashboard enrichment: {e}")
 
-    # Fetch all states at once to avoid N+1 queries
-    states_by_book = database_service.get_states_by_book(book_ids)
-
     # Fetch all hardcover details at once
     all_hardcover = database_service.get_hardcover_details_for_books(book_ids)
     hardcover_by_book = {h.book_id: h for h in all_hardcover}
@@ -145,10 +242,8 @@ def index():
     # Always load persisted state so books show links/highlights even when BF client is unconfigured
     bf_linked_ids = set()
     bf_progress_ids = set()
-    bf_highlight_counts = {}
     try:
         bf_linked_ids = database_service.get_bookfusion_linked_book_ids(book_ids)
-        bf_highlight_counts = database_service.get_bookfusion_highlight_counts_by_book_id(book_ids)
         if BookFusionReader.has_account():
             bf_progress_ids = database_service.get_bookfusion_progress_book_ids(book_ids)
     except Exception as e:
@@ -163,11 +258,10 @@ def index():
             logger.warning(f"Could not fetch Storyteller submissions: {e}")
 
     # Bulk-fetch latest jobs for books in pending/processing/retry states (avoid N+1)
-    job_status_book_ids = [b.id for b in books if b.status in ("pending", "processing", "failed_retry_later", "failed_permanent", "transcription_cancelled")]
+    job_status_book_ids = [book.id for book in books if book.status in PROCESSING_STATUSES]
     jobs_by_book = database_service.get_latest_jobs_bulk(job_status_book_ids)
 
     mappings = []
-    recent_books = []
     source_metadata_updates = []
 
     for book in books:
@@ -221,20 +315,13 @@ def index():
             "id": book.id,
             "abs_id": book.abs_id,
             "title": display_title,
-            "abs_subtitle": abs_subtitle,
             "abs_author": display_author,
             "ebook_filename": book.ebook_filename,
             "calibre_filename": getattr(book, "calibre_filename", None),
-            "kosync_doc_id": book.kosync_doc_id,
-            "transcript_file": book.transcript_file,
             "status": book.status,
-            "sync_mode": sync_mode,
-            "book_type": book_type,
-            "activity_flag": book.activity_flag,
-            "unified_progress": 0,
             "duration": book.duration or 0,
-            "storyteller_uuid": book.storyteller_uuid,
             "finished_at": book.finished_at,
+            "rating": book.rating,
             "storyteller_submission_status": None,
             "states": {},
         }
@@ -244,16 +331,12 @@ def index():
         if st_submission:
             mapping["storyteller_submission_status"] = st_submission.status
 
-        if book.status in ("pending", "processing", "failed_retry_later", "failed_permanent", "transcription_cancelled"):
+        if book.status in PROCESSING_STATUSES:
             job = jobs_by_book.get(book.id)
             if job:
                 mapping["job_progress"] = round(job.progress * 100, 1) if job.progress is not None else None
                 mapping["job_phase"] = job.phase
                 mapping["job_error"] = job.last_error if job.phase in ("Interrupted", "Restarted") else None
-                mapping["retry_count"] = job.retry_count or 0
-            else:
-                mapping["job_progress"] = None
-                mapping["retry_count"] = 0
 
         latest_update_time = 0
 
@@ -267,53 +350,13 @@ def index():
                 "last_updated": state.last_updated,
             }
 
-        # Hardcover details
         hardcover_details = hardcover_by_book.get(book.id)
-        if hardcover_details and hardcover_details.matched_by != "cover_picker":
-            # A remote status intentionally preserved during adoption can differ from the local one.
-            hc_to_local = {1: "not_started", 2: "active", 3: "completed", 4: "paused", 5: "dnf"}
-            hc_local_equiv = hc_to_local.get(hardcover_details.hardcover_status_id)
-            hc_mismatch = (
-                hc_local_equiv is not None
-                and book.status in ("not_started", "active", "paused", "dnf", "completed")
-                and hc_local_equiv != book.status
-            )
-            mapping.update(
-                {
-                    "hardcover_book_id": hardcover_details.hardcover_book_id,
-                    "hardcover_slug": hardcover_details.hardcover_slug,
-                    "hardcover_edition_id": hardcover_details.hardcover_edition_id,
-                    "hardcover_pages": hardcover_details.hardcover_pages,
-                    "isbn": hardcover_details.isbn,
-                    "asin": hardcover_details.asin,
-                    "matched_by": hardcover_details.matched_by,
-                    "hardcover_linked": True,
-                    "hardcover_pending": hardcover_details.has_pending_sync,
-                    "hardcover_protected": hardcover_details.read_conflict,
-                    "hardcover_title": display_title,
-                    "hardcover_cover_url": hardcover_details.hardcover_cover_url,
-                    "hardcover_status_mismatch": hc_mismatch,
-                }
-            )
-        else:
-            mapping.update(
-                {
-                    "hardcover_book_id": None,
-                    "hardcover_slug": None,
-                    "hardcover_edition_id": None,
-                    "hardcover_pages": None,
-                    "isbn": None,
-                    "asin": None,
-                    "matched_by": None,
-                    "hardcover_linked": False,
-                    "hardcover_title": None,
-                }
-            )
-
-        # Legacy Storyteller link check
-        has_storyteller_state = "storyteller" in state_by_client
-        is_legacy_link = has_storyteller_state and not book.storyteller_uuid
-        mapping["storyteller_legacy_link"] = is_legacy_link
+        linked_hardcover = (
+            hardcover_details if hardcover_details and hardcover_details.matched_by != "cover_picker" else None
+        )
+        mapping["hardcover_linked"] = linked_hardcover is not None
+        hardcover_ref = linked_hardcover and (linked_hardcover.hardcover_slug or linked_hardcover.hardcover_book_id)
+        mapping["hardcover_url"] = get_hardcover_book_url(hardcover_ref) if hardcover_ref else None
 
         # Platform deep links
         if book_type != "ebook-only" and book.abs_id and not book.abs_id.startswith("bf-"):
@@ -325,7 +368,6 @@ def index():
             mapping["abs_url"] = None
 
         # Grimmory deep links (from pre-built lookup — avoids per-book fuzzy matching)
-        mapping["grimmory_id"] = None
         mapping["grimmory_url"] = None
         instance_id = bl_meta.server_id if bl_meta else (
             "2" if "grimmory2" in state_by_client and "grimmory" not in state_by_client else "default"
@@ -334,40 +376,18 @@ def index():
         mapping["grimmory_label"] = grimmory_label(instance_id)
         bl_id = bl_meta.raw_metadata_dict.get("id") if bl_meta else None
         if bl_id:
-            mapping["grimmory_id"] = bl_id
             bl_prefix = f"GRIMMORY{'_2' if bl_meta.server_id == '2' else ''}"
             bl_web = get_service_web_url(bl_prefix)
             mapping["grimmory_url"] = f"{bl_web}/book/{bl_id}?tab=view" if bl_web else None
 
-        if mapping.get("hardcover_slug"):
-            mapping["hardcover_url"] = get_hardcover_book_url(mapping["hardcover_slug"])
-        elif mapping.get("hardcover_book_id"):
-            mapping["hardcover_url"] = get_hardcover_book_url(mapping["hardcover_book_id"])
-        else:
-            mapping["hardcover_url"] = None
-
-        # BookFusion link data
-        is_bf_linked = (book.id in bf_linked_ids) or (book.abs_id or "").startswith("bf-")
-        mapping["bookfusion_progress_linked"] = book.id in bf_progress_ids
-        mapping["bookfusion_progress_available"] = integrations["bookfusion"] and (
-            mapping["bookfusion_progress_linked"] or BookFusionProgressLink.can_link(book)
+        mapping["bookfusion_linked"] = (
+            book.id in bf_linked_ids or book.id in bf_progress_ids or (book.abs_id or "").startswith("bf-")
         )
-        mapping["bookfusion_linked"] = is_bf_linked or mapping["bookfusion_progress_linked"]
-        mapping["bookfusion_highlight_count"] = bf_highlight_counts.get(book.id, 0)
 
         mapping["unified_progress"] = ReadingService.max_progress(state_by_client.values(), as_percent=True)
-        mapping["latest_activity_at"] = latest_update_time or None
-
-        if latest_update_time > 0:
-            diff = time.time() - latest_update_time
-            if diff < 60:
-                mapping["last_sync"] = f"{int(diff)}s ago"
-            elif diff < 3600:
-                mapping["last_sync"] = f"{int(diff // 60)}m ago"
-            else:
-                mapping["last_sync"] = f"{int(diff // 3600)}h ago"
-        else:
-            mapping["last_sync"] = "Never"
+        mapping["last_sync"] = _sync_age(latest_update_time)
+        mapping["sync_gap"] = _sync_gap(states)
+        mapping["apps"] = _app_links(mapping)
 
         covers = resolve_book_covers(
             book,
@@ -376,59 +396,61 @@ def index():
             hardcover_details=hardcover_details,
         )
         mapping["cover_url"] = covers["cover_url"]
-        mapping["placeholder_logo"] = covers["placeholder_logo"]
 
         mappings.append(mapping)
-        if show_recent and book.status == "active" and 0 < ReadingService.max_progress(state_by_client.values()) < 1:
-            recent_books.append(mapping)
 
     for book_id, expected, changes in source_metadata_updates:
         database_service.update_source_metadata(book_id, expected=expected, changes=changes)
 
-    # Unlinked KoSync documents — for dashboard toast + pending identification section
-    kosync_unlinked_count = 0
+    # KOReader books that have progress but no match yet
     unlinked_reading = []
     kosync_active = os.environ.get("KOSYNC_ENABLED", "").lower() in ("true", "1", "yes", "on") or os.environ.get(
         "KOSYNC_SERVER", ""
     )
     if kosync_active:
         try:
-            unlinked_docs = database_service.get_unlinked_kosync_documents()
-            kosync_unlinked_count = len(unlinked_docs)
             unlinked_reading = [
-                {
-                    "document_hash": doc.document_hash,
-                    "percentage": float(doc.percentage) if doc.percentage else 0,
-                    "device": doc.device,
-                    "last_updated": doc.last_updated.isoformat() if doc.last_updated else None,
-                }
-                for doc in unlinked_docs
-                if doc.percentage and float(doc.percentage) > 0
+                float(doc.percentage) for doc in database_service.get_unlinked_kosync_documents() if doc.percentage
             ]
         except Exception:
-            pass
-
-    recent_books.sort(key=lambda item: item["latest_activity_at"] or 0, reverse=True)
+            logger.warning("Could not load unmatched KOReader books", exc_info=True)
 
     detected_books = []
-    if show_recent and not total_books:
+    try:
+        detected_books = _group_detected_pairings(database_service.get_active_detected_books())
+    except Exception:
+        logger.warning("Could not load untracked books", exc_info=True)
+
+    tbr_items = []
+    try:
+        tbr_items = list(database_service.get_tbr_items())
+    except Exception:
+        logger.warning("Could not load Want to Read", exc_info=True)
+
+    year = None
+    if all_books:
         try:
-            detected_books = list(database_service.get_active_detected_books(limit=3))
+            year = _year_summary(database_service)
         except Exception:
-            logger.warning("Could not load untracked books", exc_info=True)
+            logger.warning("Could not load reading stats", exc_info=True)
+
+    mapping_by_id = {mapping["id"]: mapping for mapping in mappings}
+    reading_books = [mapping_by_id[book.id] for book in reading]
 
     return render_template(
         "index.html",
-        mappings=mappings[:library_size],
-        recent_books=recent_books[:recent_limit],
+        mappings=mappings,
+        reading_books=reading_books,
+        attention_books=[mapping_by_id[book.id] for book in attention],
+        out_of_sync_books=[mapping_by_id[book.id] for book in out_of_sync],
+        last_finished=mapping_by_id[last_finished.id] if last_finished else None,
+        up_next=_up_next(tbr_items, [mapping_by_id[book.id] for book in waiting]),
+        tbr_count=len(tbr_items),
+        has_books=bool(all_books),
+        year=year,
         integrations=integrations,
-        dashboard_filters=filters,
-        dashboard_sorts=sorts,
-        dashboard_args={"q": search, "show": filter_name, "sort": sort, "direction": direction},
-        dashboard_page=page,
-        dashboard_pages=max(1, (total_books + page_size - 1) // page_size),
         app_version=APP_VERSION,
-        kosync_unlinked_count=kosync_unlinked_count,
         unlinked_reading=unlinked_reading,
-        detected_books=detected_books,
+        detected_books=detected_books[:FOUND_LIMIT],
+        detected_count=len(detected_books),
     )
