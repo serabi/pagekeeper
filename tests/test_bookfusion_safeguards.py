@@ -80,6 +80,16 @@ def test_stale_percentage_cannot_complete_audio_midway_through_the_book(linked, 
     assert not any(method == "PATCH" for method, _, _ in services.requests)
 
 
+def test_pairing_a_device_preserves_the_confirmed_bookfusion_edition(ebook_only, services):
+    book = ebook_only.book
+    book.kosync_doc_id = "a" * 32
+    ebook_only.db.save_book(book)
+    services.position = {"percentage": 34}
+    ebook_only.manager.sync_cycle(book.id)
+    assert ebook_only.db.get_bookfusion_progress_link(book.id).last_error is None
+    assert ebook_only.db.get_state(book.id, "bookfusion").percentage == 0.34
+
+
 def test_saved_anonymous_calibre_does_not_inherit_startup_credentials(tmp_path, monkeypatch):
     db = DatabaseService(str(tmp_path / "settings.db"))
     try:

@@ -176,6 +176,9 @@ def test_tracked_ebook_can_gain_audio_offline_without_reusing_reader_position(sh
     assert response.status_code == 200
     (book,) = shelf.db.get_all_books()
     assert book.abs_id is None
+    # A separate KOReader copy can be linked before BookFusion is connected.
+    book.kosync_doc_id = "a" * 32
+    shelf.db.save_book(book)
     link = f"/api/bookfusion/progress/{book.id}/link"
     assert shelf.web.post(link, json={"query": "Winter", "id": "73"}).json == {"success": True}
     shelf.reader.position = {"percentage": 27.5}
