@@ -8,6 +8,7 @@ from pathlib import Path
 
 from flask import Blueprint, render_template, request
 
+from src.api.bookfusion_client import bookfusion_enabled
 from src.api.bookfusion_reader import BookFusionReader
 from src.blueprints.helpers import (
     find_grimmory_metadata,
@@ -16,6 +17,7 @@ from src.blueprints.helpers import (
     get_database_service,
     get_enabled_grimmory_server_ids,
 )
+from src.db.models import BookFusionProgressLink
 from src.utils.cover_resolver import resolve_book_covers
 from src.utils.grimmory_labels import grimmory_label
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url
@@ -126,9 +128,7 @@ def index():
     if integrations.get("grimmory2") and not integrations.get("grimmory"):
         integrations["grimmory"] = True
 
-    # BookFusion integration status
-    bf_client = container.bookfusion_client()
-    integrations["bookfusion"] = bf_client.is_configured() or BookFusionReader.is_configured()
+    integrations["bookfusion"] = bookfusion_enabled()
 
     # Bulk-fetch BookFusion link data (avoid N+1)
     # Always load persisted state so books show links/highlights even when BF client is unconfigured
@@ -339,6 +339,9 @@ def index():
         # BookFusion link data
         is_bf_linked = (book.id in bf_linked_ids) or (book.abs_id or "").startswith("bf-")
         mapping["bookfusion_progress_linked"] = book.id in bf_progress_ids
+        mapping["bookfusion_progress_available"] = integrations["bookfusion"] and (
+            mapping["bookfusion_progress_linked"] or BookFusionProgressLink.can_link(book)
+        )
         mapping["bookfusion_linked"] = is_bf_linked or mapping["bookfusion_progress_linked"]
         mapping["bookfusion_highlight_count"] = bf_highlight_counts.get(book.id, 0)
 

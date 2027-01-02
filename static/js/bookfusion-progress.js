@@ -72,6 +72,11 @@
         const bookId = panel.dataset.bookId;
         const status = byId('bf-progress-status');
         const unlink = byId('bf-unlink');
+        const fromShortcut = location.hash === '#bf-progress';
+        if (fromShortcut) {
+            history.replaceState(history.state, '', location.pathname + location.search);
+            panel.scrollIntoView({block: 'center'});
+        }
 
         async function changeLink(action, body) {
             status.textContent = 'Saving…';
@@ -143,11 +148,7 @@
             }
         });
 
-        if (location.hash === '#bf-progress') {
-            history.replaceState(null, '', location.pathname + location.search);
-            show.click();
-            panel.scrollIntoView({block: 'center'});
-        }
+        if (fromShortcut) show.click();
     }
 
     if (byId('bf-connect')) setupAccount();
