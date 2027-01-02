@@ -1,5 +1,6 @@
 """Lightweight environment-backed config helpers for runtime code."""
 
+import math
 import os
 
 
@@ -16,6 +17,7 @@ def get_bool(key, default=False):
 
 def get_float(key, default):
     try:
-        return float(os.environ.get(key, str(default)))
+        value = float(os.environ.get(key, default))
+        return value if math.isfinite(value) else float(default)
     except (TypeError, ValueError):
         return float(default)

@@ -30,10 +30,29 @@ def test_reopening_the_same_passage_does_not_echo_the_audio_offset(linked, servi
     services.position = {"percentage": 78, "cfi": "epubcfi(/6/4[part2]!/4/2[snow],/3:4,/3:8)"}
     linked.manager.sync_cycle(linked.book.id)
     assert services.audio_updates == [435]
+    services.time = 435.25
     services.position = {"percentage": 77.9584, "cfi": "epubcfi(/6/4!/4/2/3:4)"}
     linked.manager.sync_cycle(linked.book.id)
     assert services.writes == []
     assert services.audio_updates == [435]
+    assert linked.db.get_bookfusion_progress_link(linked.book.id).last_error is None
+
+
+@pytest.mark.parametrize("offset", ["", "nan"])
+def test_unusable_audio_offset_defaults_to_the_aligned_time(linked, services, monkeypatch, offset):
+    monkeypatch.setenv("ABS_PROGRESS_OFFSET_SECONDS", offset)
+    services.position = {"percentage": 78, "cfi": "epubcfi(/6/4!/4/2/3:4)"}
+    linked.manager.sync_cycle(linked.book.id)
+    assert services.audio_updates == [405]
+    assert linked.db.get_bookfusion_progress_link(linked.book.id).last_error is None
+
+
+def test_listening_within_the_same_character_keeps_the_reader_in_place(linked, services):
+    services.position = {"percentage": 78, "cfi": "epubcfi(/6/4!/4/2/3:4)"}
+    services.time = 407
+    linked.manager.sync_cycle(linked.book.id)
+    assert services.writes == []
+    assert services.audio_updates == []
     assert linked.db.get_bookfusion_progress_link(linked.book.id).last_error is None
 
 
