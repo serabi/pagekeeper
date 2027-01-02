@@ -194,6 +194,34 @@
                             </select>
                         </div>
                     </div>
+
+                    <div class="sub-section">
+                        <div class="sub-section-header">
+                            <h3>Reading goals</h3>
+                            <div class="toggle-switch-wrapper">
+                                <span class="toggle-label">Show</span>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="reading_goals_enabled" name="READING_GOALS_ENABLED" aria-label="Show reading goals" {% if get_bool('READING_GOALS_ENABLED') %}checked{% endif %}>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="sub-section-body"><div class="full-width"><div class="help-text">Your yearly goal on the dashboard and the Reading page. Turning this off keeps your saved goals.</div></div></div>
+                    </div>
+
+                    <div class="sub-section">
+                        <div class="sub-section-header">
+                            <h3>Reading stats</h3>
+                            <div class="toggle-switch-wrapper">
+                                <span class="toggle-label">Show</span>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="reading_stats_enabled" name="READING_STATS_ENABLED" aria-label="Show reading stats" {% if get_bool('READING_STATS_ENABLED') %}checked{% endif %}>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="sub-section-body"><div class="full-width"><div class="help-text">Finished counts and charts on the dashboard, and the Stats tab on the Reading page.</div></div></div>
+                    </div>
                 </div>
 
                 <!-- ─── Audiobookshelf ─── -->

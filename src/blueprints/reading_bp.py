@@ -30,6 +30,7 @@ from src.services.reading_stats_service import ReadingStatsService
 from src.utils.cover_resolver import resolve_book_covers
 from src.utils.http import json_error
 from src.utils.markdown import render_markdown_html
+from src.utils.runtime_config import get_bool
 
 logger = logging.getLogger(__name__)
 
@@ -350,6 +351,12 @@ def reading_index():
             "description": "Books you may revisit or archive.",
             "books": paused + dnf,
         },
+        {
+            "id": "not_started",
+            "title": "Not Started",
+            "description": "Books in your library you haven't opened yet.",
+            "books": not_started,
+        },
     ]
 
     # TBR count for tab badge
@@ -364,6 +371,8 @@ def reading_index():
     # Determine active tab from route
     path_to_tab = {"/reading/tbr": "tbr", "/reading/stats": "stats"}
     active_tab = path_to_tab.get(request.path, "log")
+    if active_tab == "stats" and not get_bool("READING_STATS_ENABLED", True):
+        active_tab = "log"
 
     # Build TBR-linked abs_ids set for "Add to Want to Read" visibility
     tbr_linked_abs_ids = set()

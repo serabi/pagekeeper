@@ -196,10 +196,10 @@ def update_hash(book_ref):
             new_hash = container.ebook_parser().get_kosync_id_from_bytes(book.calibre_filename, path.read_bytes())
         except OSError:
             flash(MISSING_EPUB, "error")
-            return redirect(url_for("dashboard.index"))
+            return redirect(url_for("reading.reading_detail", book_ref=book.id))
         if not new_hash:
             flash("Could not recalculate the hash for this EPUB.", "error")
-            return redirect(url_for("dashboard.index"))
+            return redirect(url_for("reading.reading_detail", book_ref=book.id))
 
     if new_hash:
         book.kosync_doc_id = new_hash
@@ -230,7 +230,7 @@ def update_hash(book_ref):
             updated = True
         else:
             flash("Could not recalculate hash (file not found?)", "error")
-            return redirect(url_for("dashboard.index"))
+            return redirect(url_for("reading.reading_detail", book_ref=book.id))
 
     if updated:
         from src.services.kosync_service import ensure_kosync_document
@@ -243,4 +243,4 @@ def update_hash(book_ref):
             threading.Thread(target=manager.sync_cycle, kwargs={"target_book_id": book.id}, daemon=True).start()
 
     flash(f"Updated KoSync Hash for {book.title}", "success")
-    return redirect(url_for("dashboard.index"))
+    return redirect(url_for("reading.reading_detail", book_ref=book.id))

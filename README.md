@@ -146,7 +146,7 @@ docker compose up -d
 By default, `docker-compose.example.yml` uses the `latest` tag. To pin to a specific release:
 
 ```yaml
-image: ghcr.io/serabi/pagekeeper:0.1.22
+image: ghcr.io/serabi/pagekeeper:0.1.23
 ```
 
 Available tags are listed on the [packages page](https://github.com/serabi/pagekeeper/pkgs/container/pagekeeper).

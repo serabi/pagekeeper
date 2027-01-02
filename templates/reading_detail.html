@@ -30,6 +30,9 @@
     }.get(book.status, book.status|replace('_', ' ')|capitalize) %}
 
     <div class="container bp-page" id="main" role="main">
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+        <div class="flash-messages mb-16"><div class="flash flash-{{ category }}" role="status">{{ message }}</div></div>
+        {% endfor %}
         {% if request.args.get('from') == 'dashboard' %}
         {{ back_link('/', 'Dashboard') }}
         {% else %}

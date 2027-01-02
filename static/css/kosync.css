@@ -269,54 +269,6 @@
     color: #f59e0b;
 }
 
-/* ── Dashboard: Pending Identification ── */
-.pending-id-help {
-    font-size: 13px;
-    color: var(--color-text-muted);
-    margin: 0 0 12px;
-}
-
-.pending-id-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.pending-id-card {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 14px;
-    background: var(--color-surface-2);
-    border-radius: 8px;
-    border-left: 3px solid rgba(245, 158, 11, 0.5);
-}
-
-.pending-id-info {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-    font-size: 13px;
-    color: var(--color-text-muted);
-}
-
-.pending-id-pct {
-    font-weight: 600;
-    color: var(--color-text);
-}
-
-.pending-id-device {
-    font-size: 12px;
-}
-
-.pending-id-btn {
-    font-size: 11px;
-    padding: 4px 10px;
-    flex-shrink: 0;
-}
-
 /* ── Mobile responsive ── */
 @media (max-width: 600px) {
     .kosync-card {

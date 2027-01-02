@@ -28,6 +28,7 @@ function initReadingPage(currentYear, activeTab) {
   const mobileSearchInput = document.getElementById('reading-search-mobile');
   const sortSelect = document.getElementById('reading-sort');
   const mobileSortSelect = document.getElementById('reading-sort-mobile');
+  const formatSelects = ['reading-format', 'reading-format-mobile'].map(id => document.getElementById(id)).filter(Boolean);
   const filterChips = document.querySelectorAll('.r-filter-chip');
   const viewBtns = document.querySelectorAll('.r-view-btn');
   const resultsInfo = document.getElementById('results-info');
@@ -118,6 +119,13 @@ function initReadingPage(currentYear, activeTab) {
     });
   });
 
+  formatSelects.forEach(select => {
+    select.addEventListener('change', () => {
+      formatSelects.forEach(other => { other.value = select.value; });
+      applyFiltersAndSort();
+    });
+  });
+
   if (controlsOpen) controlsOpen.addEventListener('click', showControlsModal);
   if (controlsClose) controlsClose.addEventListener('click', hideControlsModal);
   if (controlsModal) {
@@ -185,14 +193,23 @@ function initReadingPage(currentYear, activeTab) {
     }
   }
 
+  function activeFormat() {
+    return formatSelects.length ? formatSelects[0].value : 'all';
+  }
+
+  function matchesFilters(card) {
+    const format = activeFormat();
+    const matchesFormat = format === 'all' || (card.dataset.type === 'ebook-only') === (format === 'ebook');
+    return matchesFormat && (activeFilter === 'all' || card.dataset.status === activeFilter);
+  }
+
   function getMatches(card, term) {
     const haystack = [
       (card.dataset.title || '').toLowerCase(),
       (card.dataset.author || '').toLowerCase(),
     ].join(' ');
     const matchesSearch = !term || haystack.includes(term);
-    const matchesFilter = activeFilter === 'all' || card.dataset.status === activeFilter;
-    return matchesSearch && matchesFilter;
+    return matchesSearch && matchesFilters(card);
   }
 
   function rebuildFinishedSection(section) {
@@ -255,7 +272,7 @@ function initReadingPage(currentYear, activeTab) {
     let filterTotal = 0;
 
     cards().forEach(card => {
-      if (activeFilter === 'all' || card.dataset.status === activeFilter) {
+      if (matchesFilters(card)) {
         filterTotal++;
       }
     });
@@ -287,7 +304,7 @@ function initReadingPage(currentYear, activeTab) {
     });
 
     if (resultsInfo && resultsText) {
-      if (term || activeFilter !== 'all') {
+      if (term || activeFilter !== 'all' || activeFormat() !== 'all') {
         resultsInfo.hidden = false;
         resultsText.textContent = `Showing ${visibleCount} of ${filterTotal} books`;
       } else {
