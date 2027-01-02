@@ -1,185 +1,59 @@
-# Quick Start Guide - PageKeeper
+# Try PageKeeper with one EPUB
 
-## Goal
-Get your reading progress syncing across your self-hosted services, and track your reading history. Optionally syncs your reading progress with Hardcover.app.
+You need Docker with Compose v2 or newer and a DRM-free EPUB. You can try this without an audiobook server, API keys or an account. Keep the dashboard on a trusted LAN because it has no sign-in.
 
----
+## Start PageKeeper
 
-## Step 1: Choose Your Services
-
-PageKeeper syncs progress between any combination of these services:
-
-| Service | Type | What It Does |
-|---------|------|-------------|
-| **Audiobookshelf** | Audiobook server | Tracks audiobook listening progress |
-| **KOSync** | E-reader sync | Syncs KOReader/Calibre reading position |
-| **Storyteller** | Narrated ebooks | Creates aligned narrated EPUB3s and syncs reading progress |
-| **Grimmory** | Library manager | Ebook organization and shelf management |
-| **Hardcover** | Social reading | Updates reading status and page progress |
-
-You need **at least two services** to sync between. Common setups:
-
-- **Audiobook + Ebook**: Audiobookshelf + KOSync or Grimmory (the classic setup)
-- **Audio-only**: Audiobookshelf + Hardcover
-
----
-
-## Step 2: Clone and Build
-
-There is no published Docker image yet — you'll build from source:
+For a fresh install, create a folder on the computer that runs Docker. If you already have PageKeeper, keep your existing Compose file and skip to [Add a local EPUB](#add-a-local-epub).
 
 ```bash
-git clone https://github.com/serabi/pagekeeper.git
-cd pagekeeper
+mkdir pagekeeper && cd pagekeeper
+mkdir data
 ```
 
----
-
-## Step 3: Create docker-compose.yml
-
-Copy this template. All service credentials (API keys, URLs, passwords) are configured in the **Settings** page after startup — not in this file.
+Save this as `docker-compose.yml` in that folder. Change the timezone to yours.
 
 ```yaml
 services:
   pagekeeper:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: pagekeeper
+    image: ghcr.io/serabi/pagekeeper:latest
     restart: unless-stopped
     environment:
       - TZ=America/New_York
     volumes:
       - ./data:/data
-      # Mount your ebooks directory (needed for cross-format sync if not using Grimmory):
-      # - /path/to/your/ebooks:/books:ro
     ports:
       - "4477:4477"
 ```
 
-**Volume mounts to consider:**
-
-| Mount | Purpose | When needed |
-|-------|---------|-------------|
-| `./data:/data` | Database, logs, cache | Always |
-| `/path/to/ebooks:/books:ro` | Ebook files (EPUB, etc.) | Cross-format sync without Grimmory (Grimmory fetches files via API) |
-| `/path/to/storyteller/import:/storyteller-import` | Storyteller's import directory | Storyteller submission (PageKeeper copies ebook + audio here) |
-| `/path/to/storyteller/data:/storyteller-assets:ro` | Storyteller's data directory | Detecting when Storyteller finishes processing |
-
-### Optional: Split-port mode (recommended for internet-exposed setups)
-
-If you expose the KOSync sync API to the internet (so KOReader devices can reach it), you should run it on a separate port from the admin dashboard:
-
-```yaml
-    environment:
-      - TZ=America/New_York
-      - KOSYNC_PORT=5858
-    ports:
-      - "4477:4477"   # Admin dashboard (keep internal - no authentication)
-      - "5858:5858"   # KOSync sync API (has authentication)
-```
-
-This way you can put only port 5858 behind a reverse proxy, keeping the dashboard private.
-
----
-
-## Step 4: Start the Container
+On Linux, if the new empty folder belongs to a user other than UID 1000, run `sudo chown 1000 ./data` so PageKeeper can write to it.
 
 ```bash
 docker compose up -d
+docker compose ps
 ```
 
-Check if it's running:
-```bash
-docker compose logs -f
-```
+Once the container is healthy, open [PageKeeper](http://localhost:4477) on the same computer. From another device on the LAN, replace `localhost` with the Docker host's LAN address. You should see an empty library.
 
-Press `Ctrl+C` to exit logs.
+## Add a local EPUB
 
----
+1. Create a folder called `books` beside `docker-compose.yml` and copy your EPUB into it.
+2. Under `volumes`, keep the data mount and add the books folder. The `:ro` lets PageKeeper read the files without modifying them.
 
-## Step 5: Open the Web UI
+   ```yaml
+   volumes:
+     - ./data:/data
+     - ./books:/books:ro
+   ```
 
-Open your browser to: **http://localhost:4477**
+3. Run `docker compose up -d` again from the same folder.
+4. Open **Add Book**, choose **Ebook Only**, and search for part of the filename. Select your book and click **Add eBook**.
+5. Look for the book on the Dashboard. To check that your data persists, run `docker compose restart` and refresh the page once the container is healthy.
 
-You should see the PageKeeper dashboard.
+## If something goes wrong
 
----
+- **Dashboard won't open**. Run `docker compose ps` and `docker compose logs --tail=50`. Check that port 4477 is available and that PageKeeper can write to `./data`.
+- **Ebook Only is disabled**. Check that the books mount is under the PageKeeper service and run `docker compose up -d` after editing the file.
+- **Search finds nothing**. Run `docker compose exec pagekeeper ls /books`. If the EPUB isn't listed, check the folder on the Docker host.
 
-## Step 6: Configure Your Services
-
-1. Go to **Settings** and enable the services you use (Audiobookshelf, KOSync, Storyteller, Grimmory, Hardcover, etc.)
-2. Enter your server URLs, API keys, and credentials for each service
-3. Click **Save** — the app will connect and verify each service
-
----
-
-## Step 7: Create Your First Book Mapping
-
-1. Click **"Single Match"** on the dashboard
-2. Select an audiobook, ebook, or both depending on your setup
-3. Click **"Create Mapping"**
-
-That's it! Your mapping is saved and will appear on the dashboard immediately. The background sync picks it up within a few minutes (every 5 minutes by default, configurable in Settings). For audiobook+ebook linked books, an alignment step runs automatically first — either via Storyteller (if configured and selected) or local Whisper transcription. Follow progress on the dashboard book card. If transcription stops, open the card menu and choose **Retry Transcription**.
-
----
-
-## Setup Paths
-
-### Audiobook + Ebook (Linked)
-1. Enable and configure Audiobookshelf in Settings
-2. Enable and configure KOSync (or another ebook service) in Settings
-3. Mount your `/books` volume if using local ebook files
-4. Use "Single Match" to pair an audiobook with its ebook
-5. Optionally check "Submit to Storyteller" to use Storyteller for alignment instead of local Whisper
-6. Progress syncs both directions
-
-### Ebook-Only
-1. Enable at least two ebook services in Settings (KOSync, Storyteller, Grimmory)
-2. Use "Single Match" > "Ebook Only" to import an ebook
-3. Progress syncs between all configured ebook services
-
-### Audio-Only
-1. Enable Audiobookshelf in Settings
-2. Optionally enable Hardcover for social tracking
-3. Use "Single Match" > "Audio Only" to import an audiobook
-4. Progress syncs to Hardcover (if configured)
-
----
-
-## Troubleshooting
-
-### Container won't start?
-```bash
-docker compose logs
-```
-Look for error messages about missing volumes or startup failures.
-
-### Can't access web UI?
-- Check if port 4477 is available: `docker compose ps`
-- Try http://localhost:4477 or http://YOUR_SERVER_IP:4477
-
-### Sync not working?
-- Check Settings — are your services showing as connected?
-- Wait 5 minutes (default sync period)
-- Check the dashboard — does it show progress for your mapped books?
-
----
-
-## What's Next?
-
-Once basic sync is working, explore the Settings page for:
-- **Sync tuning** — adjust sync intervals, delta thresholds
-- **Instant sync** — real-time sync via Audiobookshelf Socket.IO
-- **Force Storyteller** — automatically submit all books to Storyteller, skipping local Whisper
-- **Hardcover** — social reading tracking
-
-See the full README.md for advanced features.
-
----
-
-## Need Help?
-
-- Check the logs: `docker compose logs -f`
-- Read the full README.md
-- Open an issue on GitHub with your logs
+When you're ready, [connect your reading apps](FULL-INSTALLATION-GUIDE.md#4-integration-setup) in **Settings**. For an audiobook, choose **Audio Only** in **Add Book**. To pair both formats, choose **Match**.
