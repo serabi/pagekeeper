@@ -35,9 +35,9 @@
       headers: { 'Content-Type': 'application/json' },
       body: method === 'GET' || method === 'DELETE' ? undefined : JSON.stringify(body),
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.success === false || data.error) {
-      throw new Error(data.error || 'Something went wrong. Try again.');
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data || data.success === false || data.error) {
+      throw new Error(data?.error || 'Something went wrong. Try again.');
     }
     return data;
   };

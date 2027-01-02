@@ -375,6 +375,15 @@
     }
   }
 
+  // Repeated start and finish entries are collapsed on the server, so deleting one can reveal another.
+  async function refreshTimeline() {
+    const response = await fetch(location.href).catch(() => null);
+    if (!response?.ok) return;
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const fresh = page.getElementById('journal-timeline');
+    if (fresh) timeline.replaceChildren(...fresh.childNodes);
+  }
+
   function deleteEntry(journalId) {
     PKModal.confirm({
       title: 'Delete this entry?',
@@ -384,9 +393,11 @@
       onConfirm: async () => {
         try {
           const data = await bookApi(`/api/reading/journal/${journalId}`, 'DELETE');
-          timelineItem(journalId)?.remove();
+          const item = timelineItem(journalId);
+          item?.remove();
           if (form.dataset.editJournalId === String(journalId)) resetNote();
           if (data.cleared_field) renderDate(data.cleared_field, null);
+          if (item?.dataset.event === 'started' || item?.dataset.event === 'finished') await refreshTimeline();
         } catch (err) {
           PKModal.alert({ title: 'Could not delete the entry', message: err.message });
         }

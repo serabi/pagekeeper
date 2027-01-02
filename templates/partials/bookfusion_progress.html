@@ -7,7 +7,7 @@
             {% elif integrations.bookfusion %}<small>Highlights linked</small>{% endif %}
         </div>
         {% if not bookfusion_progress_available %}
-        {% if bookfusion_upload_eligible %}<button type="button" class="bp-link" data-action="send-to-bookfusion">Send EPUB</button>{% endif %}
+        {% if bookfusion_upload_eligible and not integrations.bookfusion %}<button type="button" class="bp-link" data-action="send-to-bookfusion">Send EPUB</button>{% endif %}
         {% elif not bookfusion_progress_connected %}
         <a href="/settings?tab=bookfusion&amp;focus=bf-connect" class="bp-link">Connect</a>
         {% elif bookfusion_progress_link %}
@@ -47,7 +47,7 @@
         <div id="bf-results"></div>
     </div>
     {% endif %}
-    {% if bookfusion_progress_available and bookfusion_upload_eligible and not bookfusion_progress_link %}
+    {% if bookfusion_progress_available and bookfusion_upload_eligible and not integrations.bookfusion %}
     <div class="bp-conn-note">Not in BookFusion yet? <button type="button" class="bp-link" data-action="send-to-bookfusion">Send this EPUB</button></div>
     {% endif %}
     <p class="bp-feedback" role="status" id="bf-progress-status"></p>
