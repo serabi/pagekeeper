@@ -51,7 +51,7 @@
         currentPhase = (mode === 'match') ? 'select-audio' : 'done';
 
         clearSelections('audiobook_id');
-        clearSelections('ebook_filename');
+        if (mode === 'audio') clearSelections('ebook_filename');
         clearSelections('storyteller_uuid');
 
         // Restore storyteller default (skip selected) and clear stale title
@@ -446,6 +446,9 @@
         if (preselectedEb) {
             var sourceInput = document.getElementById('input_ebook_source_id');
             if (sourceInput) sourceInput.value = preselectedEb.dataset.pairingId || '';
+            if (currentMode === 'match' && !isPairingReview && !document.querySelector('.ab-option')) {
+                document.querySelector('.r-match-mode-btn[data-mode="ebook"]')?.click();
+            }
         }
 
         updateLayout();
