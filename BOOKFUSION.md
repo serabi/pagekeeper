@@ -75,8 +75,11 @@ You can set up any of these features independently.
 | What you want to do | What to connect |
 | --- | --- |
 | Track reading or switch between reading and listening | **Connect BookFusion** in Reading progress |
-| Send EPUBs to your BookFusion library | **Upload API Key** from [BookFusion’s Calibre settings](https://www.bookfusion.com/calibre) |
-| Bring highlights into your PageKeeper journal | **Highlights API Key** from [BookFusion’s Obsidian settings](https://www.bookfusion.com/obsidian) |
+| Send EPUBs to your BookFusion library | **Upload API Key** from [BookFusion’s Calibre settings](https://www.bookfusion.com/integrations/calibre) |
+| Bring highlights into your PageKeeper journal | **Highlights API Key** from [BookFusion’s Obsidian settings](https://www.bookfusion.com/integrations/obsidian) |
+
+If these actions report that administrator access is required, check
+[dashboard access through a reverse proxy](README.md#dashboard-access-through-a-reverse-proxy).
 
 ### Send an EPUB from Grimmory
 
