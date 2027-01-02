@@ -257,13 +257,14 @@
                     <div class="r-service-row">
                         <img src="/static/grimmory.png" alt="GR" class="r-service-row-icon">
                         {% if metadata.grimmory_url %}
-                        <a href="{{ metadata.grimmory_url }}" target="_blank" rel="noopener noreferrer" class="r-service-row-name">Grimmory</a>
+                        <a href="{{ metadata.grimmory_url }}" target="_blank" rel="noopener noreferrer" class="r-service-row-name">{{ metadata.grimmory_label }}</a>
                         {% else %}
                         <span class="r-service-row-name">Grimmory</span>
                         {% endif %}
                         <button type="button" class="r-service-row-action" onclick="openGrimmoryModal(_rdAbsId, _rdTitle)">Edit</button>
                         <span class="r-service-row-value">
-                            {% if service_states.grimmory is defined %}{{ '%.1f' | format(service_states.grimmory.percentage) }}%{% else %}--{% endif %}
+                            {% set grimmory_state = service_states.get(metadata.grimmory_client) %}
+                            {% if grimmory_state %}{{ '%.1f' | format(grimmory_state.percentage) }}%{% else %}--{% endif %}
                         </span>
                     </div>
                     {% else %}

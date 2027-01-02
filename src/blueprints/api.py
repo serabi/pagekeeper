@@ -17,6 +17,7 @@ from src.blueprints.helpers import (
     serialize_suggestion,
 )
 from src.db.models import Book
+from src.utils.grimmory_labels import grimmory_label
 from src.utils.http import json_error
 
 logger = logging.getLogger(__name__)
@@ -438,13 +439,13 @@ def _get_grimmory_libraries(client_getter, name):
 @api_bp.route("/api/grimmory/libraries", methods=["GET"])
 def get_grimmory_libraries():
     """Return available Grimmory libraries."""
-    return _get_grimmory_libraries(lambda c: c.grimmory_client(), "Grimmory")
+    return _get_grimmory_libraries(lambda c: c.grimmory_client(), grimmory_label("default", settings=True))
 
 
 @api_bp.route("/api/grimmory2/libraries", methods=["GET"])
 def get_grimmory2_libraries():
-    """Return available Grimmory 2 libraries."""
-    return _get_grimmory_libraries(lambda c: c.grimmory_client_2(), "Grimmory 2")
+    """Return libraries on the additional Grimmory server."""
+    return _get_grimmory_libraries(lambda c: c.grimmory_client_2(), grimmory_label("2", settings=True))
 
 
 @api_bp.route("/api/grimmory/search", methods=["GET"])
@@ -459,7 +460,6 @@ def api_grimmory_search():
         return jsonify([])
 
     try:
-        label = current_app.config.get("GRIMMORY_LABEL", "Grimmory")
         results = []
         books = client.search_books(query)
         for b in books or []:
@@ -469,7 +469,7 @@ def api_grimmory_search():
                     "title": b.get("title", ""),
                     "authors": b.get("authors", ""),
                     "fileName": b.get("fileName", ""),
-                    "source": label,
+                    "source": grimmory_label(b.get("_instance_id", "default")),
                 }
             )
         return jsonify(results)

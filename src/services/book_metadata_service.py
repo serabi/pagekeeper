@@ -2,6 +2,7 @@
 
 import logging
 
+from src.utils.grimmory_labels import grimmory_label
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url
 
 logger = logging.getLogger(__name__)
@@ -104,6 +105,8 @@ def build_book_metadata(book, container, database_service, abs_service, grimmory
                     bl_base = get_service_web_url(bl_prefix) or getattr(bl_client, "base_url", "")
                     bl_url = f"{bl_base}/book/{bl_book.get('id')}?tab=view"
                     metadata["grimmory_url"] = bl_url
+                    metadata["grimmory_label"] = grimmory_label(instance_id)
+                    metadata["grimmory_client"] = "grimmory2" if instance_id == "2" else "grimmory"
         except Exception as e:
             logger.debug(
                 "Grimmory lookup failed for ebook_filename=%s, original=%s, client=%s: %s",

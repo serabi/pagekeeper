@@ -13,6 +13,7 @@ from pathlib import Path
 from flask import abort, current_app, request
 
 from src.services import ebook_lookup
+from src.utils.grimmory_labels import grimmory_label
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url  # noqa: F401
 
 logger = logging.getLogger(__name__)
@@ -85,23 +86,9 @@ def get_enabled_grimmory_server_ids():
     return {c.instance_id for c in active}
 
 
-def grimmory_cover_proxy_prefix(server_id):
-    """Return the cover-proxy URL path prefix for a Grimmory instance."""
-    if server_id == "2":
-        return "/api/cover-proxy/grimmory2"
-    return "/api/cover-proxy/grimmory"
-
-
 def any_grimmory_configured():
     """Return True if any Grimmory server is configured."""
     return get_grimmory_client().is_configured()
-
-
-def _grimmory_label(instance_id):
-    """Return the user-facing label for a Grimmory instance."""
-    if instance_id == "2":
-        return os.environ.get("GRIMMORY_2_LABEL", "Grimmory 2")
-    return os.environ.get("GRIMMORY_LABEL", "Grimmory")
 
 
 # --------------- Helper functions ---------------
@@ -239,7 +226,7 @@ def get_searchable_ebooks(search_term):
                         found_filenames.add(fname.lower())
                         found_stems.add(Path(fname).stem.lower())
                         bl_id = book_id
-                        label = _grimmory_label(instance_id)
+                        label = grimmory_label(instance_id)
                         cover_prefix = "grimmory2" if instance_id == "2" else "grimmory"
                         cover = f"/api/cover-proxy/{cover_prefix}/{bl_id}" if bl_id else None
                         results.append(

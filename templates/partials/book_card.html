@@ -1,5 +1,5 @@
 {# Book card macro — extracted from index.html for reuse and readability #}
-{% macro render_book_card(mapping, integrations, grimmory_label='Grimmory') %}
+{% macro render_book_card(mapping, integrations) %}
 {# Calculate sync discrepancy for highlighting #}
 {% set progress_values = [] %}
 {% if mapping.states.abs is defined and mapping.states.abs.percentage is not none %}
@@ -232,26 +232,26 @@ else 0 %}
 
                             {# Grimmory - hide for audio-only #}
                             {% if bt != 'audio-only' and integrations.grimmory %}
-                            {% if mapping.states.grimmory is defined or mapping.grimmory_id %}
+                            {% if mapping.grimmory_state or mapping.grimmory_id %}
                             <a href="{{ mapping.grimmory_url|default('#') }}" target="_blank" rel="noopener noreferrer"
-                                class="service-item" title="Open in {{ grimmory_label }}">
+                                class="service-item" title="Open in {{ mapping.grimmory_label }}">
                                 <img src="/static/grimmory.png" alt="GR" class="service-icon">
-                                <span class="service-name">{{ grimmory_label }}</span>
+                                <span class="service-name">{{ mapping.grimmory_label }}</span>
                                 <span class="service-value">
-                                    {% if mapping.states.grimmory is defined %}
-                                    {{ '%.1f' | format(mapping.states.grimmory.percentage) }}%
+                                    {% if mapping.grimmory_state %}
+                                    {{ '%.1f' | format(mapping.grimmory_state.percentage) }}%
                                     {% else %}
-                                    0.0%
+                                    --
                                     {% endif %}
                                 </span>
                             </a>
                             {% else %}
                             <div class="service-item">
                                 <img src="/static/grimmory.png" alt="GR" class="service-icon grayscale-muted">
-                                <span class="service-name">{{ grimmory_label }}</span>
+                                <span class="service-name">Grimmory</span>
                                 <span class="service-value cursor-pointer color-inherit"
                                     onclick='openGrimmoryModal({{ mapping.id }}, {{ mapping.title|tojson }})'
-                                    title="Link to {{ grimmory_label }}">
+                                    title="Link to Grimmory">
                                     <span class="link-icon">+</span>
                                 </span>
                             </div>

@@ -13,7 +13,6 @@ from markupsafe import Markup
 
 from src.blueprints.helpers import (
     EbookResult,
-    _grimmory_label,
     any_grimmory_configured,
     attempt_hardcover_automatch,
     audiobook_matches_search,
@@ -30,6 +29,7 @@ from src.blueprints.helpers import (
     serialize_suggestion,
 )
 from src.services.book_intake_service import BookIntakeService
+from src.utils.grimmory_labels import grimmory_label
 from src.utils.logging_utils import sanitize_log_data
 from src.utils.path_utils import sanitize_filename
 
@@ -165,7 +165,7 @@ def _source_label(source, source_id=None):
         identity = str(source_id or "")
         parts = identity.split(":")
         instance_id = parts[1] if identity.startswith("grimmory:") and len(parts) > 2 else parts[0]
-        return _grimmory_label(instance_id) or _SOURCE_LABELS["grimmory"]
+        return grimmory_label(instance_id)
     return _SOURCE_LABELS.get(source, (source or "Unknown source").replace("_", " ").title())
 
 

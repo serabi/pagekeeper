@@ -6,6 +6,7 @@ import time
 from flask import current_app, request
 
 from src.api.bookfusion_client import bookfusion_enabled
+from src.utils.grimmory_labels import GRIMMORY_SERVERS, grimmory_enabled, grimmory_label
 
 TEMPLATE_DEFAULTS = {
     "TZ": "America/New_York",
@@ -50,6 +51,8 @@ def _get_val(key, default_val=None):
 
 
 def _get_bool(key):
+    if key in ("GRIMMORY_ENABLED", "GRIMMORY_2_ENABLED"):
+        return grimmory_enabled(key.removesuffix("_ENABLED"))
     if key == "BOOKFUSION_ENABLED":
         return bookfusion_enabled()
     return _get_val(key, "false").lower() in ("true", "1", "yes", "on")
@@ -103,6 +106,8 @@ def inject_global_vars():
         get_val=_get_val,
         get_bool=_get_bool,
         get_header_service_url=_get_header_service_url,
+        grimmory_servers=GRIMMORY_SERVERS,
+        get_grimmory_label=grimmory_label,
         is_active_path=_is_active_path,
         suggestion_count=suggestion_count,
     )

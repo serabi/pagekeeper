@@ -195,7 +195,7 @@ def _reload_integration_clients():
     if container is not None:
         _reload_client_config(lambda: container.grimmory_client(), "Grimmory")
         if hasattr(container, "grimmory_client_2"):
-            _reload_client_config(lambda: container.grimmory_client_2(), "Grimmory 2")
+            _reload_client_config(lambda: container.grimmory_client_2(), "additional Grimmory server")
         _reload_client_config(lambda: container.abs_client(), "Audiobookshelf")
         _reload_client_config(lambda: container.hardcover_client(), "Hardcover")
         if hasattr(container, "kosync_client"):
