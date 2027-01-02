@@ -1,10 +1,11 @@
 (() => {
     const key = 'pagekeeper.theme';
+    const defaultTheme = 'macchiato';
     const root = document.documentElement;
     try {
-        root.dataset.theme = localStorage.getItem(key) || 'mocha';
+        root.dataset.theme = localStorage.getItem(key) || defaultTheme;
     } catch {
-        root.dataset.theme = 'mocha';
+        root.dataset.theme = defaultTheme;
     }
 
     document.addEventListener('DOMContentLoaded', () => {
@@ -12,10 +13,10 @@
         const tint = document.querySelector('meta[name="theme-color"]');
 
         function apply(theme) {
-            root.dataset.theme = theme || 'mocha';
+            root.dataset.theme = theme || defaultTheme;
             if (picker) {
                 picker.value = root.dataset.theme;
-                if (!picker.value) picker.value = root.dataset.theme = 'mocha';
+                if (!picker.value) picker.value = root.dataset.theme = defaultTheme;
             }
             tint.content = getComputedStyle(document.body).backgroundColor;
         }
