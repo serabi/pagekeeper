@@ -814,7 +814,7 @@ html[data-theme="vici"] .shelf-toolbar::after {
 
 html[data-theme="vici"] .shelf-toolbar h2 {
   font: 400 36px/1.1 var(--font-heading);
-  color: #cb3027;
+  color: #be2923;
   text-shadow:
     0 2px #7f1f22,
     0 4px #fff9d4;
