@@ -7,6 +7,7 @@ import time
 from src.db.models import State
 from src.services.mapping_cleanup_service import cleanup_mapping_resources
 from src.services.status_machine import StatusMachine
+from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest, progress_clients_for_book
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +58,6 @@ class ReadingService:
         This is the books.py mark_complete path which pushes progress to all sync clients
         and handles the delete-after-completion flow.
         """
-        from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest
-
         book = self.database_service.get_book_by_ref(book_id)
         if not book:
             return {"success": False, "error": "Book not found"}
@@ -66,7 +65,7 @@ class ReadingService:
         locator = LocatorResult(percentage=1.0)
         update_req = UpdateProgressRequest(locator_result=locator, txt="Book finished", previous_location=None)
 
-        for client_name, client in container.sync_clients().items():
+        for client_name, client in progress_clients_for_book(book, container.sync_clients()):
             if client.is_configured():
                 try:
                     if client_name.lower() == "abs":
@@ -132,12 +131,10 @@ class ReadingService:
 
         # Trigger sync to propagate progress to other linked services
         try:
-            from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest
-
             sync_clients = container.sync_clients()
             locator = LocatorResult(percentage=percentage)
             req = UpdateProgressRequest(locator_result=locator)
-            for client_name, client in sync_clients.items():
+            for client_name, client in progress_clients_for_book(book, sync_clients):
                 if client.is_configured():
                     try:
                         client.update_progress(book, req)

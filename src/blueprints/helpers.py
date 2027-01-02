@@ -358,11 +358,16 @@ def serialize_suggestion(s):
     }
 
 
-def find_grimmory_metadata(book, grimmory_by_filename):
-    """Find best Grimmory metadata entry for a book by filename."""
+def find_grimmory_metadata(book, grimmory_by_filename, source_id=None):
+    """Match the saved file identity first. Legacy records only have filenames."""
     for fn in (book.ebook_filename, book.original_ebook_filename):
         if fn:
             candidates = grimmory_by_filename.get(fn.lower(), [])
+            if isinstance(source_id, str):
+                candidates = [
+                    row for row in candidates
+                    if f"{row.server_id}:{row.remote_book_id}:{row.remote_file_id}" == source_id
+                ]
             match = next((b for b in candidates if b.title), candidates[0] if candidates else None)
             if match:
                 return match
