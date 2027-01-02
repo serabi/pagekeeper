@@ -19,6 +19,10 @@
     var desktopMedia = window.matchMedia('(min-width: 961px)');
     var currentView = 'list';
 
+    function isPartialScan(data) {
+        return data.phase === 'partial';
+    }
+
     function createRescanPoller(handlers) {
         var timer = null;
         var failures = 0;
@@ -32,7 +36,7 @@
                     if (data.running) {
                         handlers.onRunning(data);
                         timer = setTimeout(poll, 1500);
-                    } else if (data.phase === 'complete' || data.phase === 'partial') {
+                    } else if (data.phase === 'complete' || isPartialScan(data)) {
                         handlers.onComplete(data);
                     } else {
                         handlers.onIdle(data);
@@ -84,7 +88,9 @@
             empty.setAttribute('aria-labelledby', 'empty-heading');
             empty.innerHTML = '<h2 id="empty-heading" tabindex="-1">All caught up</h2>' +
                 '<p>Everything detected in your reading sources has been resolved or dismissed.</p>';
-            inbox.appendChild(empty);
+            var history = document.querySelector('.linked-history');
+            if (history) history.before(empty);
+            else inbox.appendChild(empty);
             var heading = empty.querySelector('h2');
             heading.focus();
         }
@@ -96,7 +102,7 @@
         }
 
         function showIdleStatus(data) {
-            var needsAttention = data.phase === 'partial' || data.phase === 'error';
+            var needsAttention = isPartialScan(data) || data.phase === 'error';
             setScanning(false, needsAttention ? data.message : '');
         }
 
@@ -170,14 +176,15 @@
                 });
             })
                 .then(function () {
-                    var list = card.closest('.pairing-list');
+                    var group = card.closest('.pairing-group');
                     card.remove();
+                    if (!group.querySelector('.pairing-card')) group.hidden = true;
                     updatePairingBadges(identities.length);
                     status.textContent = 'Dismissed ' + title + '.';
                     if (recoveryCard) {
                         var recoveryAction = recoveryCard.querySelector('a, button');
                         if (recoveryAction) recoveryAction.focus();
-                    } else if (!list.querySelector('.pairing-card')) {
+                    } else {
                         showCaughtUpState();
                     }
                 })

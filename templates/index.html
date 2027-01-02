@@ -45,36 +45,64 @@
         </aside>
         {% endif %}
 
-        <form class="controls-bar dashboard-controls" method="get" action="{{ url_for('dashboard.index') }}">
-            <div class="control-group">
-                <label for="dashboard-search">Search books</label>
-                <input type="search" id="dashboard-search" name="q" value="{{ dashboard_args.q }}">
-            </div>
-            <div class="control-group">
-                <label for="filter-select">Show</label>
-                <select id="filter-select" name="show">
-                    {% for value, label in dashboard_filters.items() %}
-                    <option value="{{ value }}"{% if value == dashboard_args.show %} selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="control-group">
-                <label for="sort-select">Sort by</label>
-                <select id="sort-select" name="sort">
-                    {% for value, label in dashboard_sorts.items() %}
-                    <option value="{{ value }}"{% if value == dashboard_args.sort %} selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="control-group">
-                <label for="sort-direction">Order</label>
-                <select id="sort-direction" name="direction">
-                    <option value="asc"{% if dashboard_args.direction == 'asc' %} selected{% endif %}>Ascending</option>
-                    <option value="desc"{% if dashboard_args.direction == 'desc' %} selected{% endif %}>Descending</option>
-                </select>
-            </div>
-            <button class="btn btn-secondary" type="submit">Apply</button>
-        </form>
+        <div class="shelf-toolbar">
+            <h2>{{ 'Continue reading' if recent_books else 'Library' }}</h2>
+            <form class="dashboard-controls" method="get" action="{{ url_for('dashboard.index') }}">
+                <label class="visually-hidden" for="dashboard-search">Search books</label>
+                <input type="search" id="dashboard-search" name="q" value="{{ dashboard_args.q }}" placeholder="Search books">
+                <details class="dashboard-filters">
+                    <summary class="btn btn-secondary">Filters</summary>
+                    <div class="filter-options">
+                        <div class="control-group">
+                            <label for="filter-select">Show</label>
+                            <select id="filter-select" name="show">
+                                {% for value, label in dashboard_filters.items() %}
+                                <option value="{{ value }}"{% if value == dashboard_args.show %} selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="control-group">
+                            <label for="sort-select">Sort by</label>
+                            <select id="sort-select" name="sort">
+                                {% for value, label in dashboard_sorts.items() %}
+                                <option value="{{ value }}"{% if value == dashboard_args.sort %} selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="control-group">
+                            <label for="sort-direction">Order</label>
+                            <select id="sort-direction" name="direction">
+                                <option value="asc"{% if dashboard_args.direction == 'asc' %} selected{% endif %}>Ascending</option>
+                                <option value="desc"{% if dashboard_args.direction == 'desc' %} selected{% endif %}>Descending</option>
+                            </select>
+                        </div>
+                        <button class="btn btn-secondary" type="submit">Apply</button>
+                        <a href="{{ url_for('dashboard.index') }}">Reset</a>
+                    </div>
+                </details>
+            </form>
+        </div>
+
+        {% if recent_books %}
+        <div class="continue-shelf">
+            {% for book in recent_books %}
+            <a class="continue-book" href="/reading/book/{{ book.id }}?from=dashboard" data-recent-id="{{ book.id }}">
+                <div class="continue-cover">
+                    {% if book.cover_url %}
+                    <img src="{{ book.cover_url }}" alt="" onerror="this.hidden=true">
+                    {% endif %}
+                    <span class="cover-fallback" aria-hidden="true">{{ book.title }}</span>
+                </div>
+                <strong class="book-title">{{ book.title }}</strong>
+                <span class="book-author">{{ book.abs_author or book.calibre_filename or book.ebook_filename or '—' }}</span>
+                <span class="book-progress">
+                    <span class="progress-bar"><span class="progress-bar-fill" style="width: {{ book.unified_progress }}%"></span></span>
+                    <span class="progress-percent">{{ '%.0f' | format(book.unified_progress) }}%</span>
+                </span>
+            </a>
+            {% endfor %}
+        </div>
+        {% endif %}
 
         {% set processing_books = mappings|selectattr('status', 'in', ['pending', 'processing', 'failed_retry_later', 'failed_permanent', 'transcription_cancelled'])|list %}
         {% if processing_books %}
@@ -114,8 +142,8 @@
         {% set shelf_books = mappings|rejectattr('status', 'in', ['pending', 'processing', 'failed_retry_later', 'failed_permanent', 'transcription_cancelled'])|list %}
         {% if shelf_books %}
         <section class="book-section" aria-labelledby="dashboard-shelf-heading">
-            <div class="section-header">
-                <h2 id="dashboard-shelf-heading">{{ dashboard_filters[dashboard_args.show] }}</h2>
+            <div class="{{ 'section-header' if recent_books or dashboard_args.show != 'all' or dashboard_args.q else 'visually-hidden' }}">
+                <h2 id="dashboard-shelf-heading">{{ 'Search results' if dashboard_args.q else 'Library' if dashboard_args.show == 'all' else dashboard_filters[dashboard_args.show] }}</h2>
             </div>
             <div class="book-grid" id="all-books-grid">
                 {% for mapping in shelf_books %}

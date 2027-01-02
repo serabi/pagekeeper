@@ -63,6 +63,15 @@ def index():
     books, total_books, page = database_service.get_dashboard_page(
         page=page, page_size=page_size, search=search, filter_name=filter_name, sort=sort, direction=direction,
     )
+    show_recent = page == 1 and filter_name == "all" and not search
+    library_size = len(books)
+    if show_recent and total_books > page_size:
+        recent, _, _ = database_service.get_dashboard_page(
+            page=1, page_size=5, search="", filter_name="currently_reading", sort="last_sync", direction="desc",
+        )
+        page_ids = {book.id for book in books}
+        books = books + [book for book in recent if book.id not in page_ids]
+
     book_ids = [book.id for book in books]
     filenames = {name for book in books for name in (book.ebook_filename, book.original_ebook_filename) if name}
 
@@ -157,6 +166,7 @@ def index():
     jobs_by_book = database_service.get_latest_jobs_bulk(job_status_book_ids)
 
     mappings = []
+    recent_books = []
     source_metadata_updates = []
 
     for book in books:
@@ -368,6 +378,8 @@ def index():
         mapping["placeholder_logo"] = covers["placeholder_logo"]
 
         mappings.append(mapping)
+        if show_recent and book.status == "active" and 0 < ReadingService.max_progress(state_by_client.values()) < 1:
+            recent_books.append(mapping)
 
     for book_id, expected, changes in source_metadata_updates:
         database_service.update_source_metadata(book_id, expected=expected, changes=changes)
@@ -395,33 +407,19 @@ def index():
         except Exception:
             pass
 
-    # Compact preview only; the Pairings page owns the resolution workflow.
+    recent_books.sort(key=lambda item: item["latest_activity_at"] or 0, reverse=True)
+
     detected_books = []
-    try:
-        active_detected = database_service.get_active_detected_books(limit=3)
-        for d in active_detected:
-            detected_books.append(
-                {
-                    "id": d.id,
-                    "source": d.source,
-                    "source_id": d.source_id,
-                    "title": d.title,
-                    "author": d.author,
-                    "cover_url": d.cover_url,
-                    "progress_percentage": d.progress_percentage,
-                    "first_detected_at": d.first_detected_at.isoformat() if d.first_detected_at else None,
-                    "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else None,
-                    "matches": d.matches,
-                    "device": d.device,
-                    "ebook_filename": d.ebook_filename,
-                }
-            )
-    except Exception:
-        pass
+    if show_recent and not total_books:
+        try:
+            detected_books = list(database_service.get_active_detected_books(limit=3))
+        except Exception:
+            logger.warning("Could not load untracked books", exc_info=True)
 
     return render_template(
         "index.html",
-        mappings=mappings,
+        mappings=mappings[:library_size],
+        recent_books=recent_books[:5],
         integrations=integrations,
         dashboard_filters=filters,
         dashboard_sorts=sorts,
