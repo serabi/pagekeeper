@@ -1,48 +1,169 @@
-/* PageKeeper Design System - Color Tokens & Variables */
 :root {
-  /* Primary palette (from PageKeeper design system) */
-  --color-primary: #0D9488;
-  --color-primary-hover: #14B8A6;
-  --color-primary-light: rgba(20, 184, 166, 0.15);
-  --color-primary-border: rgba(20, 184, 166, 0.3);
-  --color-primary-glow: rgba(20, 184, 166, 0.4);
-  --color-primary-strong: #0f5f5a;
+  color-scheme: dark;
+  --color-bg: #1e1e2e;
+  --color-bg-raised: #181825;
+  --color-bg-input: #313244;
+  --color-border: #45475a;
+  --color-text: #cdd6f4;
+  --color-text-muted: #bac2de;
+  --color-primary: #cba6f7;
+  --color-success: #94e2d5;
+  --color-on-primary: #11111b;
+}
 
-  /* Gradient */
-  --gradient-primary: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
-  --gradient-primary-hover: linear-gradient(135deg, #0F766E 0%, #134E4A 100%);
+html[data-theme="macchiato"] {
+  color-scheme: dark;
+  --color-bg: #24273a;
+  --color-bg-raised: #1e2030;
+  --color-bg-input: #363a4f;
+  --color-border: #494d64;
+  --color-text: #cad3f5;
+  --color-text-muted: #b8c0e0;
+  --color-primary: #c6a0f6;
+  --color-success: #8bd5ca;
+  --color-on-primary: #181926;
+}
 
-  /* Semantic colors */
-  --color-success: #0D9488;
-  --color-success-light: rgba(13, 148, 136, 0.2);
-  --color-success-border: rgba(13, 148, 136, 0.3);
-  --color-error: #F97066;
-  --color-error-light: rgba(249, 112, 102, 0.15);
-  --color-error-border: rgba(249, 112, 102, 0.3);
-  --color-warning: #F59E0B;
-  --color-warning-light: rgba(245, 158, 11, 0.15);
-  --color-warning-border: rgba(245, 158, 11, 0.3);
-  --color-info: #38BDF8;
-  --color-info-light: rgba(56, 189, 248, 0.2);
-  --color-info-border: rgba(56, 189, 248, 0.3);
+html[data-theme="frappe"] {
+  color-scheme: dark;
+  --color-bg: #303446;
+  --color-bg-raised: #292c3c;
+  --color-bg-input: #414559;
+  --color-border: #51576d;
+  --color-text: #c6d0f5;
+  --color-text-muted: #b5bfe2;
+  --color-primary: #ca9ee6;
+  --color-success: #81c8be;
+  --color-on-primary: #232634;
+}
 
-  /* Surfaces */
-  --color-bg: #211E31;
-  --color-bg-raised: #2A2640;
-  --color-bg-input: #352F50;
-  --color-bg-nav: rgba(33, 30, 49, 0.98);
-  --color-bg-nav-end: rgba(33, 30, 49, 0.95);
+html[data-theme="latte"] {
+  color-scheme: light;
+  --color-bg: #eff1f5;
+  --color-bg-raised: #e6e9ef;
+  --color-bg-input: #ccd0da;
+  --color-border: #bcc0cc;
+  --color-text: #4c4f69;
+  --color-text-muted: #5c5f77;
+  --color-primary: #8839ef;
+  --color-success: #179299;
+  --color-on-primary: #ffffff;
+}
 
-  /* Text */
-  --color-text: #F5F3FF;
-  --color-text-muted: #A5A0C0;
-  --color-text-faint: rgba(165, 160, 192, 0.6);
+html[data-theme="lilac-dusk-light"] {
+  color-scheme: light;
+  --color-bg: hsl(273.3 100% 98.2%);
+  --color-bg-raised: hsl(275 100% 97.6%);
+  --color-bg-input: hsl(271.4 100% 95.9%);
+  --color-border: hsl(272.3 12.1% 79%);
+  --color-text: hsl(276.9 24.1% 21.2%);
+  --color-text-muted: color-mix(in srgb, var(--color-text) 80%, var(--color-bg));
+  --color-primary: hsl(280.4 56.6% 37.1%);
+  --color-success: var(--color-primary);
+  --color-on-primary: hsl(273.3 100% 98.2%);
+  --color-primary-light: hsl(267.8 100% 92%);
+  --glow-left: #b694ff;
+  --glow-middle: #d8b5ff;
+  --glow-right: #ffbadf;
+}
 
-  /* Borders & surfaces */
-  --color-border: #3D3660;
-  --color-border-light: rgba(61, 54, 96, 0.5);
-  --color-surface: rgba(221, 214, 254, 0.05);
-  --color-surface-hover: rgba(221, 214, 254, 0.1);
+html[data-theme="lilac-dusk-dark"] {
+  color-scheme: dark;
+  --color-bg: hsl(244.8 36.2% 13.5%);
+  --color-bg-raised: hsl(252 37.5% 15.7%);
+  --color-bg-input: hsl(255.9 37% 18%);
+  --color-border: hsl(248.2 12.5% 34.5%);
+  --color-text: hsl(274.3 100% 97.3%);
+  --color-text-muted: color-mix(in srgb, var(--color-text) 80%, var(--color-bg));
+  --color-primary: hsl(268.1 100% 84.1%);
+  --color-success: var(--color-primary);
+  --color-on-primary: hsl(244.8 36.2% 13.5%);
+  --color-primary-light: hsl(269.5 36.3% 35.1%);
+  --glow-left: #46357f;
+  --glow-middle: #673b86;
+  --glow-right: #853e72;
+}
+
+html[data-theme="raspberry-sunrise-light"] {
+  color-scheme: light;
+  --color-bg: hsl(353.3 100% 98.2%);
+  --color-bg-raised: hsl(5 100% 97.6%);
+  --color-bg-input: hsl(14.4 100% 95.1%);
+  --color-border: hsl(337.5 14.8% 78.8%);
+  --color-text: hsl(325.7 33.3% 20.6%);
+  --color-text-muted: color-mix(in srgb, var(--color-text) 80%, var(--color-bg));
+  --color-primary: hsl(335.4 68.5% 39.8%);
+  --color-success: var(--color-primary);
+  --color-on-primary: hsl(353.3 100% 98.2%);
+  --color-primary-light: hsl(333.6 100% 88.4%);
+  --glow-left: #ff82ab;
+  --glow-middle: #ffbe96;
+  --glow-right: #e4bcff;
+}
+
+html[data-theme="raspberry-sunrise-dark"] {
+  color-scheme: dark;
+  --color-bg: hsl(291 34.5% 11.4%);
+  --color-bg-raised: hsl(307.8 33.3% 13.5%);
+  --color-bg-input: hsl(318.6 35.8% 15.9%);
+  --color-border: hsl(300 9.6% 32.5%);
+  --color-text: hsl(336.9 100% 97.5%);
+  --color-text-muted: color-mix(in srgb, var(--color-text) 80%, var(--color-bg));
+  --color-primary: hsl(339.4 100% 80%);
+  --color-success: var(--color-primary);
+  --color-on-primary: hsl(291 34.5% 11.4%);
+  --color-primary-light: hsl(328.5 53.9% 29.8%);
+  --glow-left: #8d255c;
+  --glow-middle: #8e3c50;
+  --glow-right: #51336d;
+}
+
+html[data-theme="vici"] {
+  color-scheme: dark;
+  --color-bg: #17132b;
+  --color-bg-raised: #2b2444;
+  --color-bg-input: #31274b;
+  --color-border: #524669;
+  --color-text: #fff2d3;
+  --color-text-muted: #ded3f3;
+  --color-primary: #ffbe46;
+  --color-success: #86ffcb;
+  --color-on-primary: #17132b;
+  --font-heading: Titan, sans-serif;
+  --radius: 5px;
+  --radius-lg: 8px;
+}
+
+html:is([data-theme="latte"], [data-theme$="-light"]) {
+  --color-error: #ad2545;
+  --color-warning: #914500;
+  --color-info: #2059a5;
+  --color-success: #08746d;
+}
+
+:root {
+  --color-bg-nav: var(--color-bg-raised);
+  --color-bg-nav-end: var(--color-bg-raised);
+  --color-primary-hover: color-mix(in srgb, var(--color-primary) 82%, var(--color-text));
+  --gradient-primary: linear-gradient(var(--color-primary), var(--color-primary));
+  --color-error: #f38ba8;
+  --color-warning: #fab387;
+  --color-info: #89b4fa;
+  --color-primary-light: color-mix(in srgb, var(--color-primary) 15%, transparent);
+  --color-primary-border: color-mix(in srgb, var(--color-primary) 32%, transparent);
+  --color-primary-glow: color-mix(in srgb, var(--color-primary) 24%, transparent);
+  --color-text-faint: color-mix(in srgb, var(--color-text) 65%, transparent);
+  --color-border-light: color-mix(in srgb, var(--color-border) 70%, transparent);
+  --color-surface: color-mix(in srgb, var(--color-text) 5%, transparent);
+  --color-surface-hover: color-mix(in srgb, var(--color-text) 10%, transparent);
+  --color-error-light: color-mix(in srgb, var(--color-error) 15%, transparent);
+  --color-error-border: color-mix(in srgb, var(--color-error) 32%, transparent);
+  --color-warning-light: color-mix(in srgb, var(--color-warning) 15%, transparent);
+  --color-warning-border: color-mix(in srgb, var(--color-warning) 32%, transparent);
+  --color-info-light: color-mix(in srgb, var(--color-info) 15%, transparent);
+  --color-info-border: color-mix(in srgb, var(--color-info) 32%, transparent);
+  --color-success-light: color-mix(in srgb, var(--color-success) 15%, transparent);
+  --color-success-border: color-mix(in srgb, var(--color-success) 32%, transparent);
 
   /* Service-specific accent colors */
   --color-abs: #7C3AED;
@@ -60,13 +181,13 @@
   --color-confidence-medium-bg: rgba(245, 158, 11, 0.14);
 
   /* Status colors */
-  --color-status-active: #0D9488;
-  --color-status-pending: #F59E0B;
-  --color-status-processing: #38BDF8;
-  --color-status-failed: #F97066;
-  --color-status-paused: #94A3B8;
-  --color-status-dnf: #F97066;
-  --color-status-forging: #C084FC;
+  --color-status-active: var(--color-success);
+  --color-status-pending: var(--color-warning);
+  --color-status-processing: var(--color-info);
+  --color-status-failed: var(--color-error);
+  --color-status-paused: var(--color-text-muted);
+  --color-status-dnf: var(--color-error);
+  --color-status-forging: var(--color-primary);
 
   /* Typography */
   --font-heading: "Outfit", -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
