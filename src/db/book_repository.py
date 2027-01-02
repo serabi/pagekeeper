@@ -7,6 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
 from .base_repository import BaseRepository
+from .bookfusion_repository import remove_progress_links
 from .kosync_repository import KoSyncRepository
 from .models import (
     Book,
@@ -358,15 +359,17 @@ class BookRepository(BaseRepository):
 
                 canonical_book_id = book.id
                 previous_abs_id = book.abs_id
-                incoming_clients = {
-                    r[0] for r in session.query(State.client_name).filter(State.book_id == canonical_book_id).all()
-                }
                 target_book = session.query(Book).filter(Book.abs_id == new_abs_id).first()
                 target_book_id = target_book.id if target_book else None
                 if book.calibre_source_id or (target_book and target_book.calibre_source_id):
                     return None
+                if previous_abs_id != new_abs_id:
+                    remove_progress_links(session, [canonical_book_id, target_book_id])
 
                 if target_book and target_book_id != canonical_book_id:
+                    incoming_clients = {
+                        r[0] for r in session.query(State.client_name).filter(State.book_id == canonical_book_id).all()
+                    }
                     for attr in _BOOK_MERGE_METADATA_ATTRS:
                         value = getattr(target_book, attr)
                         if preserve_source and getattr(book, attr) is not None:

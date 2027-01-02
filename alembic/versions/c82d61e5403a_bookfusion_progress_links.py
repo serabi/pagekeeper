@@ -24,6 +24,6 @@ def upgrade():
 
 
 def downgrade():
-    op.execute("DELETE FROM states WHERE client_name = 'bookfusion'")
+    op.execute("DELETE FROM states WHERE client_name IN ('bookfusion', 'bookfusion_local')")
     op.execute("DELETE FROM settings WHERE key = 'BOOKFUSION_ACCESS_TOKEN'")
     op.drop_table("bookfusion_progress_links")

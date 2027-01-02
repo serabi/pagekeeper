@@ -10,6 +10,25 @@ from .base_repository import BaseRepository
 from .models import Book, BookfusionBook, BookfusionHighlight, BookFusionProgressLink, State
 
 logger = logging.getLogger(__name__)
+PROGRESS_STATES = ("bookfusion", "bookfusion_local")
+
+
+def remove_progress_links(session, book_ids=None, *, keep_percentage=False):
+    """Detach reader accounts without treating a saved percentage as a live position."""
+    links = session.query(BookFusionProgressLink)
+    states = session.query(State).filter(State.client_name.in_(PROGRESS_STATES))
+    if book_ids is not None:
+        links = links.filter(BookFusionProgressLink.book_id.in_(book_ids))
+        states = states.filter(State.book_id.in_(book_ids))
+    if keep_percentage:
+        ebooks = session.query(Book.id).filter(Book.sync_mode == "ebook_only")
+        states.filter(State.client_name == "bookfusion", State.book_id.in_(ebooks)).update(
+            {"client_name": "bookfusion_local", "cfi": None, "xpath": None, "timestamp": None},
+            synchronize_session=False,
+        )
+        states = states.filter(State.client_name == "bookfusion")
+    states.delete(synchronize_session=False)
+    links.delete(synchronize_session=False)
 
 
 def _alternate_book_id(book_id: str) -> str:
@@ -50,12 +69,11 @@ class BookFusionRepository(BaseRepository):
         )
         with self.get_session() as session:
             session.add(link)
-            session.query(State).filter_by(book_id=book.id, client_name="bookfusion").delete()
+            session.query(State).filter(State.book_id == book.id, State.client_name.in_(PROGRESS_STATES)).delete()
 
     def unlink_bookfusion_progress(self, book_id):
         with self.get_session() as session:
-            session.query(BookFusionProgressLink).filter_by(book_id=book_id).delete()
-            session.query(State).filter_by(book_id=book_id, client_name="bookfusion").delete()
+            remove_progress_links(session, [book_id], keep_percentage=True)
 
     # ── BookFusion Highlights ──
 
