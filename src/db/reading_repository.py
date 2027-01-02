@@ -7,7 +7,7 @@ from sqlalchemy import case, delete, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .base_repository import BaseRepository
-from .models import Book, ReadingGoal, ReadingJournal, State
+from .models import Book, BookFusionProgressLink, ReadingGoal, ReadingJournal, State
 
 VALID_JOURNAL_EVENTS = {"started", "progress", "finished", "paused", "dnf", "resumed", "note", "highlight"}
 BOOKFUSION_ENTRY_SPLIT = "\n\u2014 "
@@ -44,6 +44,7 @@ class ReadingRepository(BaseRepository):
     def reset_book_reading_progress(self, book_id, zero_states=(), *, reprocess=False):
         with self.get_session() as session:
             cleared = session.execute(delete(State).where(State.book_id == book_id)).rowcount
+            session.execute(delete(BookFusionProgressLink).where(BookFusionProgressLink.book_id == book_id))
             session.add_all(zero_states)
             session.execute(
                 update(Book).where(Book.id == book_id).values(

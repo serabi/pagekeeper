@@ -8,6 +8,7 @@ from pathlib import Path
 
 from flask import Blueprint, render_template, request
 
+from src.api.bookfusion_reader import BookFusionReader
 from src.blueprints.helpers import (
     find_grimmory_metadata,
     get_abs_service,
@@ -126,15 +127,18 @@ def index():
 
     # BookFusion integration status
     bf_client = container.bookfusion_client()
-    integrations["bookfusion"] = bf_client.is_configured()
+    integrations["bookfusion"] = bf_client.is_configured() or BookFusionReader.is_configured()
 
     # Bulk-fetch BookFusion link data (avoid N+1)
     # Always load persisted state so books show links/highlights even when BF client is unconfigured
     bf_linked_ids = set()
+    bf_progress_ids = set()
     bf_highlight_counts = {}
     try:
         bf_linked_ids = database_service.get_bookfusion_linked_book_ids(book_ids)
         bf_highlight_counts = database_service.get_bookfusion_highlight_counts_by_book_id(book_ids)
+        if BookFusionReader.has_account():
+            bf_progress_ids = database_service.get_bookfusion_progress_book_ids(book_ids)
     except Exception as e:
         logger.warning(f"Could not fetch BookFusion link data: {e}")
 
@@ -332,7 +336,8 @@ def index():
 
         # BookFusion link data
         is_bf_linked = (book.id in bf_linked_ids) or (book.abs_id or "").startswith("bf-")
-        mapping["bookfusion_linked"] = is_bf_linked
+        mapping["bookfusion_progress_linked"] = book.id in bf_progress_ids
+        mapping["bookfusion_linked"] = is_bf_linked or mapping["bookfusion_progress_linked"]
         mapping["bookfusion_highlight_count"] = bf_highlight_counts.get(book.id, 0)
 
         mapping["unified_progress"] = min(max_progress, 100.0)

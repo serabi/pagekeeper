@@ -783,3 +783,18 @@ input:checked + .slider::before {
     padding: 12px 14px;
   }
 }
+
+#bf-progress-account [hidden] {
+  display: none;
+}
+
+#bf-device {
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+#bf-device-code {
+  letter-spacing: 0.1em;
+  user-select: all;
+}

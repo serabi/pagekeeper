@@ -2,6 +2,7 @@
   "/api/abs/libraries",
   "/api/book/",
   "/api/bookfusion/add-to-dashboard",
+  "/api/bookfusion/progress/",
   "/api/bookfusion/send",
   "/api/bookfusion/sync-highlights",
   "/api/cancel-transcription/",

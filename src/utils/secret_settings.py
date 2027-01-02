@@ -14,6 +14,7 @@ SECRET_SETTING_KEYS = frozenset(
         "KOSYNC_KEY",
         "KOSYNC_SERVER_KEY",
         "HARDCOVER_TOKEN",
+        "BOOKFUSION_ACCESS_TOKEN",
         "BOOKFUSION_API_KEY",
         "BOOKFUSION_UPLOAD_API_KEY",
     }

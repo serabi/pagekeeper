@@ -142,6 +142,7 @@ class Book(Base):
         cascade="all, delete-orphan",
         foreign_keys="BookAlignment.book_id",
     )
+    bookfusion_progress = relationship("BookFusionProgressLink", uselist=False, cascade="all, delete-orphan")
     reading_journals = relationship(
         "ReadingJournal", back_populates="book", cascade="all, delete-orphan", foreign_keys="ReadingJournal.book_id"
     )
@@ -678,6 +679,23 @@ class BookAlignment(Base):
         self.book_id = book_id
         self.alignment_map_json = alignment_map_json
         self.source = source
+
+
+class BookFusionProgressLink(Base):
+    """A reader-library ID, valid only while the selected audio and EPUB remain paired."""
+
+    __tablename__ = "bookfusion_progress_links"
+
+    book_id = Column(Integer, ForeignKey("books.id", ondelete="CASCADE"), primary_key=True)
+    user_book_id = Column(String(255), nullable=False, unique=True)
+    last_error = Column(String(500))
+    title = Column(String(500), nullable=False)
+    abs_id = Column(String(255), nullable=False)
+    ebook_filename = Column(String(500), nullable=False)
+    ebook_sha256 = Column(String(64), nullable=False)
+
+    def matches(self, book):
+        return self.book_id == book.id and self.abs_id == book.abs_id and self.ebook_filename == book.ebook_filename
 
 
 class BookfusionHighlight(Base):

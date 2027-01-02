@@ -320,7 +320,7 @@ class ABSClient:
             pass
         return None
 
-    def get_progress(self, item_id):
+    def get_progress(self, item_id, *, verify_unstarted=False):
         if not item_id or not self.is_configured():
             return None
         self._update_session_headers()
@@ -329,6 +329,11 @@ class ABSClient:
             r = self.session.get(url, timeout=self.timeout)
             if r.status_code == 200:
                 return r.json()
+            if r.status_code == 404 and verify_unstarted:
+                # A missing progress row is normal on the first handoff. Verify the item still exists.
+                item = self.get_item_details(item_id)
+                if item and item.get("id") == item_id:
+                    return {"currentTime": 0}
         except Exception:
             logger.exception(f"Error fetching ABS progress for item {item_id}")
             pass

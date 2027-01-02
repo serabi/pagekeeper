@@ -519,7 +519,7 @@
                 <div class="tab-panel" id="panel-bookfusion" role="tabpanel" aria-labelledby="tab-bookfusion" aria-hidden="true" hidden>
                     <div class="panel-header">
                         <h2>BookFusion</h2>
-                        <p>Upload books from your library and sync highlights back to your reading journal.</p>
+                        <p>Sync reading positions with Audiobookshelf, upload EPUBs, and import highlights into your journal.</p>
                     </div>
 
                     {% set bookfusion_enabled = get_bool('BOOKFUSION_ENABLED') %}
@@ -536,6 +536,24 @@
                             </div>
                         </div>
                         <div id="bookfusion_body" class="sub-section-body {% if not bookfusion_enabled %}collapsed{% endif %}">
+                            <div class="form-group full-width" id="bf-progress-account">
+                                <label>Reading progress (experimental)</label>
+                                <div class="help-text">Connect through BookFusion’s KOReader device sign-in. Then link the same EPUB on each audiobook’s Overview tab.</div>
+                                {% if bookfusion_enabled %}
+                                <div class="input-row input-row-compact">
+                                    <button type="button" class="btn btn-sm" id="bf-connect" {% if get_val('BOOKFUSION_ACCESS_TOKEN') %}hidden{% endif %}>Connect BookFusion</button>
+                                    <button type="button" class="btn btn-sm" id="bf-disconnect" {% if not get_val('BOOKFUSION_ACCESS_TOKEN') %}hidden{% endif %}>Disconnect progress</button>
+                                </div>
+                                <div id="bf-device" hidden>
+                                    Enter <strong id="bf-device-code"></strong> at
+                                    <a href="https://www.bookfusion.com/device" target="_blank" rel="noopener noreferrer">BookFusion</a> and keep this tab open.
+                                </div>
+                                <div class="help-text" role="status" id="bf-account-status">{% if get_val('BOOKFUSION_ACCESS_TOKEN') %}Connected. Progress sync only runs for books you link.{% endif %}</div>
+                                {% else %}
+                                <div class="help-text">Save Settings to enable the connection.</div>
+                                {% endif %}
+                            </div>
+                            <div class="section-divider"></div>
                             <div class="form-group full-width">
                                 <label>Highlights API Key</label>
                                 <div class="input-row input-row-compact">
@@ -860,6 +878,7 @@
     </script>
     <script src="/static/js/confirm-modal.js"></script>
     <script src="/static/js/settings.js"></script>
+    <script src="/static/js/bookfusion-progress.js"></script>
 </body>
 
 </html>

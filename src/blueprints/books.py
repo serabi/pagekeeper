@@ -5,6 +5,7 @@ import threading
 
 from flask import Blueprint, flash, jsonify, redirect, request, url_for
 
+from src.api.bookfusion_reader import BookFusionReader
 from src.blueprints.helpers import (
     cleanup_mapping_resources,
     dashboard_origin_allowed,
@@ -105,6 +106,8 @@ def realign_book(book_ref):
 
 @books_bp.route("/api/sync-now/<book_ref>", methods=["POST"])
 def sync_now(book_ref):
+    if not dashboard_origin_allowed():
+        return jsonify(success=False, error="Cross-site request denied."), 403
     manager = get_manager()
     book = get_book_or_404(book_ref)
 
@@ -112,9 +115,17 @@ def sync_now(book_ref):
         container = get_container()
         _get_reading_service().mark_complete_with_sync(book.id, container)
         return jsonify({"success": True, "reload": True})
-    else:
-        threading.Thread(target=manager.sync_cycle, kwargs={"target_book_id": book.id}, daemon=True).start()
-        return jsonify({"success": True})
+    if (
+        book.status in ("active", "not_started")
+        and BookFusionReader.is_configured()
+        and get_database_service().get_bookfusion_progress_link(book.id)
+    ):
+        # The reader is switching formats now. Wait for the handoff before reloading the positions.
+        if not manager.sync_cycle(target_book_id=book.id):
+            return jsonify(success=False, error="Could not start sync. Try again in a moment."), 503
+        return jsonify(success=True, reload=True)
+    threading.Thread(target=manager.sync_cycle, kwargs={"target_book_id": book.id}, daemon=True).start()
+    return jsonify({"success": True})
 
 
 @books_bp.route("/api/mark-complete/<book_ref>", methods=["POST"])
