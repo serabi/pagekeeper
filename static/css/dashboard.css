@@ -66,8 +66,35 @@
 .continue-shelf,
 #all-books-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 28px 20px;
+}
+
+/* Keep one desktop row, matching the Library's 150px tracks and 20px gaps. */
+@media (width > 1160px) {
+  .continue-shelf {
+    container-type: inline-size;
+  }
+
+  @container (width < 1000px) {
+    .continue-book:nth-child(n + 6) { display: none; }
+  }
+
+  @container (width < 1170px) {
+    .continue-book:nth-child(n + 7) { display: none; }
+  }
+
+  @container (width < 1340px) {
+    .continue-book:nth-child(n + 8) { display: none; }
+  }
+
+  @container (width < 1510px) {
+    .continue-book:nth-child(n + 9) { display: none; }
+  }
+
+  @container (width < 1680px) {
+    .continue-book:nth-child(n + 10) { display: none; }
+  }
 }
 
 .continue-book {
@@ -173,10 +200,6 @@
 }
 
 @media (max-width: 1160px) {
-  #all-books-grid {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  }
-
   .continue-shelf {
     grid-template-columns: none;
     grid-auto-flow: column;
