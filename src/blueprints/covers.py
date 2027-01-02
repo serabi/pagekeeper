@@ -1,12 +1,19 @@
-"""Covers blueprint — /covers/<filename> and /api/cover-proxy/grimmory/."""
+"""Serve local covers and proxy configured library images."""
 
+import io
 import logging
 
 import requests
 from flask import Blueprint, Response, send_from_directory
+from itsdangerous import BadSignature
+from PIL import Image
 
+from src.api.calibre import CalibreError
 from src.blueprints.helpers import get_container, get_covers_dir, get_database_service
+from src.blueprints.settings_bp import dashboard_admin_allowed
+from src.services.calibre_library import CalibreLibrary
 from src.utils.path_utils import is_safe_path_within
+from src.utils.runtime_config import get_bool
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +55,27 @@ def serve_cover(filename):
             logger.debug(f"Lazy cover extraction failed: {e}")
 
     return "Cover not found", 404
+
+
+@covers_bp.get("/api/cover-proxy/calibre/<token>")
+def proxy_calibre_cover(token):
+    if not dashboard_admin_allowed():
+        return "", 403
+    if not get_bool("CALIBRE_ENABLED"):
+        return "", 404
+    try:
+        data = CalibreLibrary().thumbnail(token)
+        with Image.open(io.BytesIO(data), formats=["JPEG"]) as image:
+            if max(image.size) > 1024:
+                raise ValueError("Oversized thumbnail")
+            image.thumbnail((138, 204))
+            output = io.BytesIO()
+            image.convert("RGB").save(output, "JPEG", quality=85)
+    except BadSignature:
+        return "", 404
+    except (CalibreError, OSError, ValueError, Image.DecompressionBombError):
+        return "", 204, {"Cache-Control": "no-store"}
+    return Response(output.getvalue(), mimetype="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
 
 
 @covers_bp.route("/api/cover-proxy/grimmory/<int:book_id>")

@@ -101,6 +101,8 @@ class Book(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     abs_id = Column(String(255), unique=True, nullable=True, index=True)
     title = Column(String(500))
+    calibre_source_id = Column(String(160), nullable=True, unique=True, index=True)
+    calibre_filename = Column(String(500), nullable=True)
     ebook_filename = Column(String(500), index=True)
     original_ebook_filename = Column(String(500))
     kosync_doc_id = Column(String(255), index=True)
@@ -142,6 +144,7 @@ class Book(Base):
         cascade="all, delete-orphan",
         foreign_keys="BookAlignment.book_id",
     )
+    bookfusion_progress = relationship("BookFusionProgressLink", uselist=False, cascade="all, delete-orphan")
     reading_journals = relationship(
         "ReadingJournal", back_populates="book", cascade="all, delete-orphan", foreign_keys="ReadingJournal.book_id"
     )
@@ -678,6 +681,36 @@ class BookAlignment(Base):
         self.book_id = book_id
         self.alignment_map_json = alignment_map_json
         self.source = source
+
+
+class BookFusionProgressLink(Base):
+    """A confirmed reader edition. A null audio ID authorizes local tracking only."""
+
+    __tablename__ = "bookfusion_progress_links"
+
+    book_id = Column(Integer, ForeignKey("books.id", ondelete="CASCADE"), primary_key=True)
+    user_book_id = Column(String(255), nullable=False, unique=True)
+    last_error = Column(String(500))
+    title = Column(String(500), nullable=False)
+    abs_id = Column(String(255), nullable=True)
+    ebook_filename = Column(String(500), nullable=False)
+    ebook_sha256 = Column(String(64), nullable=False)
+
+    @staticmethod
+    def can_link(book):
+        if not book or not (book.ebook_filename or "").lower().endswith(".epub"):
+            return False
+        return book.sync_mode == "ebook_only" or (
+            book.sync_mode == "audiobook" and bool(book.abs_id) and not book.abs_id.startswith("bf-")
+        )
+
+    def matches(self, book):
+        return (
+            self.can_link(book)
+            and self.book_id == book.id
+            and self.abs_id == (None if book.sync_mode == "ebook_only" else book.abs_id)
+            and self.ebook_filename == book.ebook_filename
+        )
 
 
 class BookfusionHighlight(Base):

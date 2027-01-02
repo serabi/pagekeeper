@@ -652,7 +652,8 @@ class GrimmoryClient:
         if not allow_refresh:
             return
         if not self._book_identity_cache or time.time() - self._cache_timestamp > max_age:
-            self._refresh_book_cache()
+            return self._refresh_book_cache()
+        return True
 
     def has_cached_filename(self, filename):
         return Path(filename).name.lower() in self._book_case_insensitive_filenames
@@ -730,9 +731,11 @@ class GrimmoryClient:
         self._ensure_fresh_cache(max_age=PROGRESS_MAX_AGE)
         return list(self._book_identity_cache.values())
 
-    def search_books(self, search_term):
+    def search_books(self, search_term, *, refresh=False, require_available=False):
         """Search books by title, author, or filename. Returns list of matching books."""
-        self._ensure_fresh_cache()
+        available = self._refresh_book_cache() if refresh else self._ensure_fresh_cache()
+        if require_available and not available:
+            raise ConnectionError("Could not refresh the Grimmory library.")
 
         if not search_term:
             return list(self._book_identity_cache.values())
@@ -760,7 +763,7 @@ class GrimmoryClient:
 
         return results
 
-    def download_book(self, book_id, file_id=None):
+    def download_book(self, book_id, file_id=None, *, verify_primary=False, max_bytes=None):
         """Download a primary book file or an exact selected alternative."""
         token = self._get_fresh_token()
         if not token:
@@ -784,21 +787,47 @@ class GrimmoryClient:
             url = f"{self.base_url}/api/v1/books/{book_id}/download"
         logger.debug(f"Downloading book from {url}")
 
-        try:
-            response = self.session.get(url, headers=headers, timeout=60)
+        def download(download_url):
+            if max_bytes is None:
+                return self.session.get(download_url, headers=headers, timeout=60)
+            return self.session.get(download_url, headers=headers, timeout=60, stream=True)
 
+        try:
+            response = download(url)
             if file_id is not None and response.status_code in (400, 404) and selected.get("isPrimary") is True:
-                return self.download_book(book_id)
+                if max_bytes is not None:
+                    response.close()
+                if verify_primary:
+                    # Legacy servers only serve the current primary file at /download.
+                    if not self._refresh_book_cache():
+                        return None
+                    primary = self._book_file_cache.get((str(book_id), str(file_id)))
+                    if not primary or not primary.get("isPrimary") or primary["fileName"] != selected["fileName"]:
+                        return None
+                return self.download_book(book_id, max_bytes=max_bytes)
             if file_id is None and response.status_code == 404:
+                if max_bytes is not None:
+                    response.close()
                 file_url = f"{self.base_url}/api/v1/books/{book_id}/file"
                 logger.debug(f"404 on /download, trying fallback: {file_url}")
-                response = self.session.get(file_url, headers=headers, timeout=60)
+                response = download(file_url)
 
             if response.status_code != 200:
+                if max_bytes is not None:
+                    response.close()
                 logger.error(f"Failed to download book: {response.status_code}")
                 return None
+            if max_bytes is None:
+                return response.content
 
-            return response.content
+            with response:
+                data = bytearray()
+                for chunk in response.iter_content(chunk_size=65536):
+                    if len(data) + len(chunk) > max_bytes:
+                        logger.warning("Grimmory: Selected EPUB exceeds the transfer limit")
+                        return None
+                    data.extend(chunk)
+                return bytes(data)
         except Exception as e:
             logger.error(f"Download error: {e}")
             return None

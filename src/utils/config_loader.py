@@ -54,6 +54,13 @@ ALL_SETTINGS = [
     "STORYTELLER_ASSETS_DIR",
     "STORYTELLER_IMPORT_DIR",
     "STORYTELLER_FORCE_MODE",
+    # Calibre Desktop
+    "CALIBRE_ENABLED",
+    "CALIBRE_URL",
+    "CALIBRE_LABEL",
+    "CALIBRE_LIBRARY",
+    "CALIBRE_USERNAME",
+    "CALIBRE_PASSWORD",
     # Grimmory
     "GRIMMORY_ENABLED",
     "GRIMMORY_LABEL",
@@ -124,6 +131,7 @@ DEFAULT_CONFIG = {
     "KOSYNC_HASH_METHOD": "content",
     "KOSYNC_ENABLED": "false",
     "STORYTELLER_ENABLED": "false",
+    "CALIBRE_ENABLED": "false",
     "GRIMMORY_ENABLED": "false",
     "GRIMMORY_LABEL": "Grimmory",
     "GRIMMORY_LIBRARY_ID": "",
@@ -269,6 +277,12 @@ class ConfigLoader:
             settings = db_service.get_all_settings()
             count = 0
 
+            # A saved server and its credentials must come from the same configuration.
+            # Missing or unreadable credentials must never fall back to another server's.
+            if "CALIBRE_URL" in settings:
+                for key in ("CALIBRE_USERNAME", "CALIBRE_PASSWORD"):
+                    settings.setdefault(key, "")
+
             for key, value in settings.items():
                 # Apply validation or type conversion if needed (mostly string for env vars)
                 val_str = str(value) if value is not None else ""
@@ -277,13 +291,10 @@ class ConfigLoader:
                     logger.warning("Ignoring invalid stored TZ setting")
                     continue
 
-                # Preserve existing non-empty env vars when DB value is blank.
-                if val_str != "":
+                if val_str or key in {"CALIBRE_URL", "CALIBRE_USERNAME", "CALIBRE_PASSWORD", "BOOKFUSION_ACCESS_TOKEN"}:
                     os.environ[key] = val_str
                 else:
-                    existing_env = os.environ.get(key, "")
-                    if not existing_env:
-                        os.environ[key] = ""
+                    os.environ.setdefault(key, "")
 
                 count += 1
 

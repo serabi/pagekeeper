@@ -38,7 +38,7 @@ def resolve_book_covers(book, book_type, grimmory_meta=None, hardcover_details=N
     if not cover_url and grimmory_meta:
         bl_id = (grimmory_meta.raw_metadata_dict or {}).get("id")
         if bl_id:
-            from src.blueprints.helpers import grimmory_cover_proxy_prefix
+            from src.utils.grimmory_labels import grimmory_cover_proxy_prefix
 
             prefix = grimmory_cover_proxy_prefix(grimmory_meta.server_id)
             cover_url = f"{prefix}/{bl_id}"

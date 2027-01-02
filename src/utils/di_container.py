@@ -13,6 +13,7 @@ from dependency_injector import containers, providers
 # Import all the classes we'll be using
 from src.api.api_clients import ABSClient, KoSyncClient
 from src.api.bookfusion_client import BookFusionClient
+from src.api.bookfusion_reader import BookFusionReader
 from src.api.grimmory_client import GrimmoryClient, GrimmoryClientGroup
 from src.api.hardcover_client import HardcoverClient
 from src.api.storyteller_api import StorytellerAPIClient
@@ -20,6 +21,7 @@ from src.db.database_service import DatabaseService
 from src.services.abs_service import ABSService
 from src.services.alignment_service import AlignmentService
 from src.services.background_job_service import BackgroundJobService
+from src.services.bookfusion_progress_service import BookFusionProgressService
 from src.services.hardcover_service import HardcoverService
 from src.services.library_service import LibraryService
 from src.services.migration_service import MigrationService
@@ -98,6 +100,7 @@ class Container(containers.DeclarativeContainer):
     hardcover_client = providers.Singleton(HardcoverClient)
 
     bookfusion_client = providers.Singleton(BookFusionClient)
+    bookfusion_reader = providers.Singleton(BookFusionReader, database_service)
 
     # Ebook parser
     ebook_parser = providers.Singleton(EbookParser, books_dir, epub_cache_dir=epub_cache_dir)
@@ -208,6 +211,10 @@ class Container(containers.DeclarativeContainer):
         books_dir=books_dir,
     )
 
+    bookfusion_progress = providers.Singleton(
+        BookFusionProgressService, bookfusion_reader, abs_client, database_service, ebook_parser, alignment_service
+    )
+
     # Sync clients dictionary for reuse
     sync_clients = providers.Dict(
         ABS=abs_sync_client,
@@ -233,6 +240,7 @@ class Container(containers.DeclarativeContainer):
         ebook_parser=ebook_parser,
         database_service=database_service,
         sync_clients=sync_clients,
+        bookfusion_progress=bookfusion_progress,
         alignment_service=alignment_service,
         library_service=library_service,
         migration_service=migration_service,

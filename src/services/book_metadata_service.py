@@ -2,12 +2,13 @@
 
 import logging
 
+from src.utils.grimmory_labels import grimmory_label
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url
 
 logger = logging.getLogger(__name__)
 
 
-def build_book_metadata(book, container, database_service, abs_service, grimmory_client=None):
+def build_book_metadata(book, container, database_service, abs_service, grimmory_client=None, *, grimmory_source_id=None):
     """Assemble enriched metadata dict from all linked services for a book.
 
     Returns a dict with keys like 'author', 'narrator', 'description', 'genres',
@@ -93,9 +94,12 @@ def build_book_metadata(book, container, database_service, abs_service, grimmory
         bl_client = grimmory_client or container.grimmory_client_group()
         try:
             if bl_client and bl_client.is_configured():
-                bl_book = bl_client.find_book_by_filename(book.ebook_filename, allow_refresh=False)
-                if not bl_book and book.original_ebook_filename:
-                    bl_book = bl_client.find_book_by_filename(book.original_ebook_filename, allow_refresh=False)
+                if isinstance(grimmory_source_id, str):
+                    bl_book = bl_client.find_book_file_by_source_id(grimmory_source_id, allow_refresh=False)
+                else:
+                    bl_book = bl_client.find_book_by_filename(book.ebook_filename, allow_refresh=False)
+                    if not bl_book and book.original_ebook_filename:
+                        bl_book = bl_client.find_book_by_filename(book.original_ebook_filename, allow_refresh=False)
                 if bl_book:
                     if not metadata.get("description") and bl_book.get("description"):
                         metadata["description"] = bl_book["description"]
@@ -104,6 +108,8 @@ def build_book_metadata(book, container, database_service, abs_service, grimmory
                     bl_base = get_service_web_url(bl_prefix) or getattr(bl_client, "base_url", "")
                     bl_url = f"{bl_base}/book/{bl_book.get('id')}?tab=view"
                     metadata["grimmory_url"] = bl_url
+                    metadata["grimmory_label"] = grimmory_label(instance_id)
+                    metadata["grimmory_client"] = "grimmory2" if instance_id == "2" else "grimmory"
         except Exception as e:
             logger.debug(
                 "Grimmory lookup failed for ebook_filename=%s, original=%s, client=%s: %s",

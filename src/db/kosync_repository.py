@@ -40,6 +40,22 @@ class KoSyncRepository(BaseRepository):
     def get_kosync_document(self, document_hash):
         return self._get_one(KosyncDocument, KosyncDocument.document_hash == document_hash)
 
+    def get_grimmory_sources_by_book(self, book_ids):
+        """Read exact library identities for the current documents in one query."""
+        if not book_ids:
+            return {}
+        with self.get_session() as session:
+            rows = (
+                session.query(Book.id, KosyncDocument.grimmory_id)
+                .join(KosyncDocument, Book.kosync_doc_id == KosyncDocument.document_hash)
+                .filter(
+                    Book.id.in_(book_ids),
+                    KosyncDocument.grimmory_id.isnot(None),
+                    or_(KosyncDocument.linked_book_id == Book.id, KosyncDocument.linked_book_id.is_(None)),
+                )
+            )
+            return {book_id: source for book_id, source in rows if source.count(":") == 2}
+
     def save_kosync_document(self, doc):
         doc.last_updated = datetime.now(UTC)
         return self._merge_save(doc)
