@@ -12,16 +12,21 @@
         const picker = document.getElementById('appearance-theme');
         const tint = document.querySelector('meta[name="theme-color"]');
 
+        function updateTint() {
+            tint.content = getComputedStyle(document.body).backgroundColor;
+        }
+
         function apply(theme) {
             root.dataset.theme = theme || defaultTheme;
             if (picker) {
                 picker.value = root.dataset.theme;
                 if (!picker.value) picker.value = root.dataset.theme = defaultTheme;
             }
-            tint.content = getComputedStyle(document.body).backgroundColor;
+            updateTint();
         }
 
         apply(root.dataset.theme);
+        window.addEventListener('load', updateTint, { once: true });
         window.addEventListener('storage', event => {
             if (event.key === key) apply(event.newValue);
         });
