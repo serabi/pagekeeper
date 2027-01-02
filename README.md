@@ -86,6 +86,12 @@ docker compose up -d
 
 4. Open the dashboard at `http://localhost:4477` and configure your integrations in **Settings**.
 
+### Local Whisper on CPU
+
+On Linux with cgroup v2, the `tiny` model with CPU int8 can transcribe up to four five-minute chunks at once. PageKeeper shares four decoder threads across the workers and saves each finished chunk separately. It uses fewer workers for short audio parts and when CPU or memory is limited.
+
+Set `WHISPER_CPU_WORKERS=2` in the container environment to cap parallel work or `WHISPER_CPU_WORKERS=1` to process one chunk at a time. The default is `auto`. If PageKeeper cannot read Linux resource limits, it uses one worker unless you explicitly select `2` or `4`. Other models and GPU transcription stay on one worker.
+
 ### Re-aligning a book
 
 After a successful local Whisper alignment, PageKeeper keeps a compressed transcript in `/data/audio_cache`. The newest transcripts share a 256 MiB limit. These files contain text from your audiobooks, so keep the data directory and backups private.
