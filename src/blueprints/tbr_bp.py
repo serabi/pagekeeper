@@ -114,7 +114,7 @@ def add_tbr_from_library():
     """Create a TBR item pre-linked to an existing library book."""
     database_service = get_database_service()
     data = request.json or {}
-    book_ref = (data.get("abs_id") or data.get("book_ref") or "").strip()
+    book_ref = str(data.get("abs_id") or data.get("book_ref") or "").strip()
     if not book_ref:
         return json_error("Book reference is required", 400)
 

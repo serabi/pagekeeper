@@ -23,6 +23,10 @@ function closeStorytellerModal() {
     currentBookId = null;
 }
 
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && currentBookId) closeStorytellerModal();
+});
+
 async function searchStoryteller() {
     const query = document.getElementById('st-search-input').value;
     if (!query) return;
