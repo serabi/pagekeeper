@@ -28,7 +28,8 @@ def test_continue_reading_shows_the_ten_latest_unfinished_books(flask_app, tmp_p
         database.db_manager.close()
 
 
-def test_out_of_sync_book_outside_continue_reading_still_needs_attention(flask_app, tmp_path):
+@pytest.mark.parametrize(("ahead", "label"), [("storyteller", "Storyteller"), ("absebook", "Audiobookshelf ebook")])
+def test_out_of_sync_book_outside_continue_reading_still_needs_attention(flask_app, tmp_path, ahead, label):
     database = DatabaseService(tmp_path / "gap.db")
     flask_app.config["database_service"] = database
     try:
@@ -37,7 +38,7 @@ def test_out_of_sync_book_outside_continue_reading_still_needs_attention(flask_a
                 book = Book(abs_id=f"book-{index}", title=f"Volume {index:02}", status="active", sync_mode="ebook_only")
                 session.add(book)
                 session.flush()
-                for client, percentage in (("storyteller", 0.5), ("kosync", 0.1 if index == 0 else 0.5)):
+                for client, percentage in ((ahead, 0.5), ("kosync", 0.1 if index == 0 else 0.5)):
                     session.add(State(
                         book_id=book.id, abs_id=book.abs_id, client_name=client,
                         percentage=percentage, last_updated=1000 + index,
@@ -45,7 +46,7 @@ def test_out_of_sync_book_outside_continue_reading_still_needs_attention(flask_a
 
         page = BeautifulSoup(flask_app.test_client().get("/").data, "html.parser")
         assert "Volume 00" not in page.select_one("#continue-reading").get_text()
-        assert page.get_text().count("Storyteller and KoSync are 40% apart") == 1
+        assert page.get_text().count(f"{label} and KoSync are 40% apart") == 1
     finally:
         database.db_manager.close()
 

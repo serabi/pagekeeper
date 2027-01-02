@@ -58,8 +58,9 @@ def _app_links(mapping):
     def percent(state):
         return f"{state['percentage']:.1f}%" if state else None
 
+    abs_state = states.get("abs") or states.get("absebook")
     candidates = (
-        (mapping["abs_url"] or "abs" in states, "audiobookshelf.png", "Audiobookshelf", mapping["abs_url"], states.get("abs")),
+        (mapping["abs_url"] or abs_state, "audiobookshelf.png", "Audiobookshelf", mapping["abs_url"], abs_state),
         ("kosync" in states, "koreader-logo.svg", "KoSync", None, states.get("kosync")),
         ("storyteller" in states, "Storyteller_Logo.png", "Storyteller", None, states.get("storyteller")),
         (
@@ -78,7 +79,7 @@ def _app_links(mapping):
 def _sync_gap(states):
     """Describe the apps furthest apart, or return None when they agree."""
     names = {
-        "abs": "Audiobookshelf", "storyteller": "Storyteller", "kosync": "KoSync",
+        "abs": "Audiobookshelf", "absebook": "Audiobookshelf ebook", "storyteller": "Storyteller", "kosync": "KoSync",
         "grimmory": grimmory_label("default"), "grimmory2": grimmory_label("2"),
     }
     positions = sorted(
@@ -87,7 +88,7 @@ def _sync_gap(states):
     if len(positions) < 2:
         return None
     (low, behind), (high, ahead) = positions[0], positions[-1]
-    if high - low <= OUT_OF_SYNC_PERCENT:
+    if round(high - low, 1) <= OUT_OF_SYNC_PERCENT:
         return None
     return f"{ahead} and {behind} are {high - low:.0f}% apart"
 
