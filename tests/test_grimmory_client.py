@@ -257,9 +257,9 @@ def test_extract_progress_epub(grimmory_client):
         "pdfProgress": None,
         "cbxProgress": None,
     }
-    pct, cfi = grimmory_client.extract_progress(book_info)
+    pct, position = grimmory_client.extract_progress(book_info)
     assert pct == pytest.approx(0.455)
-    assert cfi == "epubcfi(/6/4)"
+    assert position == {"cfi": "epubcfi(/6/4)"}
 
 
 def test_extract_progress_pdf(grimmory_client):

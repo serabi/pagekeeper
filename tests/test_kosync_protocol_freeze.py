@@ -30,7 +30,7 @@ from src.db.models import KosyncDocument
 
 
 class _KosyncMockContainer:
-    """Lightweight container that avoids the epubcfi (Docker-only) import chain."""
+    """Lightweight container that avoids the full dependency graph."""
 
     def __init__(self):
         self.mock_sync_manager = Mock()

@@ -72,7 +72,7 @@ class TestGrimmoryLeadsSync(BaseSyncCycleTestCase):
             "abs_in_progress": [{"id": "test-abs-id-grimmory", "progress": 0.4, "duration": 1000}],
             "kosync_progress": (0.5, "/html/body/div[1]/p[18]"),  # 50%
             "storyteller_progress": (0.65, 65.0, "ch7", "frag7"),  # 65%
-            "grimmory_progress": (0.75, "/html/body/div[1]/p[25]"),  # 75% - LEADER
+            "grimmory_progress": (0.75, None),  # 75% - LEADER
         }
 
     def test_grimmory_leads(self):
