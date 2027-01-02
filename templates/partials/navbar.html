@@ -16,17 +16,12 @@
         </a>
         {% endif %}
 
-        {% if grimmory_url %}
-        <a href="{{ grimmory_url }}" class="nav-icon-link" target="_blank" rel="noopener noreferrer" title="{{ get_val('GRIMMORY_LABEL') or 'Grimmory' }}">
-            <img src="/static/grimmory.png" alt="Grimmory" class="nav-service-icon">
+        {% for instance, url in [('default', grimmory_url), ('2', grimmory2_url)] if url %}
+        {% set library_name = get_grimmory_label(instance) %}
+        <a href="{{ url }}" class="nav-icon-link" target="_blank" rel="noopener noreferrer" title="{{ library_name }}">
+            <img src="/static/grimmory.png" alt="{{ library_name }}" class="nav-service-icon">
         </a>
-        {% endif %}
-
-        {% if grimmory2_url %}
-        <a href="{{ grimmory2_url }}" class="nav-icon-link" target="_blank" rel="noopener noreferrer" title="{{ get_val('GRIMMORY_2_LABEL') or 'Grimmory 2' }}">
-            <img src="/static/grimmory.png" alt="Grimmory 2" class="nav-service-icon">
-        </a>
-        {% endif %}
+        {% endfor %}
 
         {% if hardcover_url %}
         <a href="{{ hardcover_url }}" class="nav-icon-link" target="_blank" rel="noopener noreferrer" title="Hardcover">

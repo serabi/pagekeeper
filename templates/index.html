@@ -84,7 +84,7 @@
         </div>
         <div class="book-grid" id="processing-grid">
             {% for mapping in processing_books %}
-            {{ render_book_card(mapping, integrations, grimmory_label) }}
+            {{ render_book_card(mapping, integrations) }}
             {% endfor %}
         </div>
         </div>
@@ -119,7 +119,7 @@
             </div>
             <div class="book-grid" id="all-books-grid">
                 {% for mapping in shelf_books %}
-                {{ render_book_card(mapping, integrations, grimmory_label) }}
+                {{ render_book_card(mapping, integrations) }}
                 {% endfor %}
             </div>
         </section>

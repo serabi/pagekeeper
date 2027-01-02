@@ -16,6 +16,7 @@ from src.blueprints.helpers import (
     get_enabled_grimmory_server_ids,
 )
 from src.utils.cover_resolver import resolve_book_covers
+from src.utils.grimmory_labels import grimmory_label
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url
 from src.version import APP_VERSION
 
@@ -119,8 +120,7 @@ def index():
     for client_name, client in sync_clients.items():
         integrations[client_name.lower()] = client.is_configured()
 
-    # Merge Grimmory 2 into grimmory flag so templates show the service
-    # when either instance is configured
+    # Show the service when either instance is configured.
     if integrations.get("grimmory2") and not integrations.get("grimmory"):
         integrations["grimmory"] = True
 
@@ -311,6 +311,11 @@ def index():
         # Grimmory deep links (from pre-built lookup — avoids per-book fuzzy matching)
         mapping["grimmory_id"] = None
         mapping["grimmory_url"] = None
+        instance_id = bl_meta.server_id if bl_meta else (
+            "2" if "grimmory2" in state_by_client and "grimmory" not in state_by_client else "default"
+        )
+        mapping["grimmory_state"] = mapping["states"].get("grimmory2" if instance_id == "2" else "grimmory")
+        mapping["grimmory_label"] = grimmory_label(instance_id)
         bl_id = bl_meta.raw_metadata_dict.get("id") if bl_meta else None
         if bl_id:
             mapping["grimmory_id"] = bl_id
@@ -357,8 +362,6 @@ def index():
 
     for book_id, expected, changes in source_metadata_updates:
         database_service.update_source_metadata(book_id, expected=expected, changes=changes)
-
-    grimmory_label = os.environ.get("GRIMMORY_LABEL", "Grimmory") or "Grimmory"
 
     # Unlinked KoSync documents — for dashboard toast + pending identification section
     kosync_unlinked_count = 0
@@ -417,7 +420,6 @@ def index():
         dashboard_page=page,
         dashboard_pages=max(1, (total_books + page_size - 1) // page_size),
         app_version=APP_VERSION,
-        grimmory_label=grimmory_label,
         kosync_unlinked_count=kosync_unlinked_count,
         unlinked_reading=unlinked_reading,
         detected_books=detected_books,

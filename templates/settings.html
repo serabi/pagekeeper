@@ -285,81 +285,45 @@
                         <p>Grimmory ebook library connections.</p>
                     </div>
 
-                    <!-- Grimmory -->
-                    {% set grimmory_configured = get_val('GRIMMORY_SERVER') != '' %}
-                    {% set grimmory_enabled = get_bool('GRIMMORY_ENABLED') or (grimmory_configured and get_val('GRIMMORY_ENABLED') == '') %}
+                    {% for instance, prefix, service, default_name in grimmory_servers %}
+                    {% set enabled = get_bool(prefix ~ '_ENABLED') %}
+                    {% set body_id = service ~ '_body' %}
+                    {% set saved_name = get_val(prefix ~ '_LABEL')|trim %}
                     <div class="sub-section">
-                        {{ service_header('accent-dot-grimmory', 'Grimmory', 'GRIMMORY_ENABLED', grimmory_enabled, 'grimmory_body', 'grimmory') }}
-                        <div id="grimmory_body" class="sub-section-body {% if not grimmory_enabled %}collapsed{% endif %}">
+                        {{ service_header('accent-dot-grimmory', get_grimmory_label(instance, settings=true), prefix ~ '_ENABLED', enabled, body_id, service) }}
+                        <div id="{{ body_id }}" class="sub-section-body {% if not enabled %}collapsed{% endif %}">
                             <div class="form-group full-width">
-                                <label>Display Label</label>
-                                <input type="text" name="GRIMMORY_LABEL" value="{{ get_val('GRIMMORY_LABEL') }}"
-                                    placeholder="Grimmory">
-                                <div class="help-text">Custom name shown on dashboard (e.g., "Bookz").</div>
+                                <label for="{{ service }}_label">Display Label</label>
+                                <input type="text" id="{{ service }}_label" name="{{ prefix }}_LABEL"
+                                    value="{{ saved_name if saved_name not in ('Grimmory', 'Grimmory 2') else '' }}" placeholder="{{ default_name }}">
+                                <div class="help-text">Choose a name to identify this server wherever you see its books.</div>
                             </div>
                             <div class="form-group full-width">
                                 <label>Server URL</label>
-                                <input type="text" name="GRIMMORY_SERVER" value="{{ get_val('GRIMMORY_SERVER') }}">
+                                <input type="text" name="{{ prefix }}_SERVER" value="{{ get_val(prefix ~ '_SERVER') }}">
                             </div>
-                            {{ service_urls('GRIMMORY', get_val('GRIMMORY_SERVER')) }}
+                            {{ service_urls(prefix, get_val(prefix ~ '_SERVER')) }}
                             <div class="form-group">
                                 <label>Username</label>
-                                <input type="text" name="GRIMMORY_USER" value="{{ get_val('GRIMMORY_USER') }}">
+                                <input type="text" name="{{ prefix }}_USER" value="{{ get_val(prefix ~ '_USER') }}">
                             </div>
-                            {{ secret_field('Password', 'GRIMMORY_PASSWORD', get_val('GRIMMORY_PASSWORD')) }}
+                            {{ secret_field('Password', prefix ~ '_PASSWORD', get_val(prefix ~ '_PASSWORD')) }}
                             <div class="form-group">
                                 <label>Shelf Name</label>
-                                <input type="text" name="GRIMMORY_SHELF_NAME" value="{{ get_val('GRIMMORY_SHELF_NAME') }}">
+                                <input type="text" name="{{ prefix }}_SHELF_NAME" value="{{ get_val(prefix ~ '_SHELF_NAME') }}">
                             </div>
                             <div class="form-group full-width">
-                                <label>Grimmory Library ID (Optional)</label>
+                                <label>Library ID (Optional)</label>
                                 <div class="input-row">
-                                    <input type="text" name="GRIMMORY_LIBRARY_ID" value="{{ get_val('GRIMMORY_LIBRARY_ID') }}"
+                                    <input type="text" name="{{ prefix }}_LIBRARY_ID" value="{{ get_val(prefix ~ '_LIBRARY_ID') }}"
                                         placeholder="e.g. 1" class="input-flex">
-                                    <button class="btn" type="button" onclick="fetchGrimmoryLibs('/api/grimmory/libraries', event)">Find IDs</button>
-                                </div>
-                                <div class="help-text">Restricts sync to a specific library (e.g., 1). Leave empty to sync all.</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Grimmory 2 -->
-                    {% set grimmory2_configured = get_val('GRIMMORY_2_SERVER') != '' %}
-                    {% set grimmory2_enabled = get_bool('GRIMMORY_2_ENABLED') or (grimmory2_configured and get_val('GRIMMORY_2_ENABLED') == '') %}
-                    <div class="sub-section">
-                        {{ service_header('accent-dot-grimmory', 'Grimmory 2', 'GRIMMORY_2_ENABLED', grimmory2_enabled, 'grimmory2_body', 'grimmory2') }}
-                        <div id="grimmory2_body" class="sub-section-body {% if not grimmory2_enabled %}collapsed{% endif %}">
-                            <div class="form-group full-width">
-                                <label>Display Label</label>
-                                <input type="text" name="GRIMMORY_2_LABEL" value="{{ get_val('GRIMMORY_2_LABEL') }}"
-                                    placeholder="Grimmory 2">
-                                <div class="help-text">Custom name shown on dashboard for the second server.</div>
-                            </div>
-                            <div class="form-group full-width">
-                                <label>Server URL</label>
-                                <input type="text" name="GRIMMORY_2_SERVER" value="{{ get_val('GRIMMORY_2_SERVER') }}">
-                            </div>
-                            {{ service_urls('GRIMMORY_2', get_val('GRIMMORY_2_SERVER')) }}
-                            <div class="form-group">
-                                <label>Username</label>
-                                <input type="text" name="GRIMMORY_2_USER" value="{{ get_val('GRIMMORY_2_USER') }}">
-                            </div>
-                            {{ secret_field('Password', 'GRIMMORY_2_PASSWORD', get_val('GRIMMORY_2_PASSWORD')) }}
-                            <div class="form-group">
-                                <label>Shelf Name</label>
-                                <input type="text" name="GRIMMORY_2_SHELF_NAME" value="{{ get_val('GRIMMORY_2_SHELF_NAME') }}">
-                            </div>
-                            <div class="form-group full-width">
-                                <label>Grimmory 2 Library ID (Optional)</label>
-                                <div class="input-row">
-                                    <input type="text" name="GRIMMORY_2_LIBRARY_ID" value="{{ get_val('GRIMMORY_2_LIBRARY_ID') }}"
-                                        placeholder="e.g. 1" class="input-flex">
-                                    <button class="btn" type="button" onclick="fetchGrimmoryLibs('/api/grimmory2/libraries', event)">Find IDs</button>
+                                    <button class="btn" type="button" onclick="fetchGrimmoryLibs('/api/{{ service }}/libraries', event)">Find IDs</button>
                                 </div>
                                 <div class="help-text">Restricts sync to a specific library. Leave empty to sync all.</div>
                             </div>
                         </div>
                     </div>
+                    {% endfor %}
                 </div>
 
                 <!-- ─── KOSync ─── -->
@@ -804,39 +768,24 @@
                             </div>
                             {% endif %}
 
-                            {% if get_bool('GRIMMORY_ENABLED') %}
+                            {% for instance, prefix, service, default_name in grimmory_servers if get_bool(prefix ~ '_ENABLED') %}
+                            {% set name = get_grimmory_label(instance, settings=true) %}
+                            {% set custom = get_val(prefix ~ '_POLL_MODE') == 'custom' %}
                             <div class="form-group">
-                                <label>{{ get_val('GRIMMORY_LABEL', 'Grimmory') or 'Grimmory' }} Poll Mode</label>
-                                <select name="GRIMMORY_POLL_MODE" id="grimmory_poll_mode"
-                                        onchange="togglePollSeconds('grimmory_poll_seconds_row', this.value)">
-                                    <option value="global" {% if get_val('GRIMMORY_POLL_MODE', 'global') == 'global' %}selected{% endif %}>Global</option>
-                                    <option value="custom" {% if get_val('GRIMMORY_POLL_MODE') == 'custom' %}selected{% endif %}>Custom</option>
+                                <label for="{{ service }}_poll_mode">{{ name }} Poll Mode</label>
+                                <select name="{{ prefix }}_POLL_MODE" id="{{ service }}_poll_mode"
+                                        onchange="togglePollSeconds('{{ service }}_poll_seconds_row', this.value)">
+                                    <option value="global" {% if not custom %}selected{% endif %}>Global</option>
+                                    <option value="custom" {% if custom %}selected{% endif %}>Custom</option>
                                 </select>
                             </div>
-                            <div class="form-group poll-settings-row {% if get_val('GRIMMORY_POLL_MODE') != 'custom' %}is-disabled{% endif %}" id="grimmory_poll_seconds_row">
-                                <label>{{ get_val('GRIMMORY_LABEL', 'Grimmory') or 'Grimmory' }} Poll Interval (seconds)</label>
-                                <input type="number" name="GRIMMORY_POLL_SECONDS" min="10"
-                                       value="{{ get_val('GRIMMORY_POLL_SECONDS', '300') }}">
+                            <div class="form-group poll-settings-row {% if not custom %}is-disabled{% endif %}" id="{{ service }}_poll_seconds_row">
+                                <label>{{ name }} Poll Interval (seconds)</label>
+                                <input type="number" name="{{ prefix }}_POLL_SECONDS" min="10"
+                                       value="{{ get_val(prefix ~ '_POLL_SECONDS', '300') }}">
                                 <div class="help-text">Recommended: 300s for Grimmory.</div>
                             </div>
-                            {% endif %}
-
-                            {% if get_bool('GRIMMORY_2_ENABLED') %}
-                            <div class="form-group">
-                                <label>{{ get_val('GRIMMORY_2_LABEL', 'Grimmory 2') or 'Grimmory 2' }} Poll Mode</label>
-                                <select name="GRIMMORY_2_POLL_MODE" id="grimmory2_poll_mode"
-                                        onchange="togglePollSeconds('grimmory2_poll_seconds_row', this.value)">
-                                    <option value="global" {% if get_val('GRIMMORY_2_POLL_MODE', 'global') == 'global' %}selected{% endif %}>Global</option>
-                                    <option value="custom" {% if get_val('GRIMMORY_2_POLL_MODE') == 'custom' %}selected{% endif %}>Custom</option>
-                                </select>
-                            </div>
-                            <div class="form-group poll-settings-row {% if get_val('GRIMMORY_2_POLL_MODE') != 'custom' %}is-disabled{% endif %}" id="grimmory2_poll_seconds_row">
-                                <label>{{ get_val('GRIMMORY_2_LABEL', 'Grimmory 2') or 'Grimmory 2' }} Poll Interval (seconds)</label>
-                                <input type="number" name="GRIMMORY_2_POLL_SECONDS" min="10"
-                                       value="{{ get_val('GRIMMORY_2_POLL_SECONDS', '300') }}">
-                                <div class="help-text">Recommended: 300s for Grimmory.</div>
-                            </div>
-                            {% endif %}
+                            {% endfor %}
 
                         </div>
                     </div>
