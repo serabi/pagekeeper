@@ -62,7 +62,17 @@
 
 <aside class="app-sidebar" aria-label="Application navigation">
     <a href="/" class="sidebar-brand" aria-label="PageKeeper{% if is_dev_container %} DEV{% endif %}">
-        <img src="/static/icon.png" alt="" class="app-icon" width="40" height="40">
+        <svg class="app-icon" xmlns="http://www.w3.org/2000/svg" viewBox="-5 -2 80 88" aria-hidden="true">
+            <g id="pagekeeper-book" fill="currentColor">
+                <path d="M16 0H62Q70 0 70 8V69Q70 74 65 74H14C5 74 0 68 0 60V16Q0 0 16 0Z"/>
+                <path fill="var(--book-paper)" d="M15 55H65V68H15a6.5 6.5 0 0 1 0-13"/>
+                <g fill="none" stroke="var(--book-paper)" stroke-linecap="round">
+                    <path stroke-width="4" d="M13 10V45"/>
+                    <path stroke-width="6" d="M25 25V31M34 19V37M43 13V43M52 19V37M61 25V31"/>
+                </g>
+                <path stroke="var(--book-paper)" stroke-width="2.5" stroke-linejoin="round" d="M40 60H56V84L48 78L40 84Z"/>
+            </g>
+        </svg>
         <span class="sidebar-brand-copy">
             <span class="sidebar-brand-name">PageKeeper</span>
             {% if is_dev_container %}<span class="env-badge env-badge-dev" title="Development container">DEV</span>{% endif %}

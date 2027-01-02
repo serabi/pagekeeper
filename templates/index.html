@@ -46,6 +46,7 @@
         {% endif %}
 
         <div class="shelf-toolbar">
+            <svg class="shelf-brand" viewBox="-5 -2 80 88" aria-hidden="true"><use href="#pagekeeper-book"/></svg>
             <h2>{{ 'Continue reading' if recent_books else 'Library' }}</h2>
             <form class="dashboard-controls" method="get" action="{{ url_for('dashboard.index') }}">
                 <label class="visually-hidden" for="dashboard-search">Search books</label>

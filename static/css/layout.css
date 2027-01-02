@@ -31,6 +31,7 @@ body {
 }
 
 .sidebar-brand {
+  transition: none;
   display: flex;
   min-height: 44px;
   align-items: center;
@@ -43,12 +44,10 @@ body {
 }
 
 .app-icon {
+  --book-paper: var(--color-bg-nav);
   width: 40px;
-  height: 40px;
+  height: 44px;
   flex: 0 0 40px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  box-shadow: 0 10px 18px rgba(0, 0, 0, 0.2);
 }
 
 .sidebar-brand-copy {
@@ -468,41 +467,16 @@ html[data-theme="vici"] .app-sidebar {
   border-right-color: #fff2;
 }
 
-html[data-theme="vici"] .sidebar-brand .app-icon {
-  display: none;
+html[data-theme="vici"] .sidebar-brand {
+  color: var(--vici-cream);
 }
 
 html[data-theme="vici"] .sidebar-brand-name {
   font-size: 24px;
-  color: var(--vici-cream);
 }
 
 html[data-theme="vici"] .sidebar-brand-copy {
   flex-wrap: wrap;
-}
-
-html[data-theme="vici"] :is(.sidebar-brand, .shelf-toolbar)::before {
-  content: "";
-  box-sizing: border-box;
-  flex: none;
-  width: 38px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background:
-    linear-gradient(
-      58deg,
-      transparent 44%,
-      #392a27 44% 56%,
-      #fff9 56% 59%,
-      transparent 59%
-    ),
-    linear-gradient(45deg, #946846, #fff6cf 50%, #b0876e);
-  border: 3px solid #312328;
-  box-shadow:
-    0 2px #ad693f,
-    inset 0 0 0 2px #fff6;
-  outline: 1.5px dashed var(--vici-cream);
-  outline-offset: 3px;
 }
 
 html[data-theme="vici"] .sidebar-service-links {
@@ -555,11 +529,6 @@ html[data-theme="vici"] .mobile-bottom-nav {
 }
 
 @media (min-width: 1200px) {
-  html[data-theme="vici"] .sidebar-brand {
-    gap: 16px;
-    padding-left: 7px;
-  }
-
   html[data-theme="vici"] .sidebar-service-links {
     padding-left: 3px;
   }
