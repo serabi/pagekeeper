@@ -356,6 +356,45 @@ def test_reader_still_at_100_after_a_reread_requires_a_confirmed_reset(shelf, mo
     assert api.update_progress.call_args.kwargs["expected_read_id"] == 32
 
 
+def test_unchanged_readers_cannot_undo_a_manual_correction_after_reread(shelf, monkeypatch):
+    from src.sync_clients.abs_ebook_sync_client import ABSEbookSyncClient
+    from src.sync_clients.kosync_sync_client import KoSyncSyncClient
+
+    monkeypatch.setenv("SYNC_ABS_EBOOK", "true")
+    db, book, api, container = shelf
+    book.ebook_item_id = "reader-id"
+    book.kosync_doc_id = "book-hash"
+    db.save_book(book)
+    reading = ReadingService(db)
+    reading.mark_complete_with_sync(book.id, container)
+    api.get_latest_read.return_value = {"id": 31, "finished_at": "2025-01-10"}
+    api.create_read_with_dates.return_value = 32
+    api.update_progress.return_value = {"success": True, "read_id": 32}
+
+    abs_api = Mock()
+    abs_api.update_ebook_progress.return_value = False
+    abs_api.get_progress.return_value = {"ebookProgress": 0.10}
+    ko_api = Mock()
+    ko_api.update_progress.return_value = False
+    ko_api.get_progress.side_effect = [(None, None), (0, None), (0, None), (0.05, None), (0.05, None)]
+    clients = {
+        **container.sync_clients(),
+        "ABSEbook": ABSEbookSyncClient(abs_api, None),
+        "KoSync": KoSyncSyncClient(ko_api, None),
+    }
+    container.sync_clients = lambda: clients
+    manager = SyncManager(database_service=db, sync_clients=clients)
+    assert manager.progress_reset_service.start_reread(book.id)["success"]
+    manager.sync_cycle(target_book_id=book.id)
+    assert db.get_state(book.id, "absebook").percentage == 0.10
+    reading.set_progress(book.id, 0.25, container)
+
+    for expected in (0.25, 0.25, 0.05, 0.05):
+        manager.sync_cycle(target_book_id=book.id)
+        assert db.get_state(book.id, "hardcover").percentage == expected
+        assert ReadingService.max_progress(db.get_states_for_book(book.id)) == expected
+
+
 def test_pending_completion_cannot_be_discarded_by_a_reread_or_progress_edit(shelf, web):
     db, book, api, container = shelf
     api.update_progress.return_value = None
