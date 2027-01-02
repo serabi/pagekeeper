@@ -88,7 +88,7 @@
           const row = document.createElement('button');
           row.type = 'button';
           row.className = 'bp-result';
-          row.textContent = [book.title || book.abs_id, book.author, book.release_year].filter(Boolean).join(' · ');
+          row.textContent = [book.title, book.author, book.release_year].filter(Boolean).join(' · ');
           row.addEventListener('click', () => attempt(row, status, () => choose(book)));
           return row;
         }));
@@ -120,8 +120,8 @@
     library,
     query => bookApi(`/api/reading/library-search?q=${encodeURIComponent(query)}`, 'GET'),
     async book => {
-      await bookApi(`${base}/link`, 'POST', { abs_id: book.abs_id });
-      if (startAfterLinking) await startReading(book.abs_id);
+      await bookApi(`${base}/link`, 'POST', { book_ref: String(book.id) });
+      if (startAfterLinking) await startReading(book.id);
       else location.reload();
     },
   );
