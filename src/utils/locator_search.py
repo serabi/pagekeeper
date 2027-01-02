@@ -1,20 +1,18 @@
 """
 Locator Search and Resolution for PageKeeper.
 
-Finds text positions in EPUBs using anchor/exact/normalized/fuzzy matching,
-resolves Readium/Storyteller locators (href + fragment ID), and resolves
-EPUB CFIs back to text snippets.
+Finds text positions in EPUBs using anchor/exact/normalized/fuzzy matching
+and resolves Readium/Storyteller locators (href + fragment ID).
 """
 
 import logging
 import re
 
-import epubcfi
 import rapidfuzz
 from bs4 import BeautifulSoup, Tag
-from lxml import html
 
 from src.sync_clients.sync_client_interface import LocatorResult
+from src.utils.epub_cfi import CfiError, body_point
 
 logger = logging.getLogger(__name__)
 
@@ -131,123 +129,6 @@ class LocatorSearchService:
             logger.error(f"Error resolving locator ID '{fragment_id}': {e}")
             return None
 
-    def get_text_around_cfi(self, full_text, spine_map, cfi, context=50) -> str | None:
-        """
-        Returns a text fragment of length 2*context centered on the position indicated by the CFI.
-        Uses the epubcfi library for precise parsing.
-        """
-        try:
-            parsed_cfi = epubcfi.parse(cfi)
-
-            spine_step = None
-            element_steps = []
-
-            for step in parsed_cfi.steps:
-                if hasattr(step, "index"):
-                    if step.index == 6:
-                        continue
-                    elif not spine_step and step.index > 6:
-                        spine_step = step.index
-                    elif isinstance(step, epubcfi.cfi.Step):
-                        element_steps.append(step)
-
-            char_offset = parsed_cfi.offset.value if parsed_cfi.offset else 0
-
-            if not spine_step:
-                logger.error(f"Could not extract spine step from CFI: '{cfi}'")
-                return None
-
-            spine_index = (spine_step // 2) - 1
-            if not (0 <= spine_index < len(spine_map)):
-                logger.error(f"Spine index {spine_index} out of range for CFI '{cfi}'")
-                return None
-
-            item = spine_map[spine_index]
-
-            tree = html.fromstring(item["content"])
-
-            current_element = tree
-            text_count = 0
-
-            logger.debug(f"Following CFI path with {len(element_steps)} steps")
-
-            for i, step in enumerate(element_steps):
-                if not hasattr(step, "index"):
-                    continue
-
-                step_index = step.index
-                step_assertion = step.assertion
-
-                logger.debug(f"Step {i}: index={step_index}, assertion={step_assertion}")
-
-                if step_assertion:
-                    candidates = current_element.xpath(
-                        f".//*[contains(@id, '{step_assertion}') or contains(@class, '{step_assertion}')]"
-                    )
-                    if candidates:
-                        current_element = candidates[0]
-                        logger.debug(f"Found element with assertion: {step_assertion}")
-                        continue
-
-                if step_index % 2 == 0:
-                    element_index = (step_index // 2) - 1
-                    children = [child for child in current_element if hasattr(child, "tag")]
-
-                    if 0 <= element_index < len(children):
-                        current_element = children[element_index]
-                        logger.debug(f"Navigated to child element {element_index}: {current_element.tag}")
-                    else:
-                        logger.warning(f"Element index {element_index} out of range (have {len(children)} children)")
-                        break
-                else:
-                    text_index = step_index // 2
-                    text_nodes = []
-                    for child in current_element:
-                        if child.text and child.text.strip():
-                            text_nodes.append(child.text.strip())
-                        if child.tail and child.tail.strip():
-                            text_nodes.append(child.tail.strip())
-
-                    if 0 <= text_index < len(text_nodes):
-                        text_count += sum(len(text) for text in text_nodes[:text_index])
-                        logger.debug(f"Text node {text_index}, accumulated count: {text_count}")
-                    break
-
-            if current_element is not None:
-                soup = BeautifulSoup(item["content"], "html.parser")
-                chapter_text = soup.get_text(separator=" ", strip=True)
-
-                element_text = ""
-                if hasattr(current_element, "text_content"):
-                    element_text = current_element.text_content()
-
-                if element_text and len(element_text.strip()) > 5:
-                    element_start = chapter_text.find(element_text.strip()[:50])
-                    if element_start != -1:
-                        local_offset = element_start + char_offset
-                    else:
-                        local_offset = text_count + char_offset
-                else:
-                    local_offset = text_count + char_offset
-            else:
-                local_offset = text_count + char_offset
-
-            chapter_text = BeautifulSoup(item["content"], "html.parser").get_text(separator=" ", strip=True)
-            local_offset = min(max(0, local_offset), len(chapter_text))
-
-            global_offset = item["start"] + local_offset
-
-            start_pos = max(0, global_offset - context)
-            end_pos = min(len(full_text), global_offset + context)
-
-            snippet = full_text[start_pos:end_pos]
-            logger.info(f"Snippet extracted: {snippet[:30]}...")
-            return snippet
-
-        except Exception as e:
-            logger.error(f"Error using epubcfi library for '{cfi}': {e}")
-            return None
-
     # =========================================================================
     # PRIVATE: Search helpers
     # =========================================================================
@@ -289,7 +170,11 @@ class LocatorSearchService:
 
                 xpath_str, target_tag, is_anchored = self._generate_xpath_bs4(item["content"], local_index)
                 css_selector = self._generate_css_selector(target_tag)
-                cfi = self._generate_cfi(item["spine_index"] - 1, item["content"], local_index)
+                try:
+                    point = body_point(item, match_index)
+                except CfiError:
+                    point = None
+                cfi = point[1] if point else f"epubcfi(/6/{item['spine_index'] * 2}!/4)"
 
                 doc_frag_prefix = f"/body/DocFragment[{item['spine_index']}]"
                 if xpath_str.startswith("//"):
@@ -337,47 +222,6 @@ class LocatorSearchService:
             segments.append(f"{curr.name}:nth-child({index})")
             curr = curr.parent
         return " > ".join(reversed(segments))
-
-    def _generate_cfi(self, spine_index, html_content, local_target_index):
-        """Generate an EPUB CFI for Grimmory/Readium."""
-        soup = BeautifulSoup(html_content, "html.parser")
-        current_char_count = 0
-        target_tag = None
-
-        elements = soup.find_all(string=True)
-        for string in elements:
-            text_len = len(string.strip())
-            if text_len == 0:
-                continue
-            if current_char_count + text_len >= local_target_index:
-                target_tag = string.parent
-                break
-            current_char_count += text_len
-            if current_char_count < local_target_index:
-                current_char_count += 1
-
-        if not target_tag:
-            spine_step = (spine_index + 1) * 2
-            return f"epubcfi(/6/{spine_step}!/4/2/1:0)"
-
-        path_segments = []
-        curr = target_tag
-        while curr and curr.name != "[document]":
-            if curr.name == "body":
-                path_segments.append("4")
-                break
-            index = 1
-            sibling = curr.previous_sibling
-            while sibling:
-                if isinstance(sibling, Tag):
-                    index += 1
-                sibling = sibling.previous_sibling
-            path_segments.append(str(index * 2))
-            curr = curr.parent
-
-        spine_step = (spine_index + 1) * 2
-        element_path = "/".join(reversed(path_segments))
-        return f"epubcfi(/6/{spine_step}!/{element_path}:0)"
 
     def _generate_xpath_bs4(self, html_content, local_target_index):
         """

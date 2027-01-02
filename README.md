@@ -62,7 +62,7 @@ An empty library is normal. Open **Settings** to connect a service, or [mount a 
 | [KOReader](https://koreader.rocks/) (via KoSync) | E-ink reader progress (Boox, Kobo, jailbroken Kindle, etc.) |
 | [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) | Two-way progress sync, book uploads and read-aloud alignment on v3, with v2 compatibility |
 | [Calibre Desktop](BOOKFUSION.md#send-an-epub-from-calibre-desktop) | Browse EPUBs, track a book, pair it with an audiobook or send it to BookFusion |
-| [Grimmory](https://github.com/grimmory) | Ebook library and shelf manager |
+| [Grimmory](https://github.com/grimmory-tools/grimmory) | Ebook library and shelf manager, with [Kobo sync](KOBO.md) |
 | [Hardcover](https://hardcover.app/) | Reading progress, status, ratings and dates |
 | [BookFusion](https://bookfusion.com/) | [Send EPUBs, import highlights and track progress](BOOKFUSION.md), including experimental two-way Audiobookshelf sync |
 

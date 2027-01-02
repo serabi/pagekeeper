@@ -1,5 +1,5 @@
 """
-Tests for LocatorSearchService — text search, locator ID resolution, CFI resolution.
+Tests for LocatorSearchService — text search, locator ID resolution.
 
 All tests use crafted text and synthetic spine maps — no file I/O or mocking.
 """
@@ -111,8 +111,11 @@ class TestFindTextLocation:
         full_text, spine_map = _make_spine_map([content])
         result = self.service.find_text_location(full_text, spine_map, "CFI generation")
         assert result is not None
-        assert result.cfi is not None
-        assert result.cfi.startswith("epubcfi(")
+        assert result.cfi == "epubcfi(/6/2!/4/2/1:9)"
+
+    def test_chapter_without_a_body_gets_a_chapter_start_cfi(self):
+        full_text, spine_map = _make_spine_map(["<p>First page.</p>", "<p>Loose text.</p>"])
+        assert self.service.find_text_location(full_text, spine_map, "Loose").cfi == "epubcfi(/6/4!/4)"
 
     def test_returns_chapter_progress(self):
         content = "<html><body><p>First half of content. Second half of content here now.</p></body></html>"
@@ -162,24 +165,6 @@ class TestResolveLocatorId:
         assert "Identified paragraph" in result
 
 
-class TestGetTextAroundCfi:
-    def setup_method(self):
-        self.service = LocatorSearchService()
-
-    def test_spine_index_out_of_range_returns_none(self):
-        content = "<html><body><p>Only chapter.</p></body></html>"
-        full_text, spine_map = _make_spine_map([content])
-        # CFI pointing to spine item 99 (doesn't exist)
-        result = self.service.get_text_around_cfi(full_text, spine_map, "epubcfi(/6/200!/4/2/1:0)")
-        assert result is None
-
-    def test_malformed_cfi_returns_none(self):
-        content = "<html><body><p>Some text.</p></body></html>"
-        full_text, spine_map = _make_spine_map([content])
-        result = self.service.get_text_around_cfi(full_text, spine_map, "not_a_valid_cfi")
-        assert result is None
-
-
 class TestNormalize:
     def test_strips_non_alphanumeric(self):
         service = LocatorSearchService()
@@ -212,20 +197,3 @@ class TestGenerateXpathBs4:
         assert xpath == "/body/div/p[1]"
         assert tag is None
         assert not anchored
-
-
-class TestGenerateCfi:
-    def setup_method(self):
-        self.service = LocatorSearchService()
-
-    def test_produces_valid_cfi_format(self):
-        html_content = "<html><body><p>Some text content for CFI.</p></body></html>"
-        cfi = self.service._generate_cfi(0, html_content, 5)
-        assert cfi.startswith("epubcfi(/6/")
-        assert cfi.endswith(":0)")
-
-    def test_no_text_produces_fallback_cfi(self):
-        html_content = "<html><body><img src='x.jpg'/></body></html>"
-        cfi = self.service._generate_cfi(2, html_content, 0)
-        assert cfi.startswith("epubcfi(/6/")
-        assert ":0)" in cfi
