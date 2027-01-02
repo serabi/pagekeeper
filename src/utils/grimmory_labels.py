@@ -14,11 +14,16 @@ def grimmory_enabled(prefix):
     return get_bool(f"{prefix}_ENABLED", default=bool(os.getenv(f"{prefix}_SERVER")))
 
 
+def grimmory_custom_label(prefix):
+    saved = os.getenv(f"{prefix}_LABEL", "").strip()
+    legacy_default = "Grimmory 2" if prefix == "GRIMMORY_2" else "Grimmory"
+    return "" if saved == legacy_default else saved
+
+
 def grimmory_label(instance_id, *, settings=False):
     _, prefix, _, default = GRIMMORY_SERVERS[1 if instance_id == "2" else 0]
-    saved = os.getenv(f"{prefix}_LABEL", "").strip()
-    # Older installations stored the generic product name as the first label.
-    if saved and saved != ("Grimmory 2" if instance_id == "2" else "Grimmory"):
+    saved = grimmory_custom_label(prefix)
+    if saved:
         return saved
     if settings or (grimmory_enabled("GRIMMORY") and grimmory_enabled("GRIMMORY_2")):
         return default

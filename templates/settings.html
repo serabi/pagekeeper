@@ -288,14 +288,13 @@
                     {% for instance, prefix, service, default_name in grimmory_servers %}
                     {% set enabled = get_bool(prefix ~ '_ENABLED') %}
                     {% set body_id = service ~ '_body' %}
-                    {% set saved_name = get_val(prefix ~ '_LABEL')|trim %}
                     <div class="sub-section">
                         {{ service_header('accent-dot-grimmory', get_grimmory_label(instance, settings=true), prefix ~ '_ENABLED', enabled, body_id, service) }}
                         <div id="{{ body_id }}" class="sub-section-body {% if not enabled %}collapsed{% endif %}">
                             <div class="form-group full-width">
                                 <label for="{{ service }}_label">Display Label</label>
                                 <input type="text" id="{{ service }}_label" name="{{ prefix }}_LABEL"
-                                    value="{{ saved_name if saved_name not in ('Grimmory', 'Grimmory 2') else '' }}" placeholder="{{ default_name }}">
+                                    value="{{ get_grimmory_custom_label(prefix) }}" placeholder="{{ default_name }}">
                                 <div class="help-text">Choose a name to identify this server wherever you see its books.</div>
                             </div>
                             <div class="form-group full-width">
