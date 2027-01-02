@@ -345,8 +345,13 @@ def test_reader_still_at_100_after_a_reread_requires_a_confirmed_reset(shelf, mo
     manager.sync_cycle(target_book_id=book.id)
     if not reset_confirmed:
         assert not db.get_states_for_book(book.id)
-    for _ in followup:
+    for position in followup:
+        if position == 0:
+            container.sync_clients = lambda: clients
+            ReadingService(db).set_progress(book.id, 0.25, container)
         manager.sync_cycle(target_book_id=book.id)
+        if position == 0:
+            assert ReadingService.max_progress(db.get_states_for_book(book.id)) == 0.25
     assert db.get_state(book.id, "hardcover").percentage == (followup[-1] if followup else 1)
     assert api.update_progress.call_args.kwargs["expected_read_id"] == 32
 
@@ -416,9 +421,14 @@ def test_manual_rollback_overrides_a_stale_finished_reader_until_it_moves(shelf)
     dates = container.reading_date_service()
     assert dates.auto_complete_finished_books(container)["completed"] == 0
     assert ReadingService.max_progress(db.get_states_for_book(book.id)) == 0.35
+    filters = dict(page=1, page_size=10, search="", sort="progress", direction="desc")
+    assert db.get_dashboard_page(**filters, filter_name="currently_reading")[1] == 1
+    assert db.get_dashboard_page(**filters, filter_name="finished")[1] == 0
     manual = db.get_state(book.id, "manual")
     db.save_state(State(book_id=book.id, client_name="kosync", percentage=0.45, last_updated=manual.last_updated + 1))
+    db.save_state(State(book_id=book.id, client_name="hardcover", percentage=1, last_updated=manual.last_updated + 2))
     assert ReadingService.max_progress(db.get_states_for_book(book.id)) == 0.45
+    assert db.get_dashboard_page(**filters, filter_name="finished")[1] == 0
 
 
 def test_editing_an_edition_during_a_rejected_completion_keeps_the_retry(shelf, web):
@@ -499,12 +509,16 @@ def test_linking_during_a_local_reread_leaves_the_old_open_session_alone(shelf, 
     container.hardcover_service().unlink(book.id)
     reading = ReadingService(db)
     reading.mark_complete_with_sync(book.id, container)
-    assert web.post(f"/api/reading/book/{book.id}/reread").status_code == 200
-    reading.set_progress(book.id, 0.05, container)
+
+    def editions_while_starting_reread(_book_id):
+        assert container.sync_manager().progress_reset_service.start_reread(book.id)["success"]
+        reading.set_progress(book.id, 0.05, container)
+        return [{"id": 19, "pages": 400}]
+
     old_read = {"id": 31, "started_at": "2025-01-03", "finished_at": None}
     api.find_user_book.return_value["user_book_reads"] = [old_read]
     api.get_latest_read.return_value = old_read
-    api.get_book_editions.return_value = [{"id": 19, "pages": 400}]
+    api.get_book_editions.side_effect = editions_while_starting_reread
     api.create_read_with_dates.return_value = 32
     api.update_progress.return_value = {"success": True, "read_id": 32}
     assert web.post(f"/link-hardcover/{book.id}", json={"book_id": 21, "edition_id": 19}).status_code == 200

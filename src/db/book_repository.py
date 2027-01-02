@@ -136,8 +136,17 @@ class BookRepository(BaseRepository):
                     ),
                 ))
 
+            # Match max_reading_progress before filtering and paginating the dashboard.
+            manual = session.query(State).filter(
+                State.book_id == Book.id, State.client_name == "manual", State.percentage.isnot(None),
+            ).correlate(Book)
+            corrected_at = manual.with_entities(State.last_updated).scalar_subquery()
             progress = func.coalesce(
-                session.query(func.max(State.percentage)).filter(State.book_id == Book.id).scalar_subquery(), 0
+                session.query(func.max(State.percentage)).filter(
+                    State.book_id == Book.id, State.client_name != "hardcover",
+                    or_(func.coalesce(corrected_at, 0) == 0, State.last_updated > corrected_at),
+                ).scalar_subquery(),
+                manual.with_entities(State.percentage).scalar_subquery(), 0,
             )
             if filter_name == "currently_reading":
                 query = query.filter(Book.status == "active", progress > 0, progress < 1)

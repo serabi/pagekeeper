@@ -148,9 +148,10 @@ class ProgressResetService:
             return False
 
     def record_reread_reset(self, book, client_name, state):
+        # A reset establishes a baseline. Only reading activity should supersede a manual correction.
         self.database_service.save_state(State(
             book_id=book.id, abs_id=book.abs_id, client_name=client_name.lower(),
-            percentage=0.0, last_updated=time.time(), timestamp=state.get("ts", 0),
+            percentage=0.0, last_updated=0.0, timestamp=state.get("ts", 0),
         ))
 
     def _reset_external_clients(self, book_id, *, reread=False):
