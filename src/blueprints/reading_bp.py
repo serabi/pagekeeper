@@ -65,7 +65,7 @@ def _metadata_override_value(book, field):
     return value if isinstance(value, str) and value else None
 
 
-def _compute_reading_display_names(book, *, grimmory_by_filename=None, abs_metadata_by_id=None):
+def _compute_reading_display_names(book, *, grimmory_by_filename=None, abs_metadata_by_id=None, grimmory_source_id=None):
     """Resolve enriched title/author the same way as reading cards and detail `book` dict.
 
     Used by `_build_book_reading_data` and the metadata-overrides API so clients see
@@ -86,7 +86,7 @@ def _compute_reading_display_names(book, *, grimmory_by_filename=None, abs_metad
 
     display_title = book.title or ""
     display_author = ""
-    bl_meta = find_grimmory_metadata(book, grimmory_by_filename) if grimmory_by_filename else None
+    bl_meta = find_grimmory_metadata(book, grimmory_by_filename, grimmory_source_id) if grimmory_by_filename else None
     if bl_meta and bl_meta.title:
         stems = set()
         for check_fn in (book.ebook_filename, book.original_ebook_filename):
@@ -169,10 +169,12 @@ def _build_book_reading_data(
     grimmory_by_filename=None,
     abs_metadata_by_id=None,
     hardcover_details=None,
+    grimmory_source_id=None,
 ):
     """Build a reading-focused data dict for a single book."""
     names = _compute_reading_display_names(
-        book, grimmory_by_filename=grimmory_by_filename, abs_metadata_by_id=abs_metadata_by_id
+        book, grimmory_by_filename=grimmory_by_filename, abs_metadata_by_id=abs_metadata_by_id,
+        grimmory_source_id=grimmory_source_id,
     )
     display_title = names["display_title"]
     display_author = names["display_author"]
@@ -259,6 +261,7 @@ def reading_index():
     all_hardcover = database_service.get_all_hardcover_details()
     hardcover_by_book = {h.book_id: h for h in all_hardcover}
 
+    grimmory_sources = database_service.get_grimmory_sources_by_book([b.id for b in books])
     all_book_data = [
         _build_book_reading_data(
             b,
@@ -266,6 +269,7 @@ def reading_index():
             grimmory_by_filename,
             abs_metadata_by_id,
             hardcover_details=hardcover_by_book.get(b.id),
+            grimmory_source_id=grimmory_sources.get(b.id),
         )
         for b in books
     ]
@@ -402,6 +406,7 @@ def reading_detail(book_ref):
     )
     abs_metadata_by_id = _get_cached_abs_reading_metadata_by_id()
 
+    grimmory_source = database_service.get_grimmory_sources_by_book([book.id]).get(book.id)
     hc_details = database_service.get_hardcover_details(book.id)
     book_data = _build_book_reading_data(
         book,
@@ -409,6 +414,7 @@ def reading_detail(book_ref):
         grimmory_by_filename,
         abs_metadata_by_id=abs_metadata_by_id,
         hardcover_details=hc_details,
+        grimmory_source_id=grimmory_source,
     )
     journals = database_service.get_reading_journals(book.id)
 
@@ -444,7 +450,7 @@ def reading_detail(book_ref):
     progress_available = progress_connected and (progress_link or (
         book.sync_mode == "audiobook" and book.abs_id and not book.abs_id.startswith("bf-") and book.ebook_filename
     ))
-    metadata = build_book_metadata(book, container, database_service, abs_service)
+    metadata = build_book_metadata(book, container, database_service, abs_service, grimmory_source_id=grimmory_source)
     author_override = _metadata_override_value(book, "author_override")
     if author_override:
         metadata["author"] = author_override
@@ -714,6 +720,7 @@ def update_metadata_overrides(book_ref):
     names = _compute_reading_display_names(
         updated,
         grimmory_by_filename=grimmory_by_filename,
+        grimmory_source_id=database_service.get_grimmory_sources_by_book([book.id]).get(book.id),
         abs_metadata_by_id=abs_metadata_by_id,
     )
 
