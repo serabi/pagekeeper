@@ -7,6 +7,7 @@ settings UI all reference this list so they never drift apart.
 
 SECRET_SETTING_KEYS = frozenset(
     {
+        "CALIBRE_PASSWORD",
         "ABS_KEY",
         "STORYTELLER_PASSWORD",
         "GRIMMORY_PASSWORD",

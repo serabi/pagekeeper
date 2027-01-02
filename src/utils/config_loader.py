@@ -54,6 +54,13 @@ ALL_SETTINGS = [
     "STORYTELLER_ASSETS_DIR",
     "STORYTELLER_IMPORT_DIR",
     "STORYTELLER_FORCE_MODE",
+    # Calibre Desktop
+    "CALIBRE_ENABLED",
+    "CALIBRE_URL",
+    "CALIBRE_LABEL",
+    "CALIBRE_LIBRARY",
+    "CALIBRE_USERNAME",
+    "CALIBRE_PASSWORD",
     # Grimmory
     "GRIMMORY_ENABLED",
     "GRIMMORY_LABEL",
@@ -124,6 +131,7 @@ DEFAULT_CONFIG = {
     "KOSYNC_HASH_METHOD": "content",
     "KOSYNC_ENABLED": "false",
     "STORYTELLER_ENABLED": "false",
+    "CALIBRE_ENABLED": "false",
     "GRIMMORY_ENABLED": "false",
     "GRIMMORY_LABEL": "Grimmory",
     "GRIMMORY_LIBRARY_ID": "",
