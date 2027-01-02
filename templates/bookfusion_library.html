@@ -62,7 +62,9 @@
             <div class="bf-shelf">
                 {% for edition in page.editions %}
                 <label class="bf-edition">
-                    {% if edition.cover_url %}
+                    {% if edition.cover_url and selected.key == 'calibre' %}
+                    <span class="bf-cover" aria-hidden="true" data-thumbnail="{{ edition.cover_url }}">EPUB</span>
+                    {% elif edition.cover_url %}
                     <img alt="" loading="lazy" width="46" height="68" src="{{ edition.cover_url }}">
                     {% else %}
                     <span class="bf-cover" aria-hidden="true">EPUB</span>

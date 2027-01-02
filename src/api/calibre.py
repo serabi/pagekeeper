@@ -25,6 +25,7 @@ class CalibreBook:
     title: str
     authors: str
     path: str
+    thumbnail_version: str = ""
 
 
 @dataclass(frozen=True)
@@ -191,9 +192,31 @@ class CalibreCatalog:
             digest = hashlib.sha256("\0".join(identity).encode()).hexdigest()
             title = entry.findtext(ATOM + "title") or "Untitled"
             authors = ", ".join(node.text for node in entry.findall(f"{ATOM}author/{ATOM}name") if node.text)
+            thumbnail_version = ""
+            for image in entry.findall(ATOM + "link"):
+                if image.get("rel") not in {"http://opds-spec.org/thumbnail", "http://opds-spec.org/image/thumbnail"}:
+                    continue
+                try:
+                    thumb_path, _ = self._location(image.get("href", ""))
+                except (ValueError, CalibreError):
+                    continue
+                if thumb_path == f"{prefix}/get/thumb/{number}/{self.library}":
+                    updated = entry.findtext(ATOM + "updated", "")
+                    thumbnail_version = hashlib.sha256(f"{digest}:{updated}".encode()).hexdigest()
+                    break
             return CalibreBook(
-                f"{number}-{digest}", title, authors, f"/get/epub/{number}/{quote(self.library, safe='')}"
+                f"{number}-{digest}",
+                title,
+                authors,
+                f"/get/epub/{number}/{quote(self.library, safe='')}",
+                thumbnail_version,
             )
+
+    def thumbnail(self, number: int):
+        if not self.library:
+            raise CalibreError("Choose a Calibre library.")
+        path = f"/get/thumb/{number}/{quote(self.library, safe='')}"
+        return self._get(path, params={"sz": "138x204"}, limit=512 * 1024)
 
     def download(self, edition_id, *, limit):
         match = re.fullmatch(r"([0-9]{1,18})-[0-9a-f]{64}", edition_id)
