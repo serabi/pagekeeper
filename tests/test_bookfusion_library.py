@@ -1,6 +1,7 @@
 """Selected Grimmory editions go directly to the BookFusion upload API."""
 
 import io
+import json
 import threading
 import time
 from pathlib import Path
@@ -16,9 +17,11 @@ from src.app_template_context import inject_global_vars
 from src.blueprints.api import api_bp
 from src.blueprints.bookfusion_bp import bookfusion_bp
 from src.blueprints.dashboard import dashboard_bp
+from src.blueprints.reading_bp import reading_bp
 from src.db.database_service import DatabaseService
-from src.db.models import Book, BookfusionBook, GrimmoryBook, State
+from src.db.models import Book, BookfusionBook, GrimmoryBook, KosyncDocument, State
 from src.utils.di_container import Container
+from src.utils.markdown import render_markdown_markup, sanitize_html
 
 
 @pytest.fixture
@@ -135,6 +138,8 @@ def library(tmp_path, monkeypatch):
         app.register_blueprint(bookfusion_bp)
         app.register_blueprint(api_bp)
         app.register_blueprint(dashboard_bp)
+        app.register_blueprint(reading_bp)
+        app.jinja_env.filters.update(markdown=render_markdown_markup, sanitize_html=sanitize_html)
         app.config["abs_service"] = container.abs_service()
         thread = threading.Thread(target=server.serve_forever, args=(0.02,))
         thread.start()
@@ -242,16 +247,41 @@ def test_grimmory_identity_follows_each_result_and_shortcut(library, monkeypatch
 def test_dashboard_uses_the_matching_library_name_link_and_progress(library):
     web, _, db = library
     db.set_setting("dashboard_date_sync_last_run", time.time())
-    book = db.save_book(Book(title="Spring", ebook_filename="spring.epub", sync_mode="ebook_only", status="active"))
-    db.save_grimmory_book(
-        GrimmoryBook(filename="spring.epub", title="Spring", server_id="2", raw_metadata='{"id": 83}')
+    book = db.save_book(
+        Book(
+            title="Spring",
+            ebook_filename="spring.epub",
+            sync_mode="ebook_only",
+            status="active",
+            kosync_doc_id="a" * 32,
+        )
     )
+    db.save_kosync_document(
+        KosyncDocument(
+            document_hash=book.kosync_doc_id, linked_book_id=book.id, source="grimmory", grimmory_id="2:83:42"
+        )
+    )
+    for server, remote_id in (("default", "82"), ("2", "83")):
+        db.save_grimmory_book(
+            GrimmoryBook(
+                filename="spring.epub",
+                title="Spring",
+                server_id=server,
+                raw_metadata=json.dumps({"id": int(remote_id)}),
+                remote_book_id=remote_id,
+                remote_file_id="42",
+            )
+        )
     for client, progress in (("grimmory", 0.15), ("grimmory2", 0.48)):
         db.save_state(State(book_id=book.id, client_name=client, percentage=progress, last_updated=time.time()))
     page = BeautifulSoup(web.get("/").data, "html.parser")
     item = page.select_one('a.service-item[href$="/two/book/83?tab=view"]')
     assert item.select_one(".service-name").get_text(strip=True) == "Library two"
     assert item.select_one(".service-value").get_text(strip=True) == "48.0%"
+    detail = BeautifulSoup(web.get(f"/reading/book/{book.id}").data, "html.parser")
+    link = detail.select_one('a.r-service-row-name[href$="/two/book/83?tab=view"]')
+    assert link.get_text(strip=True) == "Library two"
+    assert link.parent.select_one(".r-service-row-value").get_text(strip=True) == "48.0%"
 
 
 def test_library_pagination_search_and_refresh_stay_on_the_chosen_source(library):

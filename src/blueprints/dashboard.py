@@ -113,6 +113,7 @@ def index():
 
     # Fetch Grimmory metadata for ebook-only title/author enrichment
     enabled_bl_ids = get_enabled_grimmory_server_ids()
+    grimmory_sources = database_service.get_grimmory_sources_by_book(book_ids)
     grimmory_by_filename = database_service.get_grimmory_by_filename(enabled_server_ids=enabled_bl_ids, filenames=filenames)
     grimmory_by_filename_all = database_service.get_grimmory_by_filename(filenames=filenames)  # unfiltered fallback
 
@@ -170,10 +171,11 @@ def index():
             book_type = "linked"
 
         # bl_meta: filtered to enabled instances (used for covers/deep-links)
-        bl_meta = find_grimmory_metadata(book, grimmory_by_filename)
+        source_id = grimmory_sources.get(book.id)
+        bl_meta = find_grimmory_metadata(book, grimmory_by_filename, source_id)
 
         # bl_meta_enrichment: unfiltered fallback for title/author (stale metadata is fine)
-        bl_meta_enrichment = bl_meta or find_grimmory_metadata(book, grimmory_by_filename_all)
+        bl_meta_enrichment = bl_meta or find_grimmory_metadata(book, grimmory_by_filename_all, source_id)
 
         # Skip ABS metadata enrichment for ebook-only books (synthetic ID won't resolve)
         if book_type == "ebook-only":
