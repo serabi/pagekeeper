@@ -46,6 +46,9 @@ restore before using it for your current read.
 4. Let your reading app save its position, then choose **Sync Now** in PageKeeper
    or wait for the next scheduled sync. Open the other app after sync finishes.
 
+For an active book, you can also open the dashboard card’s **Actions** menu
+and choose **BookFusion** to link the edition or check its progress.
+
 **Ebook only.** PageKeeper records the position locally without requiring audio
 or alignment. A new book becomes active after more than 1% progress. Checking
 an unchanged position leaves the activity date alone. If you add an audiobook
