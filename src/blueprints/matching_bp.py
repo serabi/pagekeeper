@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, session, url_for
 from markupsafe import Markup
 
+from src.api.storyteller_readium import available_formats
 from src.blueprints import calibre
 from src.blueprints.helpers import (
     EbookResult,
@@ -31,6 +32,7 @@ from src.blueprints.helpers import (
 )
 from src.services.book_intake_service import BookIntakeService
 from src.services.library_browser import LibraryError
+from src.services.storyteller_submission_service import force_storyteller
 from src.utils.grimmory_labels import grimmory_label
 from src.utils.logging_utils import sanitize_log_data
 from src.utils.managed_epub import is_calibre_book
@@ -41,8 +43,8 @@ logger = logging.getLogger(__name__)
 _RECENT_ACTIVITY_CUTOFF = timedelta(days=30)
 
 _AUDIOBOOK_REVIEW_SOURCES = frozenset({"abs", "grimmory"})
-_EBOOK_REVIEW_SOURCES = frozenset({"grimmory", "kosync"})
-_EBOOK_MATCH_SOURCES = frozenset({"grimmory", "kosync", "filesystem", "abs_ebook"})
+_EBOOK_REVIEW_SOURCES = frozenset({"grimmory", "kosync", "storyteller"})
+_EBOOK_MATCH_SOURCES = frozenset({"grimmory", "kosync", "filesystem", "abs_ebook", "storyteller"})
 _AUDIO_MATCH_SOURCES = frozenset({"abs", "abs_audiobook", "grimmory"})
 
 matching_bp = Blueprint("matching", __name__)
@@ -124,7 +126,7 @@ def _build_batch_queue_item(item):
     elif item.get("ebook_only"):
         status_label = "Ebook Only"
         status_kind = "ebook-only"
-    elif item.get("abs_id") and item.get("ebook_filename"):
+    elif item.get("abs_id") and (item.get("ebook_filename") or storyteller_selected):
         status_label = "Ready"
         status_kind = "ready"
     else:
@@ -240,6 +242,10 @@ def _is_supported_review_match(detected, match):
     source_format = _declared_media_format(detected)
     match_source = _match_source(match)
     match_format = _declared_media_format(match)
+    if detected.source == "storyteller" and match_source not in ("abs", "abs_audiobook"):
+        return False
+    if match_source == "storyteller" and detected.source != "abs":
+        return False
     return (
         detected.source in _AUDIOBOOK_REVIEW_SOURCES
         and source_format == "audiobook"
@@ -272,6 +278,8 @@ def _manual_companion_matches(container, detected):
 
 
 def _pairing_review_url(detected, match=None):
+    if detected.source == "storyteller" and _declared_media_format(detected) == "audiobook":
+        return url_for("matching.match", search=detected.title, storyteller_uuid=detected.source_id)
     match = match or {}
     candidate_source = _match_source(match)
     params = {
@@ -489,7 +497,9 @@ def _load_pairing_review(container, database_service, values, method="GET"):
     supported_detected = (detected_format == "audiobook" and detected.source in _AUDIOBOOK_REVIEW_SOURCES) or (
         detected_format == "ebook" and detected.source in _EBOOK_REVIEW_SOURCES
     )
-    if not supported_detected:
+    if not supported_detected or (
+        detected.source == "storyteller" and not container.storyteller_client().is_configured()
+    ):
         return None, "This source cannot yet be paired with the current write path.", 409, True
 
     status = getattr(detected, "status", "detected")
@@ -635,7 +645,19 @@ def _exact_review_editions(container, review):
     ebook_source_id = None
     grimmory_book, grimmory_client = None, None
     ebook_source = detected.source if ebook_item is detected else _match_source(candidate)
-    if ebook_source == "grimmory":
+    storyteller_uuid = None
+    if ebook_source == "storyteller":
+        if audio_identity[0] != "abs":
+            return None, "Choose an Audiobookshelf companion for this Storyteller edition."
+        identity = _detected_identity(detected) if ebook_item is detected else _match_identity(candidate)
+        storyteller_uuid = identity[1] if identity else None
+        client = container.storyteller_client()
+        details = client.get_book_details(storyteller_uuid) if storyteller_uuid and client.is_configured() else None
+        if not details or details.get("uuid") != storyteller_uuid or "ebook" not in available_formats(details):
+            return None, "The original EPUB is unavailable for this Storyteller edition."
+        ebook_filename = None
+        ebook = EbookResult("", title=details["title"], source="storyteller", source_id=storyteller_uuid)
+    elif ebook_source == "grimmory":
         expected_id = candidate.get("id") if ebook_item is candidate else detected.source_id
         grimmory_book, grimmory_client = find_in_grimmory(ebook_filename, expected_id)
         ebook = None
@@ -670,6 +692,7 @@ def _exact_review_editions(container, review):
         "audio_source_id": audio_identity[1],
         "audio": audio,
         "ebook": ebook,
+        "storyteller_uuid": storyteller_uuid,
         "ebook_filename": ebook_filename,
         "ebook_source_id": ebook_source_id,
     }, None
@@ -708,7 +731,7 @@ def _match_page_capabilities(container, abs_service):
     has_abs_ebooks = getattr(abs_service, "has_ebook_libraries", lambda: False)
     return {
         "storyteller_submit_available": storyteller_submit_available,
-        "storyteller_force_mode": os.environ.get("STORYTELLER_FORCE_MODE", "false").lower() == "true",
+        "storyteller_force_mode": force_storyteller(),
         "storyteller_configured": container.storyteller_client().is_configured(),
         "abs_configured": abs_service.is_available(),
         "has_ebook_sources": (
@@ -889,6 +912,7 @@ def _render_match_page(
         audiobooks=audiobooks,
         ebooks=ebooks,
         storyteller_books=storyteller_books,
+        selected_storyteller_uuid=values.get("storyteller_uuid"),
         search=_escape_template_value(search),
         get_title=manager.get_audiobook_title,
         attach_to=_escape_template_value(attach_to),
@@ -942,7 +966,7 @@ def _commit_pairing(container, manager, review, editions, confirm_combine=False,
         ebook_filename=ebook_filename,
         ebook_source_id=ebook_source_id,
         duration=manager.get_duration(selected_ab),
-        storyteller_uuid=None,
+        storyteller_uuid=editions.get("storyteller_uuid"),
         storyteller_submit=False,
         author=get_audiobook_author(selected_ab),
         subtitle=metadata.get("subtitle") or None,
@@ -1304,7 +1328,7 @@ def match():
         storyteller_uuid = request.form.get("storyteller_uuid")
         storyteller_submit = request.form.get("storyteller_submit")
 
-        if not ebook_filename:
+        if not ebook_filename and not storyteller_uuid:
             return "An ebook selection is required for audiobook + ebook matching", 400
 
         audiobooks = abs_service.get_audiobooks()
@@ -1380,16 +1404,16 @@ def batch_match():
                     return redirect(url_for("matching.batch_match", search=_redirect_search_value()))
 
             # Dedup key: audiobook, qualified ebook source, then legacy filename.
-            queue_key = abs_id or ebook_source_id or ebook_filename
+            queue_key = abs_id or ebook_source_id or ebook_filename or f"storyteller:{storyteller_uuid}"
             if not any(item.get("queue_key") == queue_key for item in session["queue"]):
-                is_ebook_only = not abs_id and (ebook_filename or storyteller_uuid)
-                is_audio_only = abs_id and not ebook_filename and not storyteller_uuid
+                is_ebook_only = not abs_id and bool(ebook_filename or storyteller_uuid)
+                is_audio_only = bool(abs_id) and not ebook_filename and not storyteller_uuid
                 title = (
                     manager.get_audiobook_title(selected_ab)
                     if selected_ab
                     else ebook_display_name or Path(ebook_filename).stem
                     if ebook_filename
-                    else "Storyteller Book"
+                    else request.form.get("storyteller_title") or "Storyteller Book"
                 )
                 _ab_meta = (selected_ab or {}).get("media", {}).get("metadata", {})
                 session["queue"].append(
@@ -1442,7 +1466,7 @@ def batch_match():
                             storyteller_uuid=item.get("storyteller_uuid") or None,
                             storyteller_title=item.get("title", "Storyteller Book"),
                         )
-                    elif item.get("ebook_filename"):
+                    elif item.get("ebook_filename") or item.get("storyteller_uuid"):
                         result = intake_service.map_audiobook_ebook(
                             abs_id=item["abs_id"], title=item["title"],
                             ebook_filename=item["ebook_filename"],
@@ -1494,7 +1518,7 @@ def batch_match():
     except Exception as e:
         logger.debug("Storyteller submission availability check failed: %s", e)
 
-    storyteller_force_mode = os.environ.get("STORYTELLER_FORCE_MODE", "false").lower() == "true"
+    storyteller_force_mode = force_storyteller()
     storyteller_configured = container.storyteller_client().is_configured()
 
     abs_configured = abs_service.is_available()
