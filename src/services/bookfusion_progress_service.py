@@ -80,33 +80,30 @@ class BookFusionProgressService:
             return None
         return self._book(link)
 
-    def _track_ebook(self, link, position):
+    def _track_ebook(self, link, position, index, text, spine):
         percentage = float(position["percentage"]) / 100
         with self.reader.lock:
             book = self._active_book(link)
             if not book:
                 return
             previous = self.db.get_state(book.id, "bookfusion")
-            if previous and (
-                previous.percentage > percentage
-                or (previous.percentage == percentage and previous.cfi == position.get("cfi"))
-            ):
+            if previous and (previous.percentage > percentage or _same_passage(previous, position, index, text, spine)):
                 return
             verified_epub(self.parser, book, link.ebook_sha256)
             if book.status == "not_started":
                 result = StatusMachine(self.db).promote_not_started(book, percentage, source_label="BookFusion")
                 if not result or not result.get("success"):
                     return
-            self._save_position(book, position)
+            self._save_position(book, position, percentage)
 
-    def _save_position(self, book, position, audio_time=None):
+    def _save_position(self, book, position, percentage, audio_time=None):
         self.db.save_state(
             State(
                 book_id=book.id,
                 abs_id=book.abs_id,
                 client_name="bookfusion",
                 last_updated=time.time(),
-                percentage=float(position["percentage"]) / 100,
+                percentage=percentage,
                 cfi=position.get("cfi"),
                 timestamp=audio_time,
             )
@@ -126,7 +123,7 @@ class BookFusionProgressService:
         position = self.reader.get_position(link.user_book_id)
         index = reading_offset(position, text, spine)
         if book.sync_mode == "ebook_only":
-            self._track_ebook(link, position)
+            self._track_ebook(link, position, index, text, spine)
             return None
 
         ebook_time = self.alignment.get_time_for_text(book.id, char_offset_hint=index) if index else 0
@@ -134,7 +131,6 @@ class BookFusionProgressService:
         if ebook_time is None or book.duration and max(current_time, ebook_time) > book.duration + 1:
             raise ReaderError("This position is outside the available audio alignment.")
         previous = self.db.get_state(book.id, "bookfusion")
-        percentage = float(position["percentage"]) / 100
         if (
             previous
             and previous.timestamp == current_time
@@ -152,6 +148,15 @@ class BookFusionProgressService:
             if target is None or target <= index:
                 raise ReaderError("This position is outside the available EPUB alignment.")
             outgoing = reading_position(target, text, spine)
+
+        # The dashboard and completion jobs use this fraction. A reader's estimate
+        # must not override the passage we actually aligned with the audiobook.
+        if to_reader or position.get("cfi"):
+            aligned_time = current_time if to_reader else ebook_time
+            aligned_index = target if to_reader else index
+            percentage = min(1.0, aligned_time / book.duration) if book.duration else aligned_index / len(text)
+        else:
+            percentage = float(position["percentage"]) / 100
 
         with self.reader.lock:
             book = self._active_book(link)
@@ -186,5 +191,5 @@ class BookFusionProgressService:
                 self.reader.put_position(link.user_book_id, outgoing)
                 position = outgoing
 
-            self._save_position(book, position, current_time)
+            self._save_position(book, position, percentage, current_time)
             return current_time if to_audio else None

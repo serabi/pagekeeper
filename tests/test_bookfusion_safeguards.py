@@ -37,6 +37,30 @@ def test_reopening_the_same_passage_does_not_echo_the_audio_offset(linked, servi
     assert linked.db.get_bookfusion_progress_link(linked.book.id).last_error is None
 
 
+def test_ebook_reopen_with_recalculated_percentage_preserves_activity(ebook_only, services):
+    book_id = ebook_only.book.id
+    services.position = {"percentage": 27.5, "cfi": "epubcfi(/6/2!/4/2/1:3)"}
+    ebook_only.manager.sync_cycle(book_id)
+    previous = ebook_only.db.get_state(book_id, "bookfusion")
+    services.position = {"percentage": 27.5416, "cfi": "epubcfi(/6/2!/4/2[snow]/1:3)"}
+    ebook_only.manager.sync_cycle(book_id)
+    current = ebook_only.db.get_state(book_id, "bookfusion")
+    assert current.last_updated == previous.last_updated
+    assert current.percentage == 0.275
+    assert ebook_only.db.get_bookfusion_progress_link(book_id).last_error is None
+
+
+def test_stale_percentage_cannot_complete_audio_midway_through_the_book(linked, services):
+    book_id = linked.book.id
+    services.position = {"percentage": 99.1, "cfi": "epubcfi(/6/4!/4/2/3:4)"}
+    linked.manager.sync_cycle(book_id)
+    assert services.audio_updates == [405]
+    container = linked.container
+    assert container.reading_date_service().auto_complete_finished_books(container) == {"completed": 0, "errors": 0}
+    assert ReadingService.max_progress(linked.db.get_states_for_book(book_id)) == pytest.approx(0.405)
+    assert not any(method == "PATCH" for method, _, _ in services.requests)
+
+
 def test_saved_anonymous_calibre_does_not_inherit_startup_credentials(tmp_path, monkeypatch):
     db = DatabaseService(str(tmp_path / "settings.db"))
     try:
