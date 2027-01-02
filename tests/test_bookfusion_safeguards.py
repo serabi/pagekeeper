@@ -67,15 +67,25 @@ def test_detaching_ebook_keeps_only_local_reading_progress(ebook_only, services,
     assert ReadingService.max_progress(ebook_only.db.get_states_for_book(book_id)) == 0.45
 
 
-def test_adding_audio_cannot_finish_it_from_an_ebook_position(ebook_only, services, monkeypatch):
+@pytest.mark.parametrize("source", ["abs", "grimmory", "grimmory-after-unlink"])
+def test_adding_audio_cannot_finish_it_from_an_ebook_position(ebook_only, services, monkeypatch, source):
     book_id = ebook_only.book.id
     services.position = {"percentage": 100}
     ebook_only.manager.sync_cycle(book_id)
-    monkeypatch.setenv("ABS_ENABLED", "true")
-    book = ebook_only.db.attach_audiobook_to_book(
-        book_id, None, "audio", {"sync_mode": "audiobook", "duration": 1000, "status": "active"}
-    )
     container = ebook_only.container
+    if source == "abs":
+        monkeypatch.setenv("ABS_ENABLED", "true")
+        book = ebook_only.db.attach_audiobook_to_book(
+            book_id, None, "audio", {"sync_mode": "audiobook", "duration": 1000, "status": "active"}
+        )
+    else:
+        if source == "grimmory-after-unlink":
+            assert ebook_only.web.post(ebook_only.url + "/unlink").status_code == 200
+        book = ebook_only.db.get_book_by_id(book_id)
+        book.kosync_doc_id = container.ebook_parser().get_kosync_id(ebook_only.epub)
+        book.grimmory_audio_source_id = "default:8:73"
+        book.sync_mode = "audiobook"
+        book = ebook_only.db.save_book_with_kosync_ownership(book)
     assert container.reading_date_service().auto_complete_finished_books(container)["completed"] == 0
     assert ebook_only.db.get_book_by_id(book.id).status == "active"
     assert ebook_only.db.get_bookfusion_progress_link(book.id) is None
