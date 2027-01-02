@@ -373,3 +373,8 @@
     flex: 1;
   }
 }
+
+html[data-theme="vici"] .page-header h1 {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}

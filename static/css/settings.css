@@ -215,9 +215,10 @@ input[aria-invalid="true"] {
 }
 
 html[data-theme="vici"] .sidebar-tab.active {
-  color: var(--color-on-primary);
-  background: var(--vici-mint);
-  box-shadow: 0 3px #28886e;
+  color: #fff;
+  background: var(--vici-red);
+  border-color: var(--vici-red-edge);
+  box-shadow: 0 4px #000;
 }
 
 html[data-theme="vici"] .sidebar-tab:focus-visible {
@@ -275,6 +276,11 @@ html[data-theme="vici"] .sidebar-tab:focus-visible {
   color: var(--color-text-muted);
   font-size: 15px;
   line-height: 1.5;
+}
+
+/* Keeps a field row from touching the section after it. */
+.field-grid + .sub-section {
+  margin-top: 20px;
 }
 
 .sub-section {

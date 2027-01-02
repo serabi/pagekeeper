@@ -1034,3 +1034,7 @@ details[open] > summary .bp-chevron {
     transition: none;
   }
 }
+
+html[data-theme="vici"] :is(.bp-cover > img, .bp-cover-placeholder) {
+  border: 2px solid var(--color-primary);
+}
