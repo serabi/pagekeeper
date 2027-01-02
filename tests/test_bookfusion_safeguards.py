@@ -6,6 +6,7 @@ from zipfile import ZipFile
 import pytest
 from test_bookfusion_library import library
 from test_bookfusion_progress import ROOT, ebook_only, linked, local_edition, reader, services
+from test_settings_repository_encryption import encryption_key
 
 from src.db.database_service import DatabaseService
 from src.db.models import Book, KosyncDocument
@@ -97,7 +98,7 @@ def test_pairing_a_device_preserves_the_confirmed_bookfusion_edition(ebook_only,
     assert ebook_only.db.get_state(book.id, "bookfusion").percentage == 0.34
 
 
-def test_saved_anonymous_calibre_does_not_inherit_startup_credentials(tmp_path, monkeypatch):
+def test_saved_anonymous_calibre_does_not_inherit_startup_credentials(tmp_path, monkeypatch, encryption_key):
     db = DatabaseService(str(tmp_path / "settings.db"))
     try:
         db.set_settings({"CALIBRE_URL": "https://new.example", "CALIBRE_USERNAME": "", "CALIBRE_PASSWORD": ""})
