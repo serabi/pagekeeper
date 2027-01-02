@@ -11,6 +11,8 @@ logger = logging.getLogger(__name__)
 
 def _linux_capacity(cpus, proc=Path("/proc"), root=Path("/sys/fs/cgroup")):
     """Apply the tightest visible cgroup v2 limits, including parent slices."""
+    if not (root / "cgroup.controllers").is_file():
+        raise ValueError("Unknown cgroup version")
     meminfo = (proc / "meminfo").read_text().splitlines()
     available = next(int(line.split()[1]) * 1024 for line in meminfo if line.startswith("MemAvailable:"))
     groups = (proc / "self/cgroup").read_text().splitlines()
@@ -27,6 +29,11 @@ def _linux_capacity(cpus, proc=Path("/proc"), root=Path("/sys/fs/cgroup")):
             maximum = (group / "memory.max").read_text().strip()
             if maximum != "max":
                 used = int((group / "memory.current").read_text())
+                # A long decoded WAV can fill the reclaimable file cache.
+                stats = dict(line.split() for line in (group / "memory.stat").read_text().splitlines())
+                inactive = int(stats.get("inactive_file", 0))
+                dirty = int(stats.get("file_dirty", 0)) + int(stats.get("file_writeback", 0))
+                used -= min(used, max(0, inactive - dirty))
                 available = min(available, int(maximum) - used)
         if group == root:
             return cpus, available
@@ -39,6 +46,8 @@ def _cpu_workers(chunks, limit):
         return 1
     cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 1
     try:
+        if hasattr(os, "sched_getaffinity"):
+            cpus = min(cpus, len(os.sched_getaffinity(0)))
         cpus, available = _linux_capacity(cpus)
     except (OSError, ValueError, StopIteration, IndexError, ZeroDivisionError):
         if limit == "auto":
@@ -61,7 +70,7 @@ class LocalWhisperProvider:
         self.model_size = settings.get("WHISPER_MODEL", "base")
         self.whisper_device = settings.get("WHISPER_DEVICE", "auto").lower()
         self.whisper_compute_type = settings.get("WHISPER_COMPUTE_TYPE", "auto").lower()
-        self.worker_limit = settings.get("WHISPER_CPU_WORKERS", "auto")
+        self.worker_limit = settings.get("WHISPER_CPU_WORKERS", "auto").strip().lower()
         self._workers = 1
         self._model = None
 
@@ -86,13 +95,15 @@ class LocalWhisperProvider:
 
         return device, compute_type
 
-    def prepare(self, chunks=1):
+    def prepare(self, chunks=1, on_load=None):
         workers = 1
         if self.model_size == "tiny" and self._get_device_config() == ("cpu", "int8"):
             workers = _cpu_workers(chunks, self.worker_limit)
         if workers != self._workers:
             self._model = None
             self._workers = workers
+        if self._model is None and on_load:
+            on_load()
         self._get_model()
         return workers
 

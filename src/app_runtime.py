@@ -11,6 +11,7 @@ import schedule
 from flask import Flask
 
 from src.api.kosync_server import kosync_sync_bp
+from src.services.background_job_service import BackgroundJobService
 from src.utils.runtime_config import get_bool, get_float, get_str
 from src.version import get_update_status
 
@@ -431,6 +432,8 @@ def start_split_port_server(app, port):
 
 
 def handle_exit_signal(signum, frame):
+    # Stop the decoder pool before Python waits for its workers on exit.
+    BackgroundJobService.shutdown_requested.set()
     logger.warning("Received signal %s - Shutting down...", signum)
     for handler in logger.handlers:
         handler.flush()

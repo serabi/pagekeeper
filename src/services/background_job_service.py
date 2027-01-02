@@ -23,6 +23,8 @@ class JobStopped(Exception):
 class BackgroundJobService:
     """Handles background transcription/alignment jobs for books."""
 
+    shutdown_requested = threading.Event()
+
     def __init__(
         self,
         database_service,
@@ -211,6 +213,8 @@ class BackgroundJobService:
     @contextmanager
     def _current_attempt(self, book_id, attempt):
         with self._job_lock:
+            if self.shutdown_requested.is_set():
+                raise JobStopped()
             if attempt is not None:
                 book = self.database_service.get_book_by_id(book_id)
                 job = self.database_service.get_latest_job(book_id)
