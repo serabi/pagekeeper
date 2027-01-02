@@ -1,0 +1,30 @@
+{# Small pieces shared by the two book pages. #}
+{% macro back_link(url, label) %}
+<a href="{{ url }}" class="bp-back">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 12L6 8L10 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    {{ label }}
+</a>
+{% endmacro %}
+
+{% macro chevron() %}<svg class="bp-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endmacro %}
+
+{% macro dots() %}<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.7"/><circle cx="10" cy="10" r="1.7"/><circle cx="16" cy="10" r="1.7"/></svg>{% endmacro %}
+
+{% macro close_button() %}<button type="button" class="bp-close" data-close aria-label="Close"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13"/></svg></button>{% endmacro %}
+
+{% macro rating_stars(book_id, rating) %}
+<fieldset class="bp-rating" id="rating-stars" data-book-id="{{ book_id }}" data-rating="{{ rating }}" aria-label="Your rating">
+    {% for star in range(1, 6) %}
+    <span class="bp-star" {% if rating >= star %}data-fill="full"{% elif rating >= star - 0.5 %}data-fill="half"{% endif %}>
+        {% for layer in ('', 'bp-star-on') %}
+        <svg class="{{ layer }}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1z"/></svg>
+        {% endfor %}
+        {% for value in (star - 0.5, star) %}
+        <input type="radio" name="rating" value="{{ value }}" aria-label="{{ '%g'|format(value) }} out of 5" {% if rating == value %}checked{% endif %}>
+        {% endfor %}
+    </span>
+    {% endfor %}
+</fieldset>
+{% endmacro %}
+
+{% macro quote_block(text) %}<blockquote class="bp-quote" data-clamp="5">{{ text | sanitize_html }}</blockquote>{% endmacro %}

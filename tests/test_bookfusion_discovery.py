@@ -103,7 +103,7 @@ def test_disabled_book_page_keeps_local_import_without_refresh(database, monkeyp
     database.link_bookfusion_highlights_by_book_id("bf-1", book.id)
     client = app.test_client()
     page = client.get(f"/reading/book/{book.id}").text
-    assert 'id="bulk-import-highlights"' in page
+    assert 'data-action="save-highlights"' in page
     assert 'id="bf-refresh-highlights-btn"' not in page
     response = client.post("/api/bookfusion/save-journal", json={"abs_id": book.id})
     assert response.json["saved"] == 1

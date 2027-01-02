@@ -312,9 +312,9 @@ def test_dashboard_uses_the_matching_library_name_link_and_progress(library):
     assert item.select_one(".service-name").get_text(strip=True) == "Library two"
     assert item.select_one(".service-value").get_text(strip=True) == "48.0%"
     detail = BeautifulSoup(web.get(f"/reading/book/{book.id}").data, "html.parser")
-    link = detail.select_one('a.r-service-row-name[href$="/two/book/83?tab=view"]')
+    link = detail.select_one('.bp-conn a[href$="/two/book/83?tab=view"]')
     assert link.get_text(strip=True) == "Library two"
-    assert link.parent.select_one(".r-service-row-value").get_text(strip=True) == "48.0%"
+    assert link.find_parent(class_="bp-conn").select_one(".bp-conn-value").get_text(strip=True) == "48.0%"
 
 
 def test_library_pagination_search_and_refresh_stay_on_the_chosen_source(library):

@@ -1,47 +1,54 @@
-<div id="bf-progress" data-book-id="{{ book.id }}" data-ebook-only="{{ 'true' if book.book_type == 'ebook-only' else 'false' }}"
-    data-ebook="{{ book.ebook_filename }}" data-audio="{{ book.abs_id or '' }}">
-    <div class="r-service-row">
-        <img src="/static/bookfusion-logo.svg" alt="" class="r-service-row-icon">
-        <span class="r-service-row-name">BookFusion progress</span>
-        {% if not bookfusion_progress_connected %}
-        <a href="/settings?tab=bookfusion&amp;focus=bf-connect" class="r-service-row-link-action">Connect</a>
+<div class="bp-conn" id="bf-progress" data-book-id="{{ book.id }}" data-ebook-only="{{ 'true' if book.book_type == 'ebook-only' else 'false' }}"
+    data-ebook="{{ book.ebook_filename or '' }}" data-audio="{{ book.abs_id or '' }}">
+    <div class="bp-conn-row">
+        <img src="/static/bookfusion-logo.svg" alt="" class="bp-conn-icon">
+        <div class="bp-conn-text">BookFusion
+            {% if bookfusion_progress_link %}<small>{{ bookfusion_progress_link.title }}</small>
+            {% elif integrations.bookfusion %}<small>Highlights linked</small>{% endif %}
+        </div>
+        {% if not bookfusion_progress_available %}
+        {% if bookfusion_upload_eligible %}<button type="button" class="bp-link" data-action="send-to-bookfusion">Send EPUB</button>{% endif %}
+        {% elif not bookfusion_progress_connected %}
+        <a href="/settings?tab=bookfusion&amp;focus=bf-connect" class="bp-link">Connect</a>
         {% elif bookfusion_progress_link %}
         {% if service_states.bookfusion is defined and not bookfusion_progress_changed %}
-        <span class="r-service-row-value">{{ '%.1f' | format(service_states.bookfusion.percentage) }}%</span>
+        <span class="bp-conn-value">{{ '%.1f' | format(service_states.bookfusion.percentage) }}%</span>
         {% endif %}
-        <button type="button" class="r-service-row-action" id="bf-unlink">Unlink</button>
+        <button type="button" class="bp-link" id="bf-unlink">Unlink</button>
         {% else %}
-        <button type="button" class="r-service-row-link-action" id="bf-show-search" aria-expanded="false" aria-controls="bf-editions">Link EPUB</button>
+        <button type="button" class="bp-link" id="bf-show-search" aria-expanded="false" aria-controls="bf-editions">Link EPUB</button>
         {% endif %}
     </div>
     {% if bookfusion_progress_link %}
-    <div class="bf-progress-info">
-        <strong>{{ bookfusion_progress_link.title }}</strong>
+    <div class="bp-conn-note">
         {% if bookfusion_progress_changed %}
-        <div>The paired files changed. Unlink this edition and choose the matching EPUB.</div>
+        <p>The paired files changed. Unlink this edition and choose the matching EPUB.</p>
         {% elif bookfusion_progress_link.last_error %}
-        <div>{{ bookfusion_progress_link.last_error }}</div>
+        <p>{{ bookfusion_progress_link.last_error }}</p>
         {% elif book.status in ('pending', 'processing') %}
-        <div>Waiting for audio alignment.</div>
+        <p>Waiting for the audio and text match.</p>
         {% elif book.book_type != 'ebook-only' and not services_enabled.abs %}
-        <div>Connect Audiobookshelf in Settings to sync progress.</div>
+        <p>Connect Audiobookshelf in Settings to sync progress.</p>
         {% elif book.status not in ('active', 'not_started') %}
-        <div>Sync paused until you resume this book.</div>
+        <p>Sync paused until you resume this book.</p>
         {% elif book.book_type != 'ebook-only' and not alignment_info %}
-        <div>Waiting for audio alignment.</div>
+        <p>Waiting for the audio and text match.</p>
         {% elif service_states.bookfusion is not defined %}
-        <div>Ready for the next sync. Use Sync Now to {% if book.book_type == 'ebook-only' %}check BookFusion progress{% else %}check both positions{% endif %}.</div>
+        <p>Ready for the next sync. Use Sync now to {% if book.book_type == 'ebook-only' %}check BookFusion progress{% else %}check both positions{% endif %}.</p>
         {% endif %}
     </div>
     {% elif bookfusion_progress_connected %}
-    <div class="bf-progress-info" id="bf-editions" hidden>
-        <label for="bf-query">Find the same edition as <strong>{{ calibre_filename or book.ebook_filename }}</strong> in your BookFusion library.</label>
-        <form id="bf-search">
+    <div id="bf-editions" hidden>
+        <p class="bp-facts">Find the same edition as <strong>{{ calibre_filename or book.ebook_filename }}</strong> in your BookFusion library.</p>
+        <form id="bf-search" class="bp-search">
             <input id="bf-query" type="search" value="{{ book.title }}" required maxlength="500" aria-label="BookFusion title">
-            <button class="btn btn-sm" type="submit">Search</button>
+            <button class="bp-quiet" type="submit">Search</button>
         </form>
         <div id="bf-results"></div>
     </div>
     {% endif %}
-    <div class="bf-progress-info" role="status" id="bf-progress-status"></div>
+    {% if bookfusion_progress_available and bookfusion_upload_eligible and not bookfusion_progress_link %}
+    <div class="bp-conn-note">Not in BookFusion yet? <button type="button" class="bp-link" data-action="send-to-bookfusion">Send this EPUB</button></div>
+    {% endif %}
+    <p class="bp-feedback" role="status" id="bf-progress-status"></p>
 </div>

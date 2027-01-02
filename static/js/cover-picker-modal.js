@@ -1,310 +1,101 @@
-/**
- * Cover Picker Modal
- * Allows users to search Hardcover for cover images or paste a custom URL.
- */
+/* PageKeeper: choose a cover from Hardcover or an image link.
+   Needs the #cover-picker-modal dialog and book-page.js. */
 
-var coverPickerState = {
-    bookId: null,
-    currentTitle: '',
-    currentQuery: '',
-    currentRequestId: 0
-};
+(function () {
+    'use strict';
 
-async function readJsonResponse(resp) {
-    try {
-        return await resp.json();
-    } catch (err) {
-        return null;
+    const byId = id => document.getElementById(id);
+    const dialog = byId('cover-picker-modal');
+    const input = byId('cp-search-input');
+    const results = byId('cp-results');
+    const status = byId('cp-status');
+    let save = null;
+    let request = 0;
+
+    function say(message, state) {
+        status.textContent = message;
+        status.dataset.state = state || '';
     }
-}
 
-function toCssUrl(url) {
-    return 'url(' + JSON.stringify(String(url)) + ')';
-}
-
-function openCoverPicker(bookId, currentTitle) {
-    coverPickerState.bookId = bookId;
-    coverPickerState.currentTitle = currentTitle || '';
-
-    var modal = document.getElementById('cover-picker-modal');
-    modal.style.display = '';
-
-    // Show search tab by default
-    switchCoverTab('search');
-
-    var searchInput = document.getElementById('cp-search-input');
-    searchInput.value = currentTitle;
-
-    // Auto-search if we have a title
-    if (currentTitle) {
-        searchCovers(currentTitle);
+    function resultCard(book) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        const image = document.createElement('img');
+        image.src = book.cached_image;
+        image.alt = '';
+        image.addEventListener('error', () => card.remove());
+        card.append(image, [book.title, book.author].filter(Boolean).join(', '));
+        card.addEventListener('click', () => changeCover({
+            source: 'hardcover', book_id: book.book_id, cached_image: book.cached_image, slug: book.slug
+        }));
+        return card;
     }
-}
 
-function closeCoverPicker() {
-    document.getElementById('cover-picker-modal').style.display = 'none';
-    coverPickerState.bookId = null;
-    coverPickerState.currentQuery = '';
-    coverPickerState.currentRequestId += 1;
-    document.getElementById('cp-results').replaceChildren();
-    document.getElementById('cp-search-input').value = '';
-    document.getElementById('cp-custom-url').value = '';
-    document.getElementById('cp-status').textContent = '';
-}
-
-function switchCoverTab(tab) {
-    var searchTab = document.getElementById('cp-tab-search');
-    var customTab = document.getElementById('cp-tab-custom');
-    var searchPane = document.getElementById('cp-search-pane');
-    var customPane = document.getElementById('cp-custom-pane');
-
-    if (tab === 'search') {
-        searchTab.classList.add('active');
-        customTab.classList.remove('active');
-        searchPane.style.display = 'block';
-        customPane.style.display = 'none';
-    } else {
-        customTab.classList.add('active');
-        searchTab.classList.remove('active');
-        customPane.style.display = 'block';
-        searchPane.style.display = 'none';
+    async function search() {
+        const query = input.value.trim();
+        if (!query) return;
+        const current = ++request;
+        results.replaceChildren();
+        say('Searching…');
+        try {
+            const data = await bookApi('/api/hardcover/cover-search?query=' + encodeURIComponent(query), 'GET');
+            if (current !== request) return;
+            const books = (data.results || []).filter(book => book.cached_image);
+            say(books.length ? '' : 'No covers found.');
+            results.replaceChildren(...books.map(resultCard));
+        } catch (err) {
+            if (current === request) say(err.message, 'error');
+        }
     }
-}
 
-async function searchCovers(query) {
-    if (!query) return;
-
-    var resultsEl = document.getElementById('cp-results');
-    var statusEl = document.getElementById('cp-status');
-
-    resultsEl.replaceChildren();
-    statusEl.textContent = 'Searching...';
-
-    coverPickerState.currentQuery = query;
-    var requestId = ++coverPickerState.currentRequestId;
-    var requestBookId = coverPickerState.bookId;
-
-    try {
-        var resp = await fetch('/api/hardcover/cover-search?query=' + encodeURIComponent(query));
-        var data = await readJsonResponse(resp);
-
-        if (requestId !== coverPickerState.currentRequestId
-            || requestBookId !== coverPickerState.bookId
-            || query !== coverPickerState.currentQuery) {
-            return;
+    /* choice = null removes the cover. */
+    async function changeCover(choice) {
+        const current = ++request;
+        say('Saving…');
+        try {
+            showCover(await save(choice));
+            if (current === request) dialog.close();
+        } catch (err) {
+            if (current === request) say(err.message, 'error');
         }
+    }
 
-        if (!resp.ok) {
-            statusEl.textContent = (data && data.error) || 'Search failed. Please try again.';
-            return;
-        }
-
-        if (data && data.error) {
-            statusEl.textContent = data.error;
-            return;
-        }
-
-        var results = (data && data.results) || [];
-        if (results.length === 0) {
-            statusEl.textContent = 'No results found.';
-            return;
-        }
-
-        statusEl.textContent = '';
-        results.forEach(function(book) {
-            var card = document.createElement('div');
-            card.className = 'cp-result-card';
-            card.tabIndex = 0;
-            card.setAttribute('role', 'button');
-            card.setAttribute('aria-label', 'Select Hardcover cover for ' + (book.title || 'this book'));
-            card.onclick = function() { selectHardcoverCover(book); };
-            card.addEventListener('keydown', function(event) {
-                if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
-                    event.preventDefault();
-                    selectHardcoverCover(book);
-                }
-            });
-
-            var imgDiv = document.createElement('div');
-            imgDiv.className = 'cp-result-img';
-            if (book.cached_image) {
-                var img = document.createElement('img');
-                img.src = book.cached_image;
-                img.alt = book.title;
-                img.onerror = function() { this.style.display = 'none'; };
-                imgDiv.appendChild(img);
-            } else {
-                imgDiv.classList.add('cp-no-image');
-                imgDiv.textContent = 'No cover';
+    function showCover(url) {
+        const placeholder = document.querySelector('.bp-cover-placeholder');
+        let image = document.querySelector('.bp-cover > img');
+        if (url) {
+            if (!image) {
+                image = document.createElement('img');
+                image.alt = '';
+                placeholder.before(image);
             }
-
-            var infoDiv = document.createElement('div');
-            infoDiv.className = 'cp-result-info';
-
-            var titleEl = document.createElement('div');
-            titleEl.className = 'cp-result-title';
-            titleEl.textContent = book.title;
-
-            var authorEl = document.createElement('div');
-            authorEl.className = 'cp-result-author';
-            authorEl.textContent = book.author || '';
-
-            infoDiv.appendChild(titleEl);
-            infoDiv.appendChild(authorEl);
-
-            card.appendChild(imgDiv);
-            card.appendChild(infoDiv);
-            resultsEl.appendChild(card);
-        });
-    } catch (err) {
-        if (requestId !== coverPickerState.currentRequestId || requestBookId !== coverPickerState.bookId) {
-            return;
+            image.src = url;
         }
-        statusEl.textContent = 'Search failed. Please try again.';
-    }
-}
-
-function handleCoverSearch(event) {
-    if (event) event.preventDefault();
-    var query = document.getElementById('cp-search-input').value.trim();
-    if (query) searchCovers(query);
-}
-
-async function selectHardcoverCover(book) {
-    if (!book.cached_image) {
-        document.getElementById('cp-status').textContent = 'This book has no cover image.';
-        return;
+        image?.classList.toggle('hidden', !url);
+        placeholder.classList.toggle('hidden', Boolean(url));
     }
 
-    var requestBookId = coverPickerState.bookId;
+    /* saveCover(choice) stores the choice and returns the new cover's address. */
+    window.openCoverPicker = function (title, saveCover) {
+        save = saveCover;
+        openDialog('cover-picker-modal');
+        input.value = title || '';
+        search();
+    };
 
-    try {
-        var resp = await fetch('/api/book/' + encodeURIComponent(coverPickerState.bookId) + '/cover', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                source: 'hardcover',
-                book_id: book.book_id,
-                cached_image: book.cached_image,
-                slug: book.slug
-            })
-        });
-
-        var data = await readJsonResponse(resp);
-        if (requestBookId !== coverPickerState.bookId) {
-            return;
-        }
-        if (!resp.ok) {
-            document.getElementById('cp-status').textContent = (data && data.error) || 'Failed to set cover.';
-            return;
-        }
-
-        if (data.success) {
-            updatePageCover(data.cover_url);
-            closeCoverPicker();
-        } else {
-            document.getElementById('cp-status').textContent = data.error || 'Failed to set cover.';
-        }
-    } catch (err) {
-        document.getElementById('cp-status').textContent = 'Failed to set cover.';
-    }
-}
-
-async function submitCustomCoverUrl() {
-    var url = document.getElementById('cp-custom-url').value.trim();
-    if (!url) return;
-
-    var requestBookId = coverPickerState.bookId;
-
-    try {
-        var resp = await fetch('/api/book/' + encodeURIComponent(coverPickerState.bookId) + '/cover', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ source: 'custom', url: url })
-        });
-
-        var data = await readJsonResponse(resp);
-        if (requestBookId !== coverPickerState.bookId) {
-            return;
-        }
-        if (!resp.ok) {
-            document.getElementById('cp-status').textContent = (data && data.error) || 'Failed to set cover.';
-            return;
-        }
-
-        if (data.success) {
-            updatePageCover(data.cover_url);
-            closeCoverPicker();
-        } else {
-            document.getElementById('cp-status').textContent = data.error || 'Failed to set cover.';
-        }
-    } catch (err) {
-        document.getElementById('cp-status').textContent = 'Failed to set cover.';
-    }
-}
-
-async function removeCover() {
-    var requestBookId = coverPickerState.bookId;
-
-    try {
-        var resp = await fetch('/api/book/' + encodeURIComponent(coverPickerState.bookId) + '/cover', {
-            method: 'DELETE'
-        });
-
-        var data = await readJsonResponse(resp);
-        if (requestBookId !== coverPickerState.bookId) {
-            return;
-        }
-        if (!resp.ok) {
-            document.getElementById('cp-status').textContent = (data && data.error) || 'Failed to remove cover.';
-            return;
-        }
-
-        if (data.success) {
-            // Remove cover from page
-            var heroImg = document.querySelector('.r-hero-cover img');
-            if (heroImg) {
-                heroImg.style.display = 'none';
-                var placeholder = heroImg.nextElementSibling;
-                if (placeholder) placeholder.classList.remove('hidden');
-            }
-            var heroBg = document.querySelector('.r-hero-bg');
-            if (heroBg) heroBg.style.backgroundImage = 'none';
-            closeCoverPicker();
-        }
-    } catch (err) {
-        document.getElementById('cp-status').textContent = 'Failed to remove cover.';
-    }
-}
-
-function updatePageCover(coverUrl) {
-    // Update the hero cover image
-    var heroImg = document.querySelector('.r-hero-cover img');
-    var placeholder = document.querySelector('.r-hero-cover .r-cover-placeholder');
-
-    if (heroImg) {
-        heroImg.src = coverUrl;
-        heroImg.style.display = '';
-        if (placeholder) placeholder.classList.add('hidden');
-    } else if (placeholder) {
-        var img = document.createElement('img');
-        img.src = coverUrl;
-        img.alt = '';
-        placeholder.parentNode.insertBefore(img, placeholder);
-        placeholder.classList.add('hidden');
-    }
-
-    // Update background
-    var heroBg = document.querySelector('.r-hero-bg');
-    if (heroBg) {
-        heroBg.style.backgroundImage = toCssUrl(coverUrl);
-    } else {
-        var hero = document.querySelector('.r-detail-hero');
-        if (hero) {
-            var bg = document.createElement('div');
-            bg.className = 'r-hero-bg';
-            bg.style.backgroundImage = toCssUrl(coverUrl);
-            hero.insertBefore(bg, hero.firstChild);
-        }
-    }
-}
+    byId('cp-search-form').addEventListener('submit', event => {
+        event.preventDefault();
+        search();
+    });
+    byId('cp-custom-form').addEventListener('submit', event => {
+        event.preventDefault();
+        changeCover({ source: 'custom', url: byId('cp-custom-url').value.trim() });
+    });
+    byId('cp-remove').addEventListener('click', () => changeCover(null));
+    dialog.addEventListener('close', () => {
+        request += 1;
+        results.replaceChildren();
+        byId('cp-custom-url').value = '';
+        say('');
+    });
+})();
