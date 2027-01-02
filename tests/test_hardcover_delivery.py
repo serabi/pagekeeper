@@ -435,6 +435,22 @@ def test_only_a_confirmed_date_push_can_clear_the_current_remote_read(shelf, web
     assert db.get_book_by_id(book.id).started_at is None
 
 
+def test_failed_account_check_cannot_queue_a_new_link_for_the_next_reader(shelf, web):
+    db, book, api, container = shelf
+    container.hardcover_service().unlink(book.id)
+    ReadingService(db).set_progress(book.id, 0.25, container)
+    api.get_user_id.return_value = None
+    api.get_book_editions.return_value = [{"id": 19, "pages": 400}]
+
+    result = web.post(f"/link-hardcover/{book.id}", json={"book_id": 21, "edition_id": 19})
+    api.get_user_id.return_value = 84
+    container.sync_manager().sync_cycle()
+
+    api.update_progress.assert_not_called()
+    assert result.status_code == 409
+    assert db.get_hardcover_details(book.id) is None
+
+
 def test_enabling_after_startup_retries_only_on_the_original_account(shelf):
     db, book, api, container = shelf
     api.is_configured.return_value = False

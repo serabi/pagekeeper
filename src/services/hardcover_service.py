@@ -416,6 +416,10 @@ class HardcoverService:
                 details.reread_after_id = 0
                 if book.status == "completed":
                     details.pending_progress = 1.0
+            if not details.hardcover_user_id and not details.hardcover_user_book_id:
+                details.hardcover_user_id = self.hardcover_client.get_user_id() if self.is_configured() else None
+                if not details.hardcover_user_id:
+                    raise ValueError("Could not verify the Hardcover account. Try linking again.")
             self.database_service.save_hardcover_details(details, replace=True)
             if self.is_configured():
                 self._deliver(book, details)
