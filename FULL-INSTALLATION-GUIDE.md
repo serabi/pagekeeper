@@ -14,6 +14,7 @@ This guide walks you through installing, configuring, and running PageKeeper fro
   - [Audiobookshelf](#audiobookshelf)
   - [KOReader (KoSync)](#koreader-kosync)
   - [Storyteller](#storyteller)
+  - [Calibre Desktop](#calibre-desktop)
   - [Grimmory](#grimmory)
   - [Hardcover](#hardcover)
   - [BookFusion](#bookfusion)
@@ -89,7 +90,7 @@ services:
       - ./data:/data                              # App data (database, cache, logs)
 
       # === OPTIONAL — Ebook Sources ===
-      # Only needed for cross-format sync if you're NOT using Grimmory
+      # For local EPUBs. Calibre Desktop and Grimmory can supply them over HTTP.
       # - /path/to/ebooks:/books:ro
 
       # === OPTIONAL — Storyteller ===
@@ -228,6 +229,17 @@ Then set **Import Directory** to `/storyteller-import` and **Assets Directory** 
 
 **How submission works:** When matching a book, check "Submit to Storyteller" (or enable Force Storyteller mode). PageKeeper copies the EPUB and audio files to Storyteller's import directory, waits for Storyteller to detect them, then triggers processing via the API. Once Storyteller finishes, PageKeeper uses its word-level timeline for alignment — Whisper does not run locally.
 
+### Calibre Desktop
+
+In Calibre, choose **Connect/share → Start Content server**. In PageKeeper,
+open **Settings → Calibre**, enable **Content server** and enter its address
+without `/opds`. Choose **Find libraries**, select your library, test the
+connection and save. The address must be reachable from the PageKeeper container.
+
+Open **Library Browser** to choose an EPUB. PageKeeper keeps a copy when you
+track it or pair it with an audiobook. BookFusion is optional.
+See [Calibre setup, sending and edition changes](BOOKFUSION.md#send-an-epub-from-calibre-desktop).
+
 ### Grimmory
 
 An ebook library manager. PageKeeper can fetch ebook metadata and files through Grimmory's API, removing the need for a direct volume mount.
@@ -275,11 +287,14 @@ The cross-format sync aligns your position between audiobooks and ebooks. This p
 
 ### Ebook Sources
 
-PageKeeper needs access to your EPUB files to build alignment maps. Two options, in order of simplicity:
+PageKeeper can get the EPUB for alignment from any of these sources.
 
 1. **Grimmory** — PageKeeper fetches EPUBs through the Grimmory API. No volume mount needed. Just configure the Grimmory integration.
 
-2. **Mount a volume** — If you don't want to run a book server, you can point `/books` at your EPUB directory:
+2. **Calibre Desktop** supplies the EPUB you select through its Content server.
+   Once PageKeeper saves it, the desktop can be offline during alignment.
+
+3. **Mount a volume** by pointing `/books` at your EPUB directory.
    ```yaml
    volumes:
      - /path/to/your/ebooks:/books:ro
@@ -480,6 +495,17 @@ All settings are configurable from the web UI and persist in the database. Envir
 | `GRIMMORY_LABEL` | (none) | Display name for the main library |
 | `GRIMMORY_2_LABEL` | (none) | Display name for the additional library |
 
+### Calibre Desktop
+
+| Variable | Default | Description |
+|---|---|---|
+| `CALIBRE_ENABLED` | `false` | Enable the Calibre Content server connection |
+| `CALIBRE_URL` | (none) | Base URL, including any configured prefix |
+| `CALIBRE_LIBRARY` | (none) | Library ID from the OPDS catalog |
+| `CALIBRE_LABEL` | Library ID | Display name in PageKeeper |
+| `CALIBRE_USERNAME` | (none) | Optional read-only account |
+| `CALIBRE_PASSWORD` | (none) | Password for that account |
+
 ### Hardcover
 
 | Variable | Default | Description |
@@ -539,7 +565,7 @@ All settings are configurable from the web UI and persist in the database. Envir
 | `/storyteller-import` | Storyteller import directory (for book submissions) | No | `rw` |
 | `/storyteller-data` | Storyteller data directory (for completion detection and native alignment) | No | `ro` |
 
-\* Not needed if you use Grimmory to fetch ebooks via API.
+\* Calibre Desktop and Grimmory can supply EPUBs without a `/books` mount.
 
 ### What lives in `/data`
 
@@ -547,6 +573,7 @@ All settings are configurable from the web UI and persist in the database. Envir
 /data/
   database.db          # SQLite database (settings, books, alignment maps)
   audio_cache/         # Cached audio segments for transcription
+  epub_cache/          # Includes the exact Calibre editions saved for tracking and alignment
   logs/                # Application logs
   transcripts/         # Whisper transcription output
   covers/              # Cached book covers
@@ -593,7 +620,7 @@ docker compose logs --tail=100 | grep -A 10 "ERROR"
 
 ### Alignment fails
 
-- Ensure PageKeeper can access the EPUB file (via `/books` mount or Grimmory)
+- Check access to the EPUB in `/books`, Grimmory or the saved Calibre copy in `/data/epub_cache`
 - Check that `ffmpeg` is working: `docker exec pagekeeper ffmpeg -version`
 - Try a larger Whisper model if transcription quality is poor
 - Check `/data/logs/` for detailed error output
