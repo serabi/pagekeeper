@@ -6,8 +6,9 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from src.db.models import Book, BookAlignment, Job
-from src.services.storyteller_submission_service import StorytellerDeferral
+from src.api.storyteller_readium import alignment_status
+from src.db.models import Book, BookAlignment, Job, StorytellerSubmission
+from src.services.storyteller_submission_service import StorytellerDeferral, force_storyteller
 from src.sync_clients.abs_sync_client import TRANSCRIPT_DB_MANAGED
 from src.utils.epub_resolver import get_local_epub
 from src.utils.logging_utils import sanitize_exception, sanitize_log_data
@@ -15,6 +16,7 @@ from src.utils.managed_epub import managed_digest
 from src.utils.transcriber import TranscriptionInterrupted
 
 logger = logging.getLogger(__name__)
+_WAITING_FOR_STORYTELLER = "Awaiting Storyteller"
 
 
 class JobStopped(Exception):
@@ -93,6 +95,14 @@ class BackgroundJobService:
                     has_alignment = self.alignment_service.has_alignment(book.id)
 
                 if has_alignment:
+                    # A previous alignment does not complete a new Storyteller request.
+                    submission = self.database_service.get_storyteller_submission_by_book_id(book.id)
+                    if (submission and submission.status in ("queued", "processing")) or (
+                        book.status == "pending" and getattr(book, "storyteller_uuid", None)
+                    ):
+                        has_alignment = False
+
+                if has_alignment:
                     if book.status != "active":
                         logger.info(
                             f"Found orphan alignment for '{book.status}' book: {sanitize_log_data(book.title)} — Marking ACTIVE"
@@ -137,19 +147,24 @@ class BackgroundJobService:
 
             if not target_book:
                 failed_books = self.database_service.get_books_by_status("failed_retry_later")
+                oldest_attempt = float("inf")
                 for book in failed_books:
                     job = self.database_service.get_latest_job(book.id)
                     if job:
                         retry_count = job.retry_count or 0
                         last_attempt = job.last_attempt or 0
 
-                        if retry_count >= max_retries:
+                        waiting = getattr(job, "phase", None) == _WAITING_FOR_STORYTELLER
+                        if not waiting and (
+                            retry_count >= max_retries or time.time() - last_attempt <= retry_delay_mins * 60
+                        ):
                             continue
 
-                        if time.time() - last_attempt > retry_delay_mins * 60:
-                            eligible_books.append(book)
-                            if not target_book:
-                                target_book = book
+                        # Poll deferred alignments on the regular job tick. Rotate across waiting books.
+                        eligible_books.append(book)
+                        if last_attempt < oldest_attempt:
+                            target_book = book
+                            oldest_attempt = last_attempt
 
             if not target_book:
                 return
@@ -207,6 +222,23 @@ class BackgroundJobService:
             if self._running_book_id == book_id:
                 return False
             self.database_service.delete_jobs_for_book(book_id)
+            submission = self.database_service.get_storyteller_submission_by_book_id(book_id)
+            if submission and submission.status == "failed" and force_storyteller():
+                # Retry a known upload in place. Start a fresh transfer only if nothing was imported.
+                if submission.storyteller_uuid or submission.submission_dir:
+                    self.database_service.save_storyteller_submission(
+                        StorytellerSubmission(
+                            abs_id=book.abs_id,
+                            book_id=book.id,
+                            storyteller_uuid=submission.storyteller_uuid,
+                            submission_dir=submission.submission_dir,
+                        )
+                    )
+                else:
+                    with self.database_service.get_session() as session:
+                        session.query(StorytellerSubmission).filter_by(id=submission.id, status="failed").update(
+                            {"status": "superseded"}
+                        )
             book.status = "pending"
             self.database_service.save_book(book)
             return True
@@ -271,16 +303,25 @@ class BackgroundJobService:
                 with commit_guard():
                     job = self.database_service.get_latest_job(book.id)
                     retry_count = ((job.retry_count or 0) if job else 0) + (0 if deferred else 1)
-                    error = str(exc) if deferred or isinstance(exc, TranscriptionInterrupted) else (
-                        "PageKeeper could not prepare or align this book. Check the sources and retry."
+                    error = (
+                        str(exc)
+                        if deferred or isinstance(exc, TranscriptionInterrupted)
+                        else ("PageKeeper could not prepare or align this book. Check the sources and retry.")
                     )
-                    status = "failed_permanent" if retry_count >= max_retries else "failed_retry_later"
+                    status = "failed_permanent" if not deferred and retry_count >= max_retries else "failed_retry_later"
                     # Touch only the status so edits made to the book during the run survive.
                     with self.database_service.get_session() as session:
-                        session.add(Job(
-                            abs_id=abs_id, book_id=book.id, last_attempt=time.time(), retry_count=retry_count,
-                            last_error=error, progress=job.progress if job else 0.0, phase="Interrupted",
-                        ))
+                        session.add(
+                            Job(
+                                abs_id=abs_id,
+                                book_id=book.id,
+                                last_attempt=time.time(),
+                                retry_count=retry_count,
+                                last_error=error,
+                                progress=job.progress if job else 0.0,
+                                phase=_WAITING_FOR_STORYTELLER if deferred else "Interrupted",
+                            )
+                        )
                         session.query(Book).filter_by(id=book.id).update({"status": status})
             except JobStopped:
                 pass
@@ -349,75 +390,68 @@ class BackgroundJobService:
         chapters = item_details.get("media", {}).get("chapters", []) if item_details else []
         book_text, _ = self.ebook_parser.extract_text_and_map(epub_path)
 
-        # Priority 1: Storyteller wordTimeline
-        storyteller_force = os.getenv("STORYTELLER_FORCE_MODE", "false").lower() == "true"
-        storyteller = self._try_storyteller_alignment(book, abs_id, book_text, update_progress, commit_guard=commit_guard)
-
-        if storyteller == "STORYTELLER_PENDING":
-            raise StorytellerDeferral("Storyteller processing not yet complete, deferring until ready")
+        media = (item_details or {}).get("media", {})
+        duration = media.get("duration") or (chapters[-1].get("end") if chapters else None)
+        storyteller = self._try_storyteller_alignment(
+            book, abs_id, book_text, duration, update_progress, commit_guard=commit_guard
+        )
         if storyteller:
-            raw_transcript, transcript_source = storyteller, "STORYTELLER_NATIVE"
+            raw_transcript, transcript_source = storyteller
+            return raw_transcript, transcript_source, book_text, chapters
 
-        if storyteller_force and transcript_source != "STORYTELLER_NATIVE":
-            if book.storyteller_uuid:
-                raise StorytellerDeferral(
-                    "Storyteller alignment not available yet (force mode enabled, skipping Whisper)"
-                )
-            else:
-                auto_submitted = self._auto_submit_to_storyteller(book, abs_id, book_title, epub_path)
-                if auto_submitted:
-                    raise StorytellerDeferral(
-                        "Auto-submitted to Storyteller (force mode enabled, waiting for processing)"
-                    )
-                else:
-                    logger.warning(
-                        f"Force Storyteller mode is on but auto-submission unavailable for "
-                        f"'{sanitize_log_data(book_title)}' — falling back to SMIL/Whisper"
-                    )
+        if force_storyteller():
+            if (
+                not book.storyteller_uuid
+                and abs_id
+                and self._auto_submit_to_storyteller(book, abs_id, book_title, epub_path)
+            ):
+                raise StorytellerDeferral("Waiting for Storyteller to align the submitted book.")
+            raise TranscriptionInterrupted(
+                "Storyteller alignment unavailable. Check the linked edition and its processing status, then retry."
+            )
 
-        if transcript_source != "STORYTELLER_NATIVE":
-            # Priority 2: SMIL extraction
-            if not transcript_source and hasattr(self.transcriber, "transcribe_from_smil"):
-                try:
-                    raw_transcript = self.transcriber.transcribe_from_smil(
-                        abs_id,
-                        epub_path,
-                        chapters,
-                        full_book_text=book_text,
-                        progress_callback=lambda p: update_progress(p, 2),
-                    )
-                except JobStopped:
-                    raise
-                except Exception as e:
-                    raw_transcript = None
-                    transcript_source = None
-                    logger.warning(f"SMIL extraction failed for '{book.title}': {e}")
-                if raw_transcript:
-                    transcript_source = "SMIL"
-
-            # Priority 3: Whisper transcription
-            if not raw_transcript and transcript_source != "STORYTELLER_NATIVE":
-                logger.info("SMIL extraction skipped/failed, falling back to Whisper transcription")
-                audio_source_id = getattr(book, "grimmory_audio_source_id", None)
-                if abs_id:
-                    audio_files = self.abs_client.get_audio_files(abs_id)
-                elif audio_source_id:
-                    audio_files = self.grimmory_client.get_audio_files(audio_source_id)
-                else:
-                    audio_files = []
-                raw_transcript = self.transcriber.process_audio(
-                    f"book-{book.id}",
-                    audio_files,
+        # Priority 2: SMIL extraction
+        if not transcript_source and hasattr(self.transcriber, "transcribe_from_smil"):
+            try:
+                raw_transcript = self.transcriber.transcribe_from_smil(
+                    abs_id,
+                    epub_path,
+                    chapters,
                     full_book_text=book_text,
                     progress_callback=lambda p: update_progress(p, 2),
-                    phase_callback=lambda phase, pct: update_progress(pct, 2, phase),
-                    check_current=check_current,
-                    commit_guard=commit_guard,
                 )
-                if raw_transcript:
-                    transcript_source = "WHISPER"
-            elif transcript_source == "SMIL":
-                update_progress(1.0, 2)
+            except JobStopped:
+                raise
+            except Exception as e:
+                raw_transcript = None
+                transcript_source = None
+                logger.warning(f"SMIL extraction failed for '{book.title}': {e}")
+            if raw_transcript:
+                transcript_source = "SMIL"
+
+        # Priority 3: Whisper transcription
+        if not raw_transcript:
+            logger.info("SMIL extraction skipped/failed, falling back to Whisper transcription")
+            audio_source_id = getattr(book, "grimmory_audio_source_id", None)
+            if abs_id:
+                audio_files = self.abs_client.get_audio_files(abs_id)
+            elif audio_source_id:
+                audio_files = self.grimmory_client.get_audio_files(audio_source_id)
+            else:
+                audio_files = []
+            raw_transcript = self.transcriber.process_audio(
+                f"book-{book.id}",
+                audio_files,
+                full_book_text=book_text,
+                progress_callback=lambda p: update_progress(p, 2),
+                phase_callback=lambda phase, pct: update_progress(pct, 2, phase),
+                check_current=check_current,
+                commit_guard=commit_guard,
+            )
+            if raw_transcript:
+                transcript_source = "WHISPER"
+        elif transcript_source == "SMIL":
+            update_progress(1.0, 2)
 
         return raw_transcript, transcript_source, book_text, chapters
 
@@ -467,64 +501,88 @@ class BackgroundJobService:
 
         logger.info(f"Completed: {sanitize_log_data(book_title)}")
 
-    def _try_storyteller_alignment(self, book, abs_id, book_text, update_progress, commit_guard=nullcontext):
-        """Attempt Storyteller word-timeline alignment.
-
-        Returns the unsaved alignment map on success, "STORYTELLER_PENDING" if a
-        submission is still processing, or None on failure/unavailable.
-        """
-        if not book.storyteller_uuid and not self.storyteller_client:
+    def _try_storyteller_alignment(self, book, abs_id, book_text, duration, update_progress, commit_guard=nullcontext):
+        """Return raw Readium segments or a prebuilt legacy word-timeline map."""
+        client = self.storyteller_client
+        submissions = self.storyteller_submission_service
+        force = force_storyteller()
+        if not client or os.getenv("STORYTELLER_ENABLED", "").lower() == "false":
             return None
 
-        # If the book already has a UUID, try alignment directly first —
-        # don't defer to submission status when data might already be available
-        if book.storyteller_uuid and self.storyteller_client and os.environ.get("STORYTELLER_ASSETS_DIR", "").strip():
-            try:
-                st_chapters = self.storyteller_client.get_word_timeline_chapters(book.storyteller_uuid)
-                if st_chapters:
-                    # Transcriptions are ready — mark any active submission as done and align
-                    submission = self.database_service.get_active_storyteller_submission_by_book_id(book.id)
-                    if submission and submission.status not in ("ready", "failed"):
-                        if self.storyteller_submission_service:
-                            self.storyteller_submission_service._update_submission_status(submission, "ready")
-                    return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress)
-            except JobStopped:
-                raise
-            except Exception as e:
-                logger.debug(f"Direct Storyteller alignment check failed for '{sanitize_log_data(book.title)}': {e}")
+        submission = None
+        if submissions and abs_id:
+            submission = self.database_service.get_storyteller_submission_by_book_id(book.id)
+            if submission and submission.status in ("queued", "processing"):
+                status = submissions.check_status(abs_id)
+                if status in ("queued", "processing"):
+                    raise StorytellerDeferral("Waiting for Storyteller to finish processing.")
+                submission = self.database_service.get_storyteller_submission_by_book_id(book.id)
+            if (
+                submission
+                and submission.status == "ready"
+                and submission.storyteller_uuid
+                and not book.storyteller_uuid
+            ):
+                with commit_guard():
+                    uuid = self.database_service.attach_ready_storyteller_submission(book.id, submission.id)
+                    if not uuid:
+                        raise JobStopped()
+                    book.storyteller_uuid = uuid
+            if submission and submission.status == "failed" and force and not book.storyteller_uuid:
+                raise TranscriptionInterrupted(
+                    "Storyteller submission failed or timed out. Check the import and link the book, then retry."
+                )
 
-        # Fall through: check submission status if no direct alignment was possible
-        submission = self.database_service.get_active_storyteller_submission_by_book_id(book.id)
-        if submission and submission.status in ("queued", "processing"):
-            if self.storyteller_submission_service:
-                fresh_status = self.storyteller_submission_service.check_status(abs_id)
-                if fresh_status == "ready":
-                    # Storyteller finished! Update the book's storyteller_uuid and proceed to alignment
-                    updated_sub = self.database_service.get_storyteller_submission_by_book_id(book.id)
-                    if updated_sub and updated_sub.storyteller_uuid and not book.storyteller_uuid:
-                        book.storyteller_uuid = updated_sub.storyteller_uuid
-                        with commit_guard():
-                            self.database_service.save_book(book)
-                    logger.info(f"Storyteller processing complete for '{sanitize_log_data(book.title)}'")
-                else:
-                    logger.info(f"Storyteller processing not yet complete for '{sanitize_log_data(book.title)}'")
-                    return "STORYTELLER_PENDING"
-            else:
-                logger.info(f"Storyteller processing not yet complete for '{sanitize_log_data(book.title)}'")
-                return "STORYTELLER_PENDING"
-
-        if not (
-            book.storyteller_uuid and self.storyteller_client and os.environ.get("STORYTELLER_ASSETS_DIR", "").strip()
-        ):
+        legacy_folder = submission.submission_dir if submission and submission.status == "ready" else None
+        if not book.storyteller_uuid and not legacy_folder:
             return None
 
         try:
-            st_chapters = self.storyteller_client.get_word_timeline_chapters(book.storyteller_uuid)
-            if not st_chapters:
-                return None
-            return self._do_storyteller_alignment(book, abs_id, st_chapters, book_text, update_progress)
-        except Exception as e:
-            logger.warning(f"Storyteller wordTimeline failed for '{sanitize_log_data(book.title)}': {e}")
+            details = (
+                client.get_book_details(book.storyteller_uuid)
+                if book.storyteller_uuid and client.is_configured()
+                else None
+            )
+            if isinstance(details, dict):
+                status = alignment_status(details)
+                native = client.supports_v3()
+                if status == "ready" and native:
+                    segments = client.get_readaloud_transcript(
+                        details, lambda pct: update_progress(pct, 2, "Reading Storyteller timing")
+                    )
+                    expected = duration or details["readaloud"].get("duration")
+                    if not segments or (expected and not 0.85 <= segments[-1]["end"] / float(expected) <= 1.15):
+                        raise ValueError("Storyteller duration does not match the audiobook")
+                    if not self.transcriber.validate_smil(segments, book_text)[0]:
+                        raise ValueError("Storyteller text does not match the ebook")
+                    return segments, "STORYTELLER"
+
+                if (
+                    submission
+                    and submission.status == "failed"
+                    and submission.storyteller_uuid == book.storyteller_uuid
+                ):
+                    return None
+                if status == "processing" or (force and status is None):
+                    if submissions and abs_id and submissions.track_linked_book(book, details):
+                        raise StorytellerDeferral("Waiting for Storyteller to align the linked book.")
+                if native:
+                    return None
+
+            if os.environ.get("STORYTELLER_ASSETS_DIR", "").strip():
+                chapters = (
+                    client.get_word_timeline_chapters(book.storyteller_uuid)
+                    if book.storyteller_uuid
+                    else client.get_word_timeline_chapters(None, title_hint=legacy_folder)
+                )
+                if chapters:
+                    mapping = self._do_storyteller_alignment(book, abs_id, chapters, book_text, update_progress)
+                    if mapping:
+                        return mapping, "STORYTELLER_NATIVE"
+        except (JobStopped, StorytellerDeferral):
+            raise
+        except Exception as exc:
+            logger.warning("Could not use Storyteller timing for book %s: %s", book.id, sanitize_exception(exc))
         return None
 
     def _do_storyteller_alignment(self, book, abs_id, st_chapters, book_text, update_progress) -> list[dict] | None:
@@ -551,7 +609,7 @@ class BackgroundJobService:
         if not self.storyteller_submission_service or not self.storyteller_submission_service.is_available():
             logger.warning(
                 f"Cannot auto-submit '{sanitize_log_data(book_title)}' to Storyteller: "
-                "submission service not available (check STORYTELLER_IMPORT_DIR)"
+                "check Storyteller credentials and the optional import directory"
             )
             return False
 
@@ -561,11 +619,11 @@ class BackgroundJobService:
             return False
 
         logger.info(f"Auto-submitting '{sanitize_log_data(book_title)}' to Storyteller (force mode)")
+        submission = self.database_service.save_storyteller_submission(
+            StorytellerSubmission(abs_id=abs_id, book_id=book.id)
+        )
         result = self.storyteller_submission_service.submit_book(
-            abs_id=abs_id,
-            title=book_title,
-            ebook_path=epub_path,
-            audio_files=audio_files,
+            abs_id=abs_id, title=book_title, ebook_path=epub_path, audio_files=audio_files, submission_id=submission.id
         )
         if result.success:
             logger.info(
@@ -574,5 +632,6 @@ class BackgroundJobService:
             )
             return True
         else:
+            self.database_service.update_storyteller_submission_status(submission.id, "failed")
             logger.error(f"Auto-submission to Storyteller failed for '{sanitize_log_data(book_title)}': {result.error}")
             return False

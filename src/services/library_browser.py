@@ -111,6 +111,11 @@ def fetch_edition(source: LibrarySource, edition_id: str, filename: str, *, for_
     edition, content = source.fetch_epub(edition_id)
     if edition.id != edition_id or edition.filename != filename:
         raise LibraryError("This edition changed. Refresh the library and select it again.", 409)
+    validate_epub(content, for_reading=for_reading)
+    return edition, content
+
+
+def validate_epub(content: bytes, *, for_reading=False):
     if len(content) > MAX_EPUB_BYTES:
         raise LibraryError("Choose an EPUB up to 100 MB.", 413)
     try:
@@ -121,4 +126,3 @@ def fetch_edition(source: LibrarySource, edition_id: str, filename: str, *, for_
                 archive.getinfo("META-INF/container.xml")
     except (BadZipFile, KeyError, ValueError, ParseError, DefusedXmlException, RuntimeError):
         raise LibraryError("The library did not return a valid EPUB.") from None
-    return edition, content

@@ -79,6 +79,7 @@ class TestStorytellerConnection(unittest.TestCase):
     def test_success(self, mock_post):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
+        mock_resp.json.return_value = {"access_token": "test-token"}
         mock_post.return_value = mock_resp
 
         with patch.dict(

@@ -37,6 +37,7 @@ class UpdateProgressRequest:
     txt: str | None = None
     # can be percentage or timestamp (ABS)
     previous_location: float | None = None
+    audio_percentage: float | None = None
 
 
 @dataclass
@@ -84,7 +85,7 @@ class SyncClient:
         """
         Pre-fetch all progress data in one API call.
         Returns a dict keyed by book identifier for quick lookup.
-        Only implemented by clients that support bulk fetching (ABS, Storyteller).
+        Only implemented by clients that support bulk fetching.
         Default returns None (no bulk support).
         """
         return None
@@ -141,8 +142,10 @@ class SyncClient:
 
 
 def progress_clients_for_book(book: Book, clients: dict[str, SyncClient]):
-    """Ebook-only progress must never reach audiobook clients, including on completion."""
+    """Only reset or complete progress for destinations that apply to this book."""
     for name, client in clients.items():
+        if name == "Storyteller" and not getattr(book, "storyteller_uuid", None):
+            continue
         if book.sync_mode == "ebook_only" and "ebook" not in client.get_supported_sync_types():
             continue
         yield name, client

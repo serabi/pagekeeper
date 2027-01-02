@@ -730,12 +730,12 @@ class SuggestionService:
                 results.append(
                     {
                         "uuid": uuid,
-                        "title": title_lower,
-                        "author": "",
+                        "title": pos_data.get("title", title_lower),
+                        "author": pos_data.get("author", ""),
                         "pct": pct,
                         "source_updated_at": pos_data.get("ts"),
                         "cover_url": pos_data.get("cover_url", ""),
-                        "media_format": "ebook",
+                        "media_format": pos_data.get("media_format", "ebook"),
                     }
                 )
             except Exception:
@@ -871,17 +871,17 @@ class SuggestionService:
                 for title_lower, pos_data in positions.items():
                     try:
                         uuid = pos_data.get("uuid")
-                        if not uuid:
+                        if not uuid or pos_data.get("media_format") == "audiobook":
                             continue
                         candidates["storyteller"].append(
                             {
                                 "source_family": "storyteller",
                                 "source": "storyteller",
                                 "source_key": f"storyteller:{uuid}",
-                                "title": title_lower,
-                                "author": "",
+                                "title": pos_data.get("title", title_lower),
+                                "author": pos_data.get("author", ""),
                                 "storyteller_uuid": uuid,
-                                "cover_url": f"/api/v2/books/{uuid}/cover",
+                                "cover_url": pos_data.get("cover_url", ""),
                                 "action_kind": "create_ebook_mapping",
                                 "media_format": "ebook",
                             }
@@ -989,13 +989,11 @@ class SuggestionService:
         for st_book in self._get_storyteller_books_with_progress(mapped_st_uuids, errors):
             uuid = st_book["uuid"]
             norm_title = self._normalize_title(st_book["title"])
-            other_candidates = ebook_candidates.get("grimmory", []) + abs_candidates
-            matches = self._rank_candidates_for_book(
-                st_book["title"],
-                st_book["author"],
-                other_candidates,
-                source_media_format=st_book["media_format"],
-            )
+            matches = []
+            if st_book["media_format"] == "ebook":
+                matches = self._rank_candidates_for_book(
+                    st_book["title"], st_book["author"], abs_candidates, source_media_format="ebook"
+                )
             cover = st_book.get("cover_url") or self._cover_url_for("storyteller", uuid, st_book)
             self._upsert_detected_book(
                 source="storyteller",
@@ -1123,6 +1121,8 @@ class SuggestionService:
                     abs_by_title.setdefault(clean, []).append(ab)
 
         for st_book in self._get_storyteller_books_with_progress(mapped_storyteller_uuids, errors):
+            if st_book["media_format"] != "ebook":
+                continue
             clean_title = self._normalize_title(st_book["title"])
             matches = self._find_abs_audiobook_matches(clean_title, abs_by_title, mapped_abs_ids)
             if matches:
