@@ -24,6 +24,20 @@ os.environ["BOOKS_DIR"] = "test_data"
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 
 
+def test_database_filename_preserves_literal_percent_escape(tmp_path):
+    from src.db.database_service import DatabaseService
+
+    path = tmp_path / "book%20data.db"
+    service = DatabaseService(str(path))
+    try:
+        with service.db_manager.engine.connect() as connection:
+            assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").one()
+        assert path.is_file()
+        assert not (tmp_path / "book data.db").exists()
+    finally:
+        service.db_manager.close()
+
+
 class TestDatabaseServiceIntegration(unittest.TestCase):
     """Unit tests for database service integration functionality."""
 

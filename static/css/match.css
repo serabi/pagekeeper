@@ -174,7 +174,7 @@
   width: 28px;
   height: 28px;
   background: var(--color-primary-hover);
-  color: white;
+  color: var(--color-on-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -328,7 +328,7 @@
 
 .inlibrary-remove:hover {
   background: rgba(239, 68, 68, 0.2);
-  color: #fca5a5;
+  color: var(--color-error);
 }
 
 /* Visually hidden, keyboard-focusable native radio */
@@ -434,13 +434,13 @@ input[type="radio"] {
 }
 
 .match-inline-error {
-  color: #fecaca;
+  color: var(--color-error);
   background: rgba(239, 68, 68, 0.12);
   border: 1px solid rgba(239, 68, 68, 0.4);
 }
 
 .match-combine-warning {
-  color: #fde68a;
+  color: var(--color-warning);
   background: rgba(245, 158, 11, 0.12);
   border: 1px solid rgba(245, 158, 11, 0.4);
 }
@@ -599,11 +599,11 @@ input[type="radio"] {
 }
 
 .match-action-status[data-state="ready"] {
-  color: #6ee7b7;
+  color: var(--color-success);
 }
 
 .match-action-status[data-state="warning"] {
-  color: #fbbf24;
+  color: var(--color-warning);
 }
 
 .match-footer-spacer {
@@ -779,7 +779,7 @@ input[type="radio"] {
   width: 28px;
   height: 28px;
   background: var(--color-primary-hover);
-  color: white;
+  color: var(--color-on-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -925,18 +925,18 @@ button.batch-select-card {
 
 .batch-status-pill.ready {
   background: rgba(16, 185, 129, 0.16);
-  color: #6ee7b7;
+  color: var(--color-success);
 }
 
 .batch-status-pill.audio-only,
 .batch-status-pill.ebook-only {
   background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
+  color: var(--color-warning);
 }
 
 .batch-status-pill.incomplete {
   background: rgba(239, 68, 68, 0.16);
-  color: #fca5a5;
+  color: var(--color-error);
 }
 
 .queue-item-remove.batch-row-remove {

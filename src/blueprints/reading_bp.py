@@ -470,6 +470,7 @@ def reading_detail(book_ref):
 
     # Alignment tab data
     alignment_info = None
+    has_saved_transcript = False
     show_alignment_tab = book.sync_mode != "ebook_only"
 
     # Validate active_tab against actually available tabs
@@ -500,6 +501,7 @@ def reading_detail(book_ref):
                 # Infer source for legacy data
                 if not alignment_info["source"] and book.storyteller_uuid:
                     alignment_info["source"] = "storyteller"
+            has_saved_transcript = container.transcriber().has_saved_transcript(f"book-{book.id}")
         except Exception as e:
             logger.debug(f"Failed to load alignment info for book {book.id}: {e}")
 
@@ -525,6 +527,7 @@ def reading_detail(book_ref):
         hardcover_linked=bool(hardcover and hardcover.hardcover_book_id),
         active_tab=active_tab,
         show_alignment_tab=show_alignment_tab,
+        has_saved_transcript=has_saved_transcript,
         alignment_info=alignment_info,
     )
 

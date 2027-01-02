@@ -103,3 +103,46 @@ a:hover {
 .flex-1 { flex: 1; }
 
 .d-inline { display: inline !important; }
+
+html:is([data-theme^="lilac-dusk-"], [data-theme^="raspberry-sunrise-"]) body {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--color-bg) 44%, transparent), var(--color-bg)),
+    radial-gradient(ellipse 58% 75% at 7% 23%, var(--glow-left), transparent 97%),
+    radial-gradient(ellipse 60% 63% at 94% 37%, var(--glow-right), transparent 98%),
+    radial-gradient(ellipse 61% 65% at 48% 33%, var(--glow-middle) 12%, transparent);
+  background-size: 100% 64vh;
+  background-repeat: no-repeat;
+}
+
+@font-face {
+  font-family: Titan;
+  src: url("../fonts/titan.ttf") format("truetype");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Kinky;
+  src: url("../fonts/kinky.woff2") format("woff2");
+  font-display: swap;
+}
+
+html[data-theme="vici"] body {
+  border-top: 6px solid;
+  border-image: linear-gradient(to right, #ff675e 25%, #ffbe46 25% 50%, #86ffcb 50% 75%, #ad94ff 75%) 1;
+}
+
+html[data-theme="vici"] :is(h1:not(.visually-hidden), .sidebar-brand-name, .section-header h2) {
+  font-family: var(--font-heading);
+  font-weight: 400;
+  color: #17132b;
+  background: #fff2d3;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 4px;
+  box-shadow: 3px 3px #ff675e;
+}
+
+html[data-theme="vici"] .btn {
+  font-family: Kinky, monospace;
+  box-shadow: 2px 3px #090715;
+}

@@ -38,7 +38,8 @@
         {% if pairing.top_match %}
         <a class="btn btn-primary" href="{{ pairing.review_url }}" aria-label="Review match for {{ pairing.title }} from {{ pairing.source_summary }}">Review match</a>
         {% else %}
-        <a class="btn btn-primary" href="{{ pairing.find_companion_url }}" aria-label="Find companion for {{ pairing.title }} from {{ pairing.source_summary }}">Find companion</a>
+        {% set search_label = 'Find ' ~ pairing.companion_format %}
+        <a class="btn btn-primary" href="{{ pairing.find_companion_url }}" aria-label="{{ search_label }} for {{ pairing.title }} from {{ pairing.source_summary }}">{{ search_label }}</a>
         {% endif %}
         {% if not (pairing.source == 'grimmory' and pairing.media_format == 'audiobook') %}
         <form method="POST" action="/match" class="pairing-solo-form">
@@ -75,13 +76,9 @@
     {% if not library_view %}
     <main id="main" class="container suggestions-shell pairings-inbox">
         <header class="pairings-header">
-            <div>
-                <p class="sg-page-kicker">Reading activity</p>
-                <h1 class="sg-page-title">Reading Activity</h1>
-                <p class="sg-page-description">Books detected in progress across your sources. Link a companion, or track one on its own.</p>
-            </div>
+            <h1 class="sg-page-title">Reading Activity</h1>
             <div class="pairings-header-actions">
-                <button type="button" class="btn btn-secondary" id="rescan-btn">Rescan sources</button>
+                <button type="button" class="btn btn-secondary" id="rescan-btn">Rescan</button>
                 <details class="pairings-advanced">
                     <summary>Advanced</summary>
                     <nav aria-label="Advanced Reading Activity tools">

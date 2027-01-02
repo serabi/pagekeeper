@@ -429,19 +429,15 @@ class GrimmoryClient:
 
         logger.info(f"Grimmory: Scan complete. Found {len(all_books_list)} total books.")
 
+        return self._apply_library_snapshot(all_books_list)
+
+    def _apply_library_snapshot(self, all_books_list):
         live_files = {
             (str(book.get("id")), str(book_file.get("id"))): str(book_file.get("fileName", "")).strip()
             for book in all_books_list
             for book_file, _is_primary in self._iter_book_files(book)
             if book.get("id") is not None and book_file.get("id") is not None
         }
-        live_legacy_files = {
-            (str(book.get("id")), str(book_file.get("fileName", "")).strip())
-            for book in all_books_list
-            for book_file, _is_primary in self._iter_book_files(book)
-            if book.get("id") is not None and book_file.get("fileName")
-        }
-
         stale_count = 0
         for identity, book_info in list(self._book_identity_cache.items()):
             filename = str(book_info.get("fileName", ""))
@@ -452,7 +448,8 @@ class GrimmoryClient:
                 live_filename = live_files.get((str(book_id), str(file_id)))
                 is_stale = live_filename is None or live_filename != cached_filename
             else:
-                is_stale = (str(book_id), cached_filename) not in live_legacy_files
+                # Entries without file IDs are rebuilt from the complete snapshot.
+                is_stale = True
 
             if not is_stale:
                 continue
@@ -486,7 +483,7 @@ class GrimmoryClient:
             alternatives = list(alternatives.values())
         candidates.extend((book_file, False) for book_file in alternatives if isinstance(book_file, dict))
         if not candidates and detail.get("fileName"):
-            candidates.append((detail, True))
+            candidates.append(({**detail, "id": detail.get("bookFileId")}, True))
 
         seen = set()
         for book_file, is_primary in candidates:

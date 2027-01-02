@@ -278,7 +278,7 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-light);
   background:
-    linear-gradient(135deg, rgba(76, 110, 245, 0.12) 0%, rgba(33, 30, 49, 0.96) 35%, rgba(33, 30, 49, 0.96) 100%);
+    linear-gradient(135deg, rgba(76, 110, 245, 0.12) 0%, var(--color-bg-nav) 35%, var(--color-bg-nav) 100%);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
 }
@@ -1029,7 +1029,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(135deg, rgba(33,30,49,0.5) 0%, rgba(33,30,49,0.3) 100%);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-bg) 70%, transparent), var(--color-bg));
   pointer-events: none;
 }
 
@@ -1328,7 +1328,7 @@
   background: var(--color-bg-input);
   border: 1px solid var(--color-border);
   color: var(--color-text);
-  color-scheme: dark;
+  color-scheme: inherit;
   padding: 5px 8px;
   font-size: 11px;
   border-radius: var(--radius-sm);
@@ -1578,7 +1578,7 @@
 .r-about-book-stat,
 .r-about-book-description,
 .r-about-book-details {
-  background: rgba(10, 12, 24, 0.28);
+  background: var(--color-bg-raised);
   border: 1px solid rgba(255,255,255,0.06);
   border-radius: 18px;
   backdrop-filter: blur(10px);
@@ -1671,7 +1671,7 @@
   position: absolute;
   inset: auto 0 0 0;
   height: 5.5rem;
-  background: linear-gradient(180deg, rgba(22, 24, 39, 0), rgba(22, 24, 39, 0.96));
+  background: linear-gradient(180deg, transparent, var(--color-bg-raised));
   pointer-events: none;
 }
 
@@ -1680,7 +1680,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  color: #3cc7b7;
+  color: var(--color-success);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -1689,7 +1689,7 @@
 }
 
 .r-about-book-more:hover {
-  color: #6ad9cc;
+  color: var(--color-primary-hover);
 }
 
 /* ═══════════════════════════════════════════
@@ -1934,7 +1934,7 @@ a.r-service-row-name:hover { text-decoration: underline; }
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #3cc7b7;
+  color: var(--color-success);
 }
 
 .r-journal-form textarea {
@@ -1995,7 +1995,7 @@ a.r-service-row-name:hover { text-decoration: underline; }
   border-radius: 50%;
   flex-shrink: 0;
   margin-top: 18px;
-  border: 3px solid rgba(12, 16, 29, 0.95);
+  border: 3px solid var(--color-bg);
   background: var(--color-bg-raised);
   z-index: 1;
   box-shadow: 0 0 0 1px rgba(255,255,255,0.08);
@@ -2122,7 +2122,7 @@ a.r-service-row-name:hover { text-decoration: underline; }
   padding: 6px;
   border-radius: 12px;
   border: 1px solid rgba(255,255,255,0.08);
-  background: rgba(12, 16, 29, 0.96);
+  background: var(--color-bg-raised);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
   z-index: 5;
 }
@@ -2954,7 +2954,7 @@ a.r-service-row-name:hover { text-decoration: underline; }
   padding: 6px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(12, 16, 29, 0.96);
+  background: var(--color-bg-raised);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
   z-index: 10;
 }
@@ -3356,7 +3356,7 @@ a.r-service-row-name:hover { text-decoration: underline; }
   right: 24px;
   padding: 12px 20px;
   border-radius: 12px;
-  background: rgba(12, 16, 29, 0.96);
+  background: var(--color-bg-raised);
   border: 1px solid rgba(255, 255, 255, 0.08);
   color: var(--color-text);
   font-size: 13px;
@@ -3412,7 +3412,7 @@ a.r-service-row-name:hover { text-decoration: underline; }
 
 .r-hero-action-btn--start {
   background: var(--color-primary);
-  color: #fff;
+  color: var(--color-on-primary);
   border-color: var(--color-primary);
 }
 

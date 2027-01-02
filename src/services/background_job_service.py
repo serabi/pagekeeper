@@ -23,6 +23,8 @@ class JobStopped(Exception):
 class BackgroundJobService:
     """Handles background transcription/alignment jobs for books."""
 
+    shutdown_requested = threading.Event()
+
     def __init__(
         self,
         database_service,
@@ -184,6 +186,7 @@ class BackgroundJobService:
             if book is None:
                 return False
             if deleting:
+                self.transcriber.forget_transcript(f"book-{book_id}")
                 self.database_service.delete_book(book_id)
             elif book.status in ("pending", "processing", "failed_retry_later", "failed_permanent"):
                 with self.database_service.get_session() as session:
@@ -210,6 +213,8 @@ class BackgroundJobService:
     @contextmanager
     def _current_attempt(self, book_id, attempt):
         with self._job_lock:
+            if self.shutdown_requested.is_set():
+                raise JobStopped()
             if attempt is not None:
                 book = self.database_service.get_book_by_id(book_id)
                 job = self.database_service.get_latest_job(book_id)
@@ -252,7 +257,10 @@ class BackgroundJobService:
                 book, abs_id, book_title, epub_path, raw_transcript, transcript_source, book_text, chapters,
                 update_progress, commit_guard=commit_guard,
             )
-            self.transcriber.discard_audio_checkpoint(cache_key)
+            with self._job_lock:
+                if transcript_source == "WHISPER":
+                    self.transcriber.remember_transcript(cache_key)
+                self.transcriber.discard_audio_checkpoint(cache_key)
         except JobStopped:
             pass
         except Exception as exc:

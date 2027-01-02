@@ -966,9 +966,8 @@ class DatabaseManager:
 
         self.db_path = os.path.abspath(db_path)
         # Increase timeout to reduce lock errors, enable WAL mode for concurrency, allow multi-thread access
-        # Using 4 slashes guarantees an absolute path in SQLAlchemy
         self.engine = create_engine(
-            f"sqlite:///{self.db_path}", echo=False, connect_args={"timeout": 30, "check_same_thread": False}
+            sa.URL.create("sqlite", database=self.db_path), echo=False, connect_args={"timeout": 30, "check_same_thread": False}
         )
 
         from sqlalchemy import event

@@ -434,7 +434,7 @@ function markDirty() {
 }
 
 function setupDirtyCheck() {
-    var inputs = document.querySelectorAll('input, select, textarea');
+    var inputs = document.querySelectorAll('input, select:not(#appearance-theme), textarea');
     inputs.forEach(function(input) {
         input.addEventListener('change', markDirty);
         input.addEventListener('input', markDirty);
