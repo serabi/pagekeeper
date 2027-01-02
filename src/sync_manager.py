@@ -235,9 +235,12 @@ class SyncManager:
                     state = future.result()
                     if state is None:
                         continue
-                    # A reader that missed the reset may still report the previous read as finished.
-                    if getattr(book, "current_read_start_id", None) and (state.current.get("pct") or 0) >= PROGRESS_COMPLETE_THRESHOLD:
-                        if client_name.lower() not in prev_states_by_client:
+                    # A manual reset can be the only evidence that a reader left the previous finish.
+                    if getattr(book, "current_read_start_id", None) and client_name.lower() not in prev_states_by_client:
+                        pct = state.current.get("pct")
+                        if pct == 0:
+                            self.progress_reset_service.record_reread_reset(book, client_name, state.current)
+                        elif pct and pct >= PROGRESS_COMPLETE_THRESHOLD:
                             continue
                     config[client_name] = state
                 except Exception as e:

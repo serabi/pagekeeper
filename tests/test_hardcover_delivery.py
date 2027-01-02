@@ -323,8 +323,8 @@ def test_reread_keeps_previous_finishes_in_their_own_month_and_year(shelf, web):
                   if j.event == "finished") == ["2025-02-11", date.today().isoformat()]
 
 
-@pytest.mark.parametrize("reset_confirmed", [False, True])
-def test_reader_still_at_100_after_a_reread_requires_a_confirmed_reset(shelf, monkeypatch, reset_confirmed):
+@pytest.mark.parametrize("reset_confirmed,followup", [(False, [0.05]), (True, []), (False, [0, 1])])
+def test_reader_still_at_100_after_a_reread_requires_a_confirmed_reset(shelf, monkeypatch, reset_confirmed, followup):
     from src.sync_clients.abs_ebook_sync_client import ABSEbookSyncClient
 
     monkeypatch.setenv("SYNC_ABS_EBOOK", "true")
@@ -336,19 +336,18 @@ def test_reader_still_at_100_after_a_reread_requires_a_confirmed_reset(shelf, mo
     api.create_read_with_dates.return_value = 32
     abs_api = Mock()
     abs_api.update_ebook_progress.return_value = reset_confirmed
-    abs_api.get_progress.side_effect = [{"ebookProgress": 1}, {"ebookProgress": 0.05}]
+    abs_api.get_progress.side_effect = [{"ebookProgress": pct} for pct in [1, *followup]]
     clients = {**container.sync_clients(), "ABSEbook": ABSEbookSyncClient(abs_api, None)}
     manager = SyncManager(database_service=db, sync_clients=clients)
     result = manager.progress_reset_service.start_reread(book.id)
     assert result.get("failed_clients", []) == ([] if reset_confirmed else ["ABSEbook"])
     api.update_progress.return_value = {"success": True, "read_id": 32}
     manager.sync_cycle(target_book_id=book.id)
-    if reset_confirmed:
-        assert db.get_state(book.id, "hardcover").percentage == 1
-        return
-    assert not db.get_states_for_book(book.id)
-    manager.sync_cycle(target_book_id=book.id)
-    assert db.get_state(book.id, "hardcover").percentage == 0.05
+    if not reset_confirmed:
+        assert not db.get_states_for_book(book.id)
+    for _ in followup:
+        manager.sync_cycle(target_book_id=book.id)
+    assert db.get_state(book.id, "hardcover").percentage == (followup[-1] if followup else 1)
     assert api.update_progress.call_args.kwargs["expected_read_id"] == 32
 
 
@@ -461,6 +460,10 @@ def test_protected_completion_keeps_the_mapping_until_the_read_is_resolved(shelf
     assert db.get_book_by_id(book.id).status == "completed"
     assert db.get_hardcover_details(book.id).read_conflict
     assert not db.get_hardcover_details(book.id).has_pending_sync
+    api.update_progress.return_value = {"success": True, "read_id": 100}
+    retried = ReadingService(db).mark_complete_with_sync(book.id, container)
+    api.update_progress.assert_called_once()
+    assert retried["hardcover_protected"]
 
 
 def test_edition_edit_keeps_the_bound_read_when_hardcover_has_moved_on(shelf, web):
@@ -489,3 +492,37 @@ def test_status_only_reread_cannot_replace_the_previous_finish(shelf, web):
     api.update_read_dates.assert_not_called()
     assert result.status_code == 400
     api.create_read_with_dates.assert_not_called()
+
+
+def test_linking_during_a_local_reread_leaves_the_old_open_session_alone(shelf, web):
+    db, book, api, container = shelf
+    container.hardcover_service().unlink(book.id)
+    reading = ReadingService(db)
+    reading.mark_complete_with_sync(book.id, container)
+    assert web.post(f"/api/reading/book/{book.id}/reread").status_code == 200
+    reading.set_progress(book.id, 0.05, container)
+    old_read = {"id": 31, "started_at": "2025-01-03", "finished_at": None}
+    api.find_user_book.return_value["user_book_reads"] = [old_read]
+    api.get_latest_read.return_value = old_read
+    api.get_book_editions.return_value = [{"id": 19, "pages": 400}]
+    api.create_read_with_dates.return_value = 32
+    api.update_progress.return_value = {"success": True, "read_id": 32}
+    assert web.post(f"/link-hardcover/{book.id}", json={"book_id": 21, "edition_id": 19}).status_code == 200
+    api.create_read_with_dates.assert_called_once()
+    assert api.update_progress.call_args.kwargs["expected_read_id"] == 32
+    assert db.get_hardcover_details(book.id).hardcover_user_book_read_id == 32
+
+
+def test_offline_audiobook_does_not_confirm_a_failed_reread_reset(shelf):
+    from src.sync_clients.abs_sync_client import ABSSyncClient
+
+    db, _, _, _ = shelf
+    book = db.save_book(Book(title="Audio reread", abs_id="audio-1", sync_mode="audiobook", status="completed", duration=1800))
+    audio = Mock()
+    audio.update_progress.return_value = {"success": False}
+    audio.get_progress.side_effect = [None, {"currentTime": 1800}]
+    manager = SyncManager(database_service=db, sync_clients={"ABS": ABSSyncClient(audio, None, None)})
+    assert manager.progress_reset_service.start_reread(book.id)["failed_clients"] == ["ABS"]
+    manager.sync_cycle(target_book_id=book.id)
+    manager.sync_cycle(target_book_id=book.id)
+    assert db.get_state(book.id, "abs") is None

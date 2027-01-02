@@ -157,9 +157,9 @@ class HardcoverService:
             details.hardcover_status_id = remote.get("status_id")
             self._log(book, "adopt_user_book", {"user_book_id": remote["id"]}, direction="pull")
             reads = remote.get("user_book_reads") or []
-            if reads and details.pending_link and details.reread_after_id is None:
+            if reads and details.pending_link and not book.current_read_start_id:
                 read = reads[0]
-                if not read.get("finished_at") or (book.status == "completed" and not book.current_read_start_id):
+                if not read.get("finished_at") or book.status == "completed":
                     details.hardcover_user_book_read_id = read.get("id")
                     self._fill_missing_dates(book, read)
         else:
@@ -202,7 +202,7 @@ class HardcoverService:
             return SyncResult()
         with hardcover_lock(book.id):
             details = self._details(book.id)
-            if not details or (not self.is_configured() and not details.has_pending_sync):
+            if not details or details.read_conflict or (not self.is_configured() and not details.has_pending_sync):
                 return SyncResult()
             # A disabled integration must not replay an obsolete pending write when re-enabled.
             details.pending_progress = percentage
@@ -379,6 +379,10 @@ class HardcoverService:
                 current = self.database_service.get_book_by_id(book.id)
                 if previous or not current or current.hardcover_auto_match_disabled:
                     return previous
+            if previous and previous.pending_completion:
+                raise ValueError("Wait for Hardcover to confirm the finish or unlink to cancel it before changing editions.")
+            if previous and previous.read_conflict and previous.hardcover_book_id == str(match["book_id"]):
+                raise ValueError("Check the latest Hardcover read, then unlink before matching this book again.")
             edition = str(match["edition_id"]) if match.get("edition_id") else None
             details = HardcoverDetails(
                 book_id=book.id, abs_id=book.abs_id, hardcover_book_id=str(match["book_id"]),
@@ -403,13 +407,13 @@ class HardcoverService:
                 details.hardcover_status_id = previous.hardcover_status_id
                 details.pending_status_id = previous.pending_status_id
                 details.reread_after_id = previous.reread_after_id
-                details.pending_completion = previous.pending_completion
-                details.read_conflict = previous.read_conflict and mode != "none"
                 if previous.pending_progress is not None:
                     details.pending_progress = previous.pending_progress
-                if (book.current_read_start_id and previous.progress_mode == "none" and mode != "none"
-                        and not details.hardcover_user_book_read_id and details.reread_after_id is None):
-                    details.reread_after_id = 0
+            if (book.current_read_start_id and mode != "none" and not details.hardcover_user_book_read_id
+                    and details.reread_after_id is None):
+                details.reread_after_id = 0
+                if book.status == "completed":
+                    details.pending_progress = 1.0
             self.database_service.save_hardcover_details(details, replace=True)
             if self.is_configured():
                 self._deliver(book, details)

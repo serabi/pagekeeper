@@ -200,7 +200,13 @@ def link_hardcover(abs_id):
             flash("Could not find that book on Hardcover.", "error")
             return redirect(url_for("dashboard.index"))
 
-    details = service.link(book, match, mode=mode)
+    try:
+        details = service.link(book, match, mode=mode)
+    except ValueError as exc:
+        if request.is_json:
+            return json_error(str(exc), 409)
+        flash(str(exc), "warning")
+        return redirect(url_for("dashboard.index"))
     if request.is_json:
         return jsonify(success=True, title=match.get("title"), hardcover_pending=details.has_pending_sync,
                        hardcover_protected=bool(details.read_conflict))
