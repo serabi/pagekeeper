@@ -10,6 +10,7 @@ UPDATED VERSION with:
 - Dependency Injection for SmilExtractor
 """
 
+import gzip
 import hashlib
 import json
 import logging
@@ -19,9 +20,13 @@ import re
 import shutil
 import subprocess
 import time
-from collections import OrderedDict
-from contextlib import nullcontext
+import zlib
+from collections import OrderedDict, deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
 from urllib.parse import urlsplit
 
 import requests
@@ -226,9 +231,54 @@ class AudioTranscriber:
     CHUNK_SECONDS = 5 * 60
     TIMELINE = 2  # Raise when decoding changes times, so saved work with the old times starts over.
     MIN_FREE_BYTES = 32 * 1024 * 1024
+    TRANSCRIPT_CACHE_BYTES = 256 * 1024 * 1024
 
     def _job_cache(self, cache_key):
         return self.cache_root / ("v2-" + hashlib.sha256(str(cache_key).encode()).hexdigest())
+
+    def _transcript_path(self, cache_key):
+        return self._job_cache(cache_key).with_suffix(".json.gz")
+
+    def has_saved_transcript(self, cache_key):
+        return self._transcript_path(cache_key).is_file()
+
+    def forget_transcript(self, cache_key):
+        self._transcript_path(cache_key).unlink(missing_ok=True)
+
+    def remember_transcript(self, cache_key):
+        """Keep the published job's timings and text, never its audio."""
+        manifest = self._job_cache(cache_key) / "manifest.json"
+        target = self._transcript_path(cache_key)
+        staging = manifest.with_suffix(".gz")
+        try:
+            if not manifest.is_file():
+                return
+            self._ensure_space(self.cache_root, manifest.stat().st_size)
+            with manifest.open("rb") as source, gzip.open(staging, "wb", compresslevel=1) as output:
+                shutil.copyfileobj(source, output)
+            staging.replace(target)
+            total = 0
+            for entry in sorted(self.cache_root.glob("v2-*.json.gz"), key=lambda f: f.stat().st_mtime_ns, reverse=True):
+                total += entry.stat().st_size
+                if total > self.TRANSCRIPT_CACHE_BYTES:
+                    entry.unlink()
+        except (OSError, TranscriptionInterrupted) as exc:
+            logger.warning("Could not cache completed transcript: %s", sanitize_exception(exc))
+
+    def _completed_parts(self, cache_key, backend):
+        try:
+            with gzip.open(self._transcript_path(cache_key), "rt") as source:
+                saved = json.load(source)
+            if (saved["backend"] != backend or saved["timeline"] != self.TIMELINE
+                    or saved["chunk_seconds"] != self.CHUNK_SECONDS):
+                return {}
+            return {
+                part["sha256"]: part for part in saved["parts"]
+                if [chunk["duration"] for chunk in part["chunks"]] == self._plan(part["duration"])
+                and all(isinstance(chunk["segments"], list) for chunk in part["chunks"])
+            }
+        except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, OverflowError):
+            return {}
 
     def discard_audio_checkpoint(self, cache_key):
         directory = self._job_cache(cache_key)
@@ -314,6 +364,88 @@ class AudioTranscriber:
         if self.get_audio_duration(output) < duration - 0.05:
             raise TranscriptionInterrupted("An audio chunk could not be decoded. Check the source and retry.")
 
+    @contextmanager
+    def _chunk_errors(self, label):
+        try:
+            yield
+        except TranscriptionInterrupted:
+            raise
+        except Exception as exc:
+            logger.warning("Transcription interrupted at %s (%s)", label, sanitize_exception(exc))
+            raise TranscriptionInterrupted(f"Transcription interrupted. Retry from {label}.") from None
+
+    def _transcribe_chunks(self, provider, source, chunks, part_label, report, check_current):
+        """Only Whisper runs off-thread. The caller owns progress and durable writes."""
+        missing = deque(i for i, chunk in enumerate(chunks) if not isinstance(chunk.get("segments"), list))
+        if not missing:
+            return
+
+        def label(i):
+            return part_label if len(chunks) == 1 else f"{part_label}, chunk {i + 1} of {len(chunks)}"
+
+        def loading():
+            report("Loading transcription backend (the local model may download on first use)")
+
+        check_current()
+        with self._chunk_errors(label(missing[0])):
+            free = shutil.disk_usage(source.parent).free - self.MIN_FREE_BYTES
+            wav_bytes = math.ceil(max(chunks[i]["duration"] for i in missing) * 32000) + 4096
+            slots = max(1, min(len(missing), free // wav_bytes))
+            # Splitting the decoder threads slows down one full chunk with a short tail.
+            if len(missing) == 2 and chunks[missing[-1]]["duration"] < self.CHUNK_SECONDS / 2:
+                slots = 1
+            prepare = getattr(provider, "prepare", None)
+            workers = prepare(slots, on_load=loading) if prepare else 1
+
+        def cut(i):
+            check_current()
+            output = Path(scratch) / f"chunk-{i}.wav"
+            with self._chunk_errors(label(i)):
+                self._prepare_chunk(source, output, i * self.CHUNK_SECONDS, chunks[i]["duration"], check_current)
+            return output
+
+        def transcribe(output, **options):
+            segments = provider.transcribe(output, **options)
+            if not isinstance(segments, list):
+                raise ValueError("Invalid transcription response")
+            return [{"start": float(s["start"]), "end": float(s["end"]), "text": s["text"]} for s in segments]
+
+        with TemporaryDirectory(dir=source.parent, prefix="chunks-") as scratch:
+            if workers == 1:
+                for i in missing:
+                    report(f"Preparing {label(i)}")
+                    output = cut(i)
+                    report(f"Transcribing {label(i)}")
+                    with self._chunk_errors(label(i)):
+                        result = transcribe(output)
+                    output.unlink(missing_ok=True)
+                    yield i, result
+                return
+
+            report(f"Transcribing {part_label}")
+            pending = {}
+            stop = Event()
+            with ThreadPoolExecutor(workers) as pool:
+                try:
+                    while missing or pending:
+                        while missing and len(pending) < workers:
+                            i = missing.popleft()
+                            output = cut(i)
+                            with self._chunk_errors(label(i)):
+                                pending[pool.submit(transcribe, output, stop=stop)] = (i, output)
+
+                        done, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+                        check_current()
+                        # Save successes before surfacing a sibling failure from the same batch.
+                        for future in sorted(done, key=lambda f: f.exception() is not None):
+                            i, output = pending.pop(future)
+                            output.unlink(missing_ok=True)
+                            with self._chunk_errors(label(i)):
+                                result = future.result()
+                            yield i, result
+                finally:
+                    stop.set()
+
     @time_execution
     def process_audio(self, abs_id, audio_urls, full_book_text=None, progress_callback=None,
                       phase_callback=None, check_current=None, commit_guard=nullcontext) -> list:
@@ -361,10 +493,12 @@ class AudioTranscriber:
             # A legacy or changed manifest cannot prove that any old file belongs to this input.
             download.unlink(missing_ok=True)
             source.unlink(missing_ok=True)
-        prepared = False
+        completed = self._completed_parts(abs_id, backend)
         cumulative = 0.0
         transcript = []
-        output = directory / "chunk.wav"
+        # A hard stop can leave scratch audio behind. Only manifest entries are reusable.
+        for scratch in directory.glob("chunks-*"):
+            shutil.rmtree(scratch, ignore_errors=True)
         for index, (part, audio) in enumerate(zip(manifest["parts"], audio_urls, strict=True)):
             check_current()
             chunks = part.get("chunks")
@@ -384,25 +518,32 @@ class AudioTranscriber:
                         ) from None
                     with download.open("rb") as handle:
                         digest = hashlib.file_digest(handle, "sha256").hexdigest()
-                    # Compressed sources can misreport their length and seek inexactly, so decode once.
-                    staging = directory / "decoding.wav"
-                    try:
-                        self._decode_source(download, staging, check_current)
-                        staging.replace(source)
-                    except (OSError, subprocess.SubprocessError) as exc:
-                        logger.warning("Audio part %s decode failed (%s)", index + 1, sanitize_exception(exc))
-                        raise TranscriptionInterrupted(
-                            f"Audio part {index + 1} could not be decoded. Check the source and retry."
-                        ) from None
-                    finally:
+                    cached = completed.get(digest)
+                    if cached is not None:
                         download.unlink(missing_ok=True)
-                        staging.unlink(missing_ok=True)
-                    manifest["source_part"] = index
-                    if part.get("sha256") != digest:
-                        # The file at this location changed, so its saved chunks describe other audio.
-                        part["sha256"] = digest
-                        part.pop("chunks", None)
-                        chunks = None
+                        report(f"Reusing transcript for part {index + 1} of {len(audio_urls)}")
+                        chunks = cached["chunks"]
+                        part.update(sha256=digest, duration=cached["duration"], chunks=chunks)
+                    else:
+                        # Compressed sources can misreport their length and seek inexactly, so decode once.
+                        staging = directory / "decoding.wav"
+                        try:
+                            self._decode_source(download, staging, check_current)
+                            staging.replace(source)
+                        except (OSError, subprocess.SubprocessError) as exc:
+                            logger.warning("Audio part %s decode failed (%s)", index + 1, sanitize_exception(exc))
+                            raise TranscriptionInterrupted(
+                                f"Audio part {index + 1} could not be decoded. Check the source and retry."
+                            ) from None
+                        finally:
+                            download.unlink(missing_ok=True)
+                            staging.unlink(missing_ok=True)
+                        manifest["source_part"] = index
+                        if part.get("sha256") != digest:
+                            # The file at this location changed, so its saved chunks describe other audio.
+                            part["sha256"] = digest
+                            part.pop("chunks", None)
+                            chunks = None
                 if chunks is None:
                     duration = self.get_audio_duration(source)
                     if not math.isfinite(duration) or duration <= 0:
@@ -412,49 +553,28 @@ class AudioTranscriber:
                     chunks = part["chunks"] = [{"duration": planned} for planned in self._plan(duration)]
                 with commit_guard():
                     self._write_manifest(path, manifest)
-            offset = 0.0
-            for chunk_index, chunk in enumerate(chunks):
-                check_current()
-                duration = chunk["duration"]
-                if not isinstance(chunk.get("segments"), list):
-                    label = f"part {index + 1} of {len(audio_urls)}"
-                    if len(chunks) > 1:
-                        label += f", chunk {chunk_index + 1} of {len(chunks)}"
-                    report(f"Preparing {label}")
-                    try:
-                        self._prepare_chunk(source, output, offset, duration, check_current)
-                        if not prepared:
-                            report("Loading transcription backend (the local model may download on first use)")
-                            if callable(getattr(provider, "prepare", None)):
-                                provider.prepare()
-                            prepared = True
-                        report(f"Transcribing {label}")
-                        segments = provider.transcribe(output)
-                        if not isinstance(segments, list):
-                            raise ValueError("Invalid transcription response")
-                        # An empty successful list is silence and is saved like any completed chunk.
-                        chunk["segments"] = [
-                            {"start": float(segment["start"]), "end": float(segment["end"]), "text": segment["text"]}
-                            for segment in segments
-                        ]
-                    except TranscriptionInterrupted:
-                        raise
-                    except Exception as exc:
-                        logger.warning("Transcription interrupted at %s (%s)", label, sanitize_exception(exc))
-                        raise TranscriptionInterrupted(f"Transcription interrupted. Retry from {label}.") from None
-                    finally:
-                        output.unlink(missing_ok=True)
+            part_label = f"part {index + 1} of {len(audio_urls)}"
+            finished = sum(isinstance(chunk.get("segments"), list) for chunk in chunks)
+            if finished and progress_callback:
+                progress_callback((index + finished / len(chunks)) / len(audio_urls))
+            with closing(self._transcribe_chunks(provider, source, chunks, part_label, report, check_current)) as results:
+                for chunk_index, segments in results:
                     with commit_guard():
+                        chunks[chunk_index]["segments"] = segments
                         self._write_manifest(path, manifest)
+                    finished += 1
+                    if progress_callback:
+                        progress_callback((index + finished / len(chunks)) / len(audio_urls))
+
+            offset = 0.0
+            for chunk in chunks:
+                check_current()
                 transcript.extend(
                     {"start": segment["start"] + cumulative + offset,
                      "end": segment["end"] + cumulative + offset, "text": segment["text"]}
                     for segment in chunk["segments"]
                 )
-                offset += duration
-                fraction = (index + (chunk_index + 1) / len(chunks)) / len(audio_urls)
-                if progress_callback:
-                    progress_callback(fraction)
+                offset += chunk["duration"]
             cumulative += offset
             if manifest.get("source_part") == index:
                 source.unlink(missing_ok=True)

@@ -145,13 +145,15 @@ class DatabaseService:
 
             alembic_cfg = Config(str(alembic_ini))
             alembic_cfg.set_main_option("script_location", str(alembic_dir))
-            alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{self.db_path}")
+            database_url = self.db_manager.engine.url
+            # ConfigParser interpolates percent signs in the encoded URL.
+            alembic_cfg.set_main_option("sqlalchemy.url", str(database_url).replace("%", "%%"))
 
             # Check current revision
             from sqlalchemy import create_engine
             from sqlalchemy import inspect as sa_inspect
 
-            engine = create_engine(f"sqlite:///{self.db_path}")
+            engine = create_engine(database_url)
 
             try:
                 inspector = sa_inspect(engine)

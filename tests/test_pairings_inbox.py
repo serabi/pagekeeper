@@ -354,7 +354,7 @@ def test_storyteller_only_detection_offers_generic_companion_search(client, mock
 
     page = client.get("/suggestions").get_data(as_text=True)
 
-    assert "Find companion" in page
+    assert "Find audiobook" in page
     assert "Review match" not in page
 
 
