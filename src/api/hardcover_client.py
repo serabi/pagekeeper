@@ -5,7 +5,7 @@ Handles book tracking, progress updates, and reading dates for Hardcover.app int
 
 Key features:
 - Auto-sets started_at when creating a new read
-- Auto-sets finished_at when marking as finished (>99% progress)
+- Auto-sets finished_at when marking as finished (at 99% progress)
 - Supports ISBN and title/author search for book matching
 
 
@@ -21,6 +21,13 @@ from src.api.http_client_base import JsonHttpClientBase
 from src.utils.string_utils import calculate_similarity, clean_book_title
 
 logger = logging.getLogger(__name__)
+
+
+def normalize_hardcover_token(value: str | None) -> str | None:
+    token = (value or "").strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    return token or None
 
 
 class HardcoverClient(JsonHttpClientBase):
@@ -39,10 +46,7 @@ class HardcoverClient(JsonHttpClientBase):
 
     @property
     def token(self) -> str | None:
-        raw = os.environ.get("HARDCOVER_TOKEN", "").strip()
-        if raw.lower().startswith("bearer "):
-            raw = raw[7:].strip()
-        return raw or None
+        return normalize_hardcover_token(os.environ.get("HARDCOVER_TOKEN"))
 
     @property
     def headers(self) -> dict:
@@ -115,12 +119,12 @@ class HardcoverClient(JsonHttpClientBase):
 
             if r.status_code == 200:
                 data = r.json()
-                if data.get("data"):
-                    return data["data"]
-                elif data.get("errors"):
-                    logger.error(f"GraphQL errors: {data['errors']}")
+                if data.get("errors"):
+                    logger.error("Hardcover returned GraphQL errors")
+                    return None
+                return data.get("data")
             else:
-                logger.error(f"HTTP {r.status_code}: {r.text}")
+                logger.error("Hardcover returned HTTP %s", r.status_code)
         except Exception as e:
             logger.error(f"Hardcover query failed: {e}")
 
@@ -134,38 +138,6 @@ class HardcoverClient(JsonHttpClientBase):
         if result and result.get("me"):
             self.user_id = result["me"][0]["id"]
         return self.user_id
-
-    def get_user_book(self, book_id):
-        """Fetch the user's specific entry (UserBook) for a generic book_id."""
-        # FIX: Prevent crash if book_id is None
-        if not book_id:
-            return None
-
-        # Ensure we query for the current user as well as the book
-        user_id = self.get_user_id()
-        if not user_id:
-            return None
-
-        query = """
-        query GetUserBook($book_id: Int!, $user_id: Int!) {
-            user_books(where: {book_id: {_eq: $book_id}, user_id: {_eq: $user_id}}, distinct_on: book_id) {
-                id
-                status_id
-            }
-        }
-        """
-        try:
-            response = self.query(query, {"book_id": int(book_id), "user_id": int(user_id)})
-
-            if response and "user_books" in response:
-                books = response["user_books"]
-                if books:
-                    return books[0]
-
-        except Exception as e:
-            logger.error(f"Error fetching user book: {e}")
-
-        return None
 
     def _extract_cover_url(self, cached_image) -> str | None:
         """Extract a cover image URL from the cached_image jsonb field.
@@ -642,10 +614,19 @@ class HardcoverClient(JsonHttpClientBase):
         }
         """
 
-        result = self.query(query, {"bookId": book_id, "userId": self.get_user_id()})
-        if result and result.get("user_books") and len(result["user_books"]) > 0:
-            return result["user_books"][0]
-        return None
+        user_id = self.get_user_id()
+        if not user_id:
+            raise RuntimeError("Could not identify the Hardcover account")
+        result = self.query(query, {"bookId": int(book_id), "userId": user_id})
+        books = result.get("user_books") if result else None
+        if not isinstance(books, list):
+            raise RuntimeError("Could not check the Hardcover library")
+        if not books:
+            return None
+        book = books[0]
+        if not book or not book.get("id") or not isinstance(book.get("user_book_reads"), list):
+            raise RuntimeError("Incomplete Hardcover library response")
+        return book
 
     def update_status(self, book_id: int, status_id: int, edition_id: int | None = None) -> dict | None:
         """
@@ -674,7 +655,6 @@ class HardcoverClient(JsonHttpClientBase):
         update_args = {
             "book_id": int(book_id),
             "status_id": status_id,
-            "privacy_setting_id": 1,
         }
 
         if edition_id:
@@ -686,7 +666,9 @@ class HardcoverClient(JsonHttpClientBase):
             if error:
                 logger.error(f"Hardcover update_status error: {error}")
                 return None
-            return result["insert_user_book"].get("user_book")
+            book = result["insert_user_book"].get("user_book")
+            if book and book.get("id") and book.get("status_id") == status_id:
+                return book
         return None
 
     def update_user_book(self, user_book_id: int, updates: dict) -> dict | None:
@@ -713,7 +695,9 @@ class HardcoverClient(JsonHttpClientBase):
             if error:
                 logger.error(f"Hardcover update_user_book error: {error}")
                 return None
-            return result["update_user_book"].get("user_book")
+            book = result["update_user_book"].get("user_book")
+            if book and book.get("id") == user_book_id:
+                return book
         return None
 
     def _get_today_date(self) -> str:
@@ -739,7 +723,8 @@ class HardcoverClient(JsonHttpClientBase):
             if result["update_user_book_read"].get("error"):
                 logger.error(f"Hardcover update_read_dates error: {result['update_user_book_read']['error']}")
                 return False
-            return True
+            read = result["update_user_book_read"].get("user_book_read")
+            return bool(read and read.get("id") == user_book_read_id)
         return False
 
     def create_read_with_dates(
@@ -790,7 +775,12 @@ class HardcoverClient(JsonHttpClientBase):
         result = self.query(read_query, {"userBookId": user_book_id})
         if not result or not isinstance(result.get("user_book_reads"), list):
             return None
-        return result["user_book_reads"][0] if result["user_book_reads"] else {}
+        if not result["user_book_reads"]:
+            return {}
+        read = result["user_book_reads"][0]
+        if not read or not read.get("id") or "started_at" not in read or "finished_at" not in read:
+            return None
+        return read
 
     def update_progress(
         self,
@@ -812,146 +802,54 @@ class HardcoverClient(JsonHttpClientBase):
         Optional started_at/finished_at (YYYY-MM-DD strings) override the default
         of using today's date when filling missing dates on the Hardcover read.
         """
+        existing = self.get_latest_read(user_book_id)
+        if existing is None:
+            return None
+        if existing.get("finished_at") or (not existing and current_percentage <= 0):
+            return {"success": False, "protected": True, "read_id": existing.get("id")}
+
         today = self._get_today_date()
-        should_start = current_percentage > 0.02
-
-        existing_read = self.get_latest_read(user_book_id)
-        if existing_read is None:
-            return None
-
-        if existing_read:
-            # --- UPDATE EXISTING READ ---
-            read_id = existing_read["id"]
-
-            started_at_val = existing_read.get("started_at")
-            finished_at_val = existing_read.get("finished_at")
-
-            # If no start date exists, and we passed 2%, fill it in
-            if not started_at_val and should_start:
-                started_at_val = started_at or today
-                logger.info(f"Hardcover: Setting started_at to '{started_at_val}' (Progress: {current_percentage:.1%})")
-
-            if is_finished and not finished_at_val:
-                finished_at_val = finished_at or today
-                logger.info(f"Hardcover: Setting finished_at to '{finished_at_val}'")
-
-            # Use progress_seconds for audiobooks, progress_pages for page-based editions
-            if audio_seconds and audio_seconds > 0:
-                progress_seconds = int(audio_seconds * current_percentage)
-                query = """
-                mutation UpdateBookProgress($id: Int!, $seconds: Int, $editionId: Int, $startedAt: date, $finishedAt: date) {
-                    update_user_book_read(id: $id, object: {
-                        progress_seconds: $seconds,
-                        progress_pages: null,
-                        edition_id: $editionId,
-                        started_at: $startedAt,
-                        finished_at: $finishedAt
-                    }) {
-                        error
-                        user_book_read { id }
-                    }
-                }
-                """
-                variables = {
-                    "id": read_id,
-                    "seconds": progress_seconds,
-                    "editionId": int(edition_id) if edition_id else None,
-                    "startedAt": started_at_val,
-                    "finishedAt": finished_at_val,
-                }
-            else:
-                query = """
-                mutation UpdateBookProgress($id: Int!, $pages: Int, $editionId: Int, $startedAt: date, $finishedAt: date) {
-                    update_user_book_read(id: $id, object: {
-                        progress_pages: $pages,
-                        progress_seconds: null,
-                        edition_id: $editionId,
-                        started_at: $startedAt,
-                        finished_at: $finishedAt
-                    }) {
-                        error
-                        user_book_read { id }
-                    }
-                }
-                """
-                variables = {
-                    "id": read_id,
-                    "pages": page,
-                    "editionId": int(edition_id) if edition_id else None,
-                    "startedAt": started_at_val,
-                    "finishedAt": finished_at_val,
-                }
-
-            result = self.query(query, variables)
-
-            if result and result.get("update_user_book_read"):
-                if result["update_user_book_read"].get("error"):
-                    return None
-                return {"success": True, "read_id": read_id}
-            return None
-
+        started = existing.get("started_at")
+        if not started and current_percentage > 0.02:
+            started = started_at or today
+        variables = {
+            "id": existing.get("id", user_book_id),
+            "editionId": int(edition_id) if edition_id else None,
+            "pages": None if audio_seconds else page,
+            "seconds": int(audio_seconds * (1 if is_finished else current_percentage)) if audio_seconds else None,
+            "startedAt": started,
+            "finishedAt": (finished_at or today) if is_finished else None,
+        }
+        if existing:
+            action = "update_user_book_read"
+            query = """
+            mutation UpdateBookProgress($id: Int!, $pages: Int, $seconds: Int, $editionId: Int,
+                                        $startedAt: date, $finishedAt: date) {
+                update_user_book_read(id: $id, object: {
+                    progress_pages: $pages, progress_seconds: $seconds, edition_id: $editionId,
+                    started_at: $startedAt, finished_at: $finishedAt
+                }) { error user_book_read { id } }
+            }
+            """
         else:
-            # --- CREATE NEW READ ---
-            # Apply logic to new reads too
-            started_at_val = (started_at or today) if should_start else None
-            finished_at_val = (finished_at or today) if is_finished else None
-
-            # Use progress_seconds for audiobooks, progress_pages for page-based editions
-            if audio_seconds and audio_seconds > 0:
-                progress_seconds = int(audio_seconds * current_percentage)
-                query = """
-                mutation InsertUserBookRead($id: Int!, $seconds: Int, $editionId: Int, $startedAt: date, $finishedAt: date) {
-                    insert_user_book_read(user_book_id: $id, user_book_read: {
-                        progress_seconds: $seconds,
-                        progress_pages: null,
-                        edition_id: $editionId,
-                        started_at: $startedAt,
-                        finished_at: $finishedAt
-                    }) {
-                        error
-                        user_book_read { id }
-                    }
-                }
-                """
-                variables = {
-                    "id": user_book_id,
-                    "seconds": progress_seconds,
-                    "editionId": int(edition_id) if edition_id else None,
-                    "startedAt": started_at_val,
-                    "finishedAt": finished_at_val,
-                }
-            else:
-                query = """
-                mutation InsertUserBookRead($id: Int!, $pages: Int, $editionId: Int, $startedAt: date, $finishedAt: date) {
-                    insert_user_book_read(user_book_id: $id, user_book_read: {
-                        progress_pages: $pages,
-                        progress_seconds: null,
-                        edition_id: $editionId,
-                        started_at: $startedAt,
-                        finished_at: $finishedAt
-                    }) {
-                        error
-                        user_book_read { id }
-                    }
-                }
-                """
-                variables = {
-                    "id": user_book_id,
-                    "pages": page,
-                    "editionId": int(edition_id) if edition_id else None,
-                    "startedAt": started_at_val,
-                    "finishedAt": finished_at_val,
-                }
-
-            result = self.query(query, variables)
-
-            if result and result.get("insert_user_book_read"):
-                if result["insert_user_book_read"].get("error"):
-                    return None
-                read = result["insert_user_book_read"].get("user_book_read")
-                new_read_id = read["id"] if read else None
-                return {"success": True, "read_id": new_read_id}
+            action = "insert_user_book_read"
+            query = """
+            mutation InsertUserBookRead($id: Int!, $pages: Int, $seconds: Int, $editionId: Int,
+                                        $startedAt: date, $finishedAt: date) {
+                insert_user_book_read(user_book_id: $id, user_book_read: {
+                    progress_pages: $pages, progress_seconds: $seconds, edition_id: $editionId,
+                    started_at: $startedAt, finished_at: $finishedAt
+                }) { error user_book_read { id } }
+            }
+            """
+        result = self.query(query, variables)
+        mutation = result.get(action) if result else None
+        if not mutation or mutation.get("error"):
             return None
+        read_id = (mutation.get("user_book_read") or {}).get("id")
+        if not read_id or (existing and read_id != existing["id"]):
+            return None
+        return {"success": True, "read_id": read_id}
 
     def get_book_metadata(self, book_id: int) -> dict | None:
         """Fetch enrichment metadata for a book.
@@ -1143,7 +1041,7 @@ class HardcoverClient(JsonHttpClientBase):
 
         return [self._normalize_book(books_by_id[bid]) for bid in book_ids if bid in books_by_id]
 
-    def get_all_editions(self, book_id: int) -> dict:
+    def get_all_editions(self, book_id: int) -> dict | None:
         """Fetch all default editions for a book, keyed by format type.
 
         Returns dict like {'ebook': {...}, 'audio': {...}, 'physical': {...}}.
@@ -1167,16 +1065,11 @@ class HardcoverClient(JsonHttpClientBase):
         }
         """
         result = self.query(query, {"bookId": book_id})
-        editions = {}
-        if result and result.get("books_by_pk"):
-            book = result["books_by_pk"]
-            if book.get("default_ebook_edition"):
-                editions["ebook"] = book["default_ebook_edition"]
-            if book.get("default_physical_edition"):
-                editions["physical"] = book["default_physical_edition"]
-            if book.get("default_audio_edition"):
-                editions["audio"] = book["default_audio_edition"]
-        return editions
+        book = result.get("books_by_pk") if result else None
+        formats = ("ebook", "physical", "audio")
+        if not book or any(f"default_{fmt}_edition" not in book for fmt in formats):
+            return None
+        return {fmt: book[f"default_{fmt}_edition"] for fmt in formats if book[f"default_{fmt}_edition"]}
 
     # ── TBR / Want-to-Read methods ──
 

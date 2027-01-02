@@ -239,7 +239,7 @@ class HardcoverService:
             }
 
         # 2. Try to adopt an existing user_book from HC
-        ub = self.hardcover_client.get_user_book(hardcover_details.hardcover_book_id)
+        ub = self.hardcover_client.find_user_book(hardcover_details.hardcover_book_id)
         if ub:
             hardcover_details.hardcover_user_book_id = ub["id"]
             hardcover_details.hardcover_status_id = ub.get("status_id")
@@ -260,7 +260,7 @@ class HardcoverService:
 
         # 3. Create a new user_book on HC
         # Note: if the API call below succeeds but save_hardcover_details fails,
-        # the next call will find the orphaned user_book via get_user_book (step 2)
+        # the next call will find the orphaned user_book via find_user_book (step 2)
         # and adopt it — self-healing by design.
         hc_status_id = LOCAL_TO_HC_STATUS.get(book.status, HC_WANT_TO_READ)
         if not edition_id:
@@ -464,7 +464,7 @@ class HardcoverService:
         if not match and first_rejected:
             book_id = first_rejected.get("book_id")
             if book_id:
-                editions = self.hardcover_client.get_all_editions(book_id)
+                editions = self.hardcover_client.get_all_editions(book_id) or {}
                 audio_ed = editions.get("audio")
                 if audio_ed and audio_ed.get("audio_seconds") and audio_ed["audio_seconds"] > 0:
                     match = first_rejected

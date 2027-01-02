@@ -95,7 +95,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             "title": "Test ISBN Book",
         }
         # No existing user_book on Hardcover — will create one
-        self.mock_hardcover_client.get_user_book.return_value = None
+        self.mock_hardcover_client.find_user_book.return_value = None
         # update_status returns user_book result for caching
         self.mock_hardcover_client.update_status.return_value = {"id": 999, "status_id": HC_CURRENTLY_READING}
 
@@ -575,7 +575,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             matched_by="test",
         )
         self.database_service.save_hardcover_details(hardcover_details)
-        self.mock_hardcover_client.get_user_book.return_value = None
+        self.mock_hardcover_client.find_user_book.return_value = None
         self.mock_hardcover_client.update_status.return_value = {"id": 999, "status_id": 2}
         self.mock_hardcover_client.update_user_book.return_value = {"id": 999, "rating": 3.5}
 
@@ -634,7 +634,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             "title": "Already Read",
         }
         # Existing user_book on Hardcover with status = Read (3)
-        self.mock_hardcover_client.get_user_book.return_value = {"id": 555, "status_id": HC_READ}
+        self.mock_hardcover_client.find_user_book.return_value = {"id": 555, "status_id": HC_READ}
 
         self.hardcover_service.automatch_hardcover(self.test_book)
 
@@ -661,7 +661,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             "pages": 300,
             "title": "Done Book",
         }
-        self.mock_hardcover_client.get_user_book.return_value = None
+        self.mock_hardcover_client.find_user_book.return_value = None
         self.mock_hardcover_client.update_status.return_value = {"id": 600, "status_id": HC_READ}
 
         self.hardcover_service.automatch_hardcover(self.test_book)
@@ -681,7 +681,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         }
         self.mock_abs_client.get_item_details.return_value = {"media": {"metadata": {"isbn": "333", "asin": None}}}
         # Existing user_book with status = Read (3)
-        self.mock_hardcover_client.get_user_book.return_value = {"id": 700, "status_id": HC_READ}
+        self.mock_hardcover_client.find_user_book.return_value = {"id": 700, "status_id": HC_READ}
 
         result = self.hardcover_service.set_manual_match("test-hardcover-book", "some-slug")
 
