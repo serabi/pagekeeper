@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 from src.sync_clients.abs_sync_client import TRANSCRIPT_DB_MANAGED
+from src.utils.managed_epub import is_calibre_book
 from src.utils.path_utils import is_safe_path_within
 
 logger = logging.getLogger(__name__)
@@ -79,12 +80,13 @@ def cleanup_mapping_resources(
         database_service.delete_kosync_document(book.kosync_doc_id)
 
     collection_name = collection_name or os.environ.get("ABS_COLLECTION_NAME", "Synced with KOReader")
-    try:
-        abs_service.remove_from_collection(book.abs_id, collection_name)
-    except Exception as e:
-        logger.warning(f"Failed to remove from ABS collection: {e}")
+    if book.abs_id:
+        try:
+            abs_service.remove_from_collection(book.abs_id, collection_name)
+        except Exception as e:
+            logger.warning(f"Failed to remove from ABS collection: {e}")
 
-    if book.ebook_filename and grimmory_client.is_configured():
+    if book.ebook_filename and not is_calibre_book(book) and grimmory_client.is_configured():
         shelf_filename = book.original_ebook_filename or book.ebook_filename
         try:
             if grimmory_instance_id:

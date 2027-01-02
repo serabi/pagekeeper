@@ -211,6 +211,19 @@
             return;
         }
 
+        var calibre = eb && eb.closest('.eb-option')?.dataset.pairingId?.startsWith('calibre:');
+        var options = document.getElementById('calibreOptions');
+        var send = options?.querySelector('input[name=send_bookfusion]');
+        if (options) {
+            options.hidden = !calibre || (!isAttachEbook && currentMode === 'match' && currentPhase === 'select-audio');
+            if (send) {
+                send.disabled = options.hidden;
+                if (!calibre) send.checked = false;
+            }
+            var storyteller = document.getElementById('storytellerSection');
+            if (storyteller) storyteller.hidden = Boolean(calibre);
+            if (calibre) stVal = '';
+        }
         // Summary chips
         var chips = document.getElementById('summaryChips');
         if (chips) {
@@ -233,7 +246,7 @@
                 chipEbook.textContent = ebVal ? '\uD83D\uDCD6 ' + truncate(ebTitle, 28) : '\uD83D\uDCD6 \u2014';
                 chipEbook.dataset.empty = ebVal ? 'false' : 'true';
 
-                if (hasStorytellerSection) {
+                if (hasStorytellerSection && !calibre) {
                     var stLabel = st ? st.closest('.st-option') : null;
                     var stTitleEl = (stVal && stLabel) ? stLabel.querySelector('.resource-title') : null;
                     var stTitle = stTitleEl ? stTitleEl.textContent.trim() : '';
@@ -244,6 +257,19 @@
                     chipSt.style.display = 'none';
                 }
             }
+        }
+
+        if (calibre && options && !options.hidden) {
+            var track = currentMode === 'ebook' && !isAttachEbook;
+            if (!isAttachEbook) document.getElementById('input_action').value = track ? 'ebook_only' : '';
+            btn.type = 'submit';
+            btn.disabled = false;
+            btn.textContent = track
+                ? (send?.checked ? 'Send and track' : 'Track ebook')
+                : (send?.checked ? 'Send and pair' : 'Pair with audiobook');
+            status.textContent = 'PageKeeper keeps a copy of this EPUB.';
+            status.dataset.state = 'info';
+            return;
         }
 
         if (isAttachEbook) {
@@ -329,11 +355,11 @@
         }
         if (groupName === 'ebook_filename') {
             var sourceInput = document.getElementById('input_ebook_source_id');
-            if (sourceInput) sourceInput.value = element.dataset.grimmoryId || '';
+            if (sourceInput) sourceInput.value = element.dataset.pairingId || '';
             var searchEbook = document.getElementById('search_ebook_filename');
             var searchEbookSource = document.getElementById('search_ebook_source_id');
             if (searchEbook) searchEbook.value = radio ? radio.value : '';
-            if (searchEbookSource) searchEbookSource.value = element.dataset.grimmoryId || '';
+            if (searchEbookSource) searchEbookSource.value = element.dataset.pairingId || '';
         }
         if (groupName === 'audiobook_id') {
             var searchAudiobook = document.getElementById('search_audiobook_id');
@@ -358,6 +384,8 @@
             });
         });
 
+        document.querySelector('#calibreOptions input')?.addEventListener('change', updateFooter);
+
         // ── Attach flow: simple init ──
         if (isAttachFlow) {
             updateLayout();
@@ -367,7 +395,7 @@
                 if (label) {
                     label.classList.add('selected');
                     var sourceInput = document.getElementById('input_ebook_source_id');
-                    if (sourceInput) sourceInput.value = label.dataset.grimmoryId || '';
+                    if (sourceInput) sourceInput.value = label.dataset.pairingId || '';
                 }
             }
             var initialAb = document.querySelector('input[name="audiobook_id"]:checked');
@@ -420,7 +448,7 @@
         var preselectedEb = document.querySelector('.eb-option.selected');
         if (preselectedEb) {
             var sourceInput = document.getElementById('input_ebook_source_id');
-            if (sourceInput) sourceInput.value = preselectedEb.dataset.grimmoryId || '';
+            if (sourceInput) sourceInput.value = preselectedEb.dataset.pairingId || '';
         }
 
         updateLayout();

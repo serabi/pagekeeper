@@ -7,6 +7,7 @@ settings UI all reference this list so they never drift apart.
 
 SECRET_SETTING_KEYS = frozenset(
     {
+        "CALIBRE_PASSWORD",
         "ABS_KEY",
         "STORYTELLER_PASSWORD",
         "GRIMMORY_PASSWORD",
@@ -14,6 +15,7 @@ SECRET_SETTING_KEYS = frozenset(
         "KOSYNC_KEY",
         "KOSYNC_SERVER_KEY",
         "HARDCOVER_TOKEN",
+        "BOOKFUSION_ACCESS_TOKEN",
         "BOOKFUSION_API_KEY",
         "BOOKFUSION_UPLOAD_API_KEY",
     }

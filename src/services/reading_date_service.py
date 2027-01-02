@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from src.db.models import State
 from src.services.hardcover_log_service import log_hardcover_action
 from src.services.hardcover_service import PROGRESS_COMPLETE_THRESHOLD
+from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest, progress_clients_for_book
 
 logger = logging.getLogger(__name__)
 
@@ -280,12 +281,10 @@ class ReadingDateService:
 
     def _push_completion_to_clients(self, book, container):
         """Push 100% progress to all sync clients and set Grimmory read status."""
-        from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest
-
         locator = LocatorResult(percentage=1.0)
         update_req = UpdateProgressRequest(locator_result=locator, txt="Book finished", previous_location=None)
 
-        for client_name, client in container.sync_clients().items():
+        for client_name, client in progress_clients_for_book(book, container.sync_clients()):
             if not client.is_configured():
                 continue
             try:

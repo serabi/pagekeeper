@@ -11,6 +11,7 @@ from src.services.storyteller_submission_service import StorytellerDeferral
 from src.sync_clients.abs_sync_client import TRANSCRIPT_DB_MANAGED
 from src.utils.epub_resolver import get_local_epub
 from src.utils.logging_utils import sanitize_exception, sanitize_log_data
+from src.utils.managed_epub import managed_digest
 from src.utils.transcriber import TranscriptionInterrupted
 
 logger = logging.getLogger(__name__)
@@ -300,7 +301,7 @@ class BackgroundJobService:
         item_details = self.abs_client.get_item_details(abs_id)
 
         epub_path = None
-        if self.library_service and item_details:
+        if self.library_service and item_details and not managed_digest(ebook_filename):
             try:
                 epub_path = self.library_service.acquire_ebook(item_details)
             except Exception as e:

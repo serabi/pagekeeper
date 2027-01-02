@@ -96,6 +96,11 @@
                     KOSync
                         </button>
 
+                        <button type="button" class="sidebar-tab" role="tab" id="tab-calibre" aria-selected="false" aria-controls="panel-calibre" onclick="switchTab('calibre')" data-tab="calibre">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h4v16H3zM7 7h4v13H7zM13 5l4-1 4 15-4 1z"/></svg>
+                    Calibre
+                        </button>
+
                         <button type="button" class="sidebar-tab" role="tab" id="tab-bookfusion" aria-selected="false" aria-controls="panel-bookfusion" onclick="switchTab('bookfusion')" data-tab="bookfusion">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 10l2 2 4-4"/></svg>
                     BookFusion
@@ -304,81 +309,44 @@
                         <p>Grimmory ebook library connections.</p>
                     </div>
 
-                    <!-- Grimmory -->
-                    {% set grimmory_configured = get_val('GRIMMORY_SERVER') != '' %}
-                    {% set grimmory_enabled = get_bool('GRIMMORY_ENABLED') or (grimmory_configured and get_val('GRIMMORY_ENABLED') == '') %}
+                    {% for instance, prefix, service, default_name in grimmory_servers %}
+                    {% set enabled = get_bool(prefix ~ '_ENABLED') %}
+                    {% set body_id = service ~ '_body' %}
                     <div class="sub-section">
-                        {{ service_header('accent-dot-grimmory', 'Grimmory', 'GRIMMORY_ENABLED', grimmory_enabled, 'grimmory_body', 'grimmory') }}
-                        <div id="grimmory_body" class="sub-section-body {% if not grimmory_enabled %}collapsed{% endif %}">
+                        {{ service_header('accent-dot-grimmory', get_grimmory_label(instance, settings=true), prefix ~ '_ENABLED', enabled, body_id, service) }}
+                        <div id="{{ body_id }}" class="sub-section-body {% if not enabled %}collapsed{% endif %}">
                             <div class="form-group full-width">
-                                <label>Display Label</label>
-                                <input type="text" name="GRIMMORY_LABEL" value="{{ get_val('GRIMMORY_LABEL') }}"
-                                    placeholder="Grimmory">
-                                <div class="help-text">Custom name shown on dashboard (e.g., "Bookz").</div>
+                                <label for="{{ service }}_label">Display Label</label>
+                                <input type="text" id="{{ service }}_label" name="{{ prefix }}_LABEL"
+                                    value="{{ get_grimmory_custom_label(prefix) }}" placeholder="{{ default_name }}">
+                                <div class="help-text">Choose a name to identify this server wherever you see its books.</div>
                             </div>
                             <div class="form-group full-width">
                                 <label>Server URL</label>
-                                <input type="text" name="GRIMMORY_SERVER" value="{{ get_val('GRIMMORY_SERVER') }}">
+                                <input type="text" name="{{ prefix }}_SERVER" value="{{ get_val(prefix ~ '_SERVER') }}">
                             </div>
-                            {{ service_urls('GRIMMORY', get_val('GRIMMORY_SERVER')) }}
+                            {{ service_urls(prefix, get_val(prefix ~ '_SERVER')) }}
                             <div class="form-group">
                                 <label>Username</label>
-                                <input type="text" name="GRIMMORY_USER" value="{{ get_val('GRIMMORY_USER') }}">
+                                <input type="text" name="{{ prefix }}_USER" value="{{ get_val(prefix ~ '_USER') }}">
                             </div>
-                            {{ secret_field('Password', 'GRIMMORY_PASSWORD', get_val('GRIMMORY_PASSWORD')) }}
+                            {{ secret_field('Password', prefix ~ '_PASSWORD', get_val(prefix ~ '_PASSWORD')) }}
                             <div class="form-group">
                                 <label>Shelf Name</label>
-                                <input type="text" name="GRIMMORY_SHELF_NAME" value="{{ get_val('GRIMMORY_SHELF_NAME') }}">
+                                <input type="text" name="{{ prefix }}_SHELF_NAME" value="{{ get_val(prefix ~ '_SHELF_NAME') }}">
                             </div>
                             <div class="form-group full-width">
-                                <label>Grimmory Library ID (Optional)</label>
+                                <label>Library ID (Optional)</label>
                                 <div class="input-row">
-                                    <input type="text" name="GRIMMORY_LIBRARY_ID" value="{{ get_val('GRIMMORY_LIBRARY_ID') }}"
+                                    <input type="text" name="{{ prefix }}_LIBRARY_ID" value="{{ get_val(prefix ~ '_LIBRARY_ID') }}"
                                         placeholder="e.g. 1" class="input-flex">
-                                    <button class="btn" type="button" onclick="fetchGrimmoryLibs('/api/grimmory/libraries', event)">Find IDs</button>
-                                </div>
-                                <div class="help-text">Restricts sync to a specific library (e.g., 1). Leave empty to sync all.</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Grimmory 2 -->
-                    {% set grimmory2_configured = get_val('GRIMMORY_2_SERVER') != '' %}
-                    {% set grimmory2_enabled = get_bool('GRIMMORY_2_ENABLED') or (grimmory2_configured and get_val('GRIMMORY_2_ENABLED') == '') %}
-                    <div class="sub-section">
-                        {{ service_header('accent-dot-grimmory', 'Grimmory 2', 'GRIMMORY_2_ENABLED', grimmory2_enabled, 'grimmory2_body', 'grimmory2') }}
-                        <div id="grimmory2_body" class="sub-section-body {% if not grimmory2_enabled %}collapsed{% endif %}">
-                            <div class="form-group full-width">
-                                <label>Display Label</label>
-                                <input type="text" name="GRIMMORY_2_LABEL" value="{{ get_val('GRIMMORY_2_LABEL') }}"
-                                    placeholder="Grimmory 2">
-                                <div class="help-text">Custom name shown on dashboard for the second server.</div>
-                            </div>
-                            <div class="form-group full-width">
-                                <label>Server URL</label>
-                                <input type="text" name="GRIMMORY_2_SERVER" value="{{ get_val('GRIMMORY_2_SERVER') }}">
-                            </div>
-                            {{ service_urls('GRIMMORY_2', get_val('GRIMMORY_2_SERVER')) }}
-                            <div class="form-group">
-                                <label>Username</label>
-                                <input type="text" name="GRIMMORY_2_USER" value="{{ get_val('GRIMMORY_2_USER') }}">
-                            </div>
-                            {{ secret_field('Password', 'GRIMMORY_2_PASSWORD', get_val('GRIMMORY_2_PASSWORD')) }}
-                            <div class="form-group">
-                                <label>Shelf Name</label>
-                                <input type="text" name="GRIMMORY_2_SHELF_NAME" value="{{ get_val('GRIMMORY_2_SHELF_NAME') }}">
-                            </div>
-                            <div class="form-group full-width">
-                                <label>Grimmory 2 Library ID (Optional)</label>
-                                <div class="input-row">
-                                    <input type="text" name="GRIMMORY_2_LIBRARY_ID" value="{{ get_val('GRIMMORY_2_LIBRARY_ID') }}"
-                                        placeholder="e.g. 1" class="input-flex">
-                                    <button class="btn" type="button" onclick="fetchGrimmoryLibs('/api/grimmory2/libraries', event)">Find IDs</button>
+                                    <button class="btn" type="button" onclick="fetchGrimmoryLibs('/api/{{ service }}/libraries', event)">Find IDs</button>
                                 </div>
                                 <div class="help-text">Restricts sync to a specific library. Leave empty to sync all.</div>
                             </div>
                         </div>
                     </div>
+                    {% endfor %}
                 </div>
 
                 <!-- ─── KOSync ─── -->
@@ -570,15 +538,53 @@
                     </div>
                 </div>
 
+                <div class="tab-panel" id="panel-calibre" role="tabpanel" aria-labelledby="tab-calibre" aria-hidden="true" hidden>
+                    <div class="panel-header">
+                        <h2>Calibre Desktop</h2>
+                        <p>Track an EPUB, pair it with an audiobook, or send it to BookFusion.</p>
+                    </div>
+                    {% set calibre_enabled = get_bool('CALIBRE_ENABLED') %}
+                    <div class="sub-section">
+                        {{ service_header('accent-dot-bookfusion', 'Content server', 'CALIBRE_ENABLED', calibre_enabled, 'calibre_body') }}
+                        <div id="calibre_body" class="sub-section-body {% if not calibre_enabled %}collapsed{% endif %}">
+                            <div class="form-group full-width">
+                                <label for="calibre_url">Server URL</label>
+                                <input type="text" id="calibre_url" name="CALIBRE_URL" value="{{ get_val('CALIBRE_URL') }}" placeholder="http://desktop.local:8080">
+                                <div class="help-text">In Calibre, choose Connect/share → Start Content server. Enter its address without /opds.</div>
+                            </div>
+                            <div class="form-group">
+                                <label for="calibre_username">Username</label>
+                                <input type="text" id="calibre_username" name="CALIBRE_USERNAME" value="{{ get_val('CALIBRE_USERNAME') }}">
+                            </div>
+                            {{ secret_field('Password', 'CALIBRE_PASSWORD', get_val('CALIBRE_PASSWORD')) }}
+                            <div class="form-group full-width">
+                                <label for="calibre_library">Library ID</label>
+                                <div class="input-row">
+                                    <input type="text" id="calibre_library" name="CALIBRE_LIBRARY" value="{{ get_val('CALIBRE_LIBRARY') }}">
+                                    <button class="btn" type="button" onclick="findCalibreLibraries(this)">Find libraries</button>
+                                </div>
+                                <div class="help-text" id="calibre_status" role="status"></div>
+                            </div>
+                            <div class="form-group">
+                                <label for="calibre_label">Display Label</label>
+                                <input type="text" id="calibre_label" name="CALIBRE_LABEL" value="{{ get_val('CALIBRE_LABEL') }}" placeholder="Use library ID">
+                            </div>
+                            <div class="form-group full-width">
+                                <button type="button" class="btn btn-sm" onclick="testConnection('calibre', this)">Test connection</button>
+                                {% if calibre_enabled %}<a href="/bookfusion?source=calibre" class="help-text">Browse Calibre EPUBs</a>{% endif %}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- ─── BookFusion ─── -->
                 <div class="tab-panel" id="panel-bookfusion" role="tabpanel" aria-labelledby="tab-bookfusion" aria-hidden="true" hidden>
                     <div class="panel-header">
                         <h2>BookFusion</h2>
-                        <p>Upload books from your library and sync highlights back to your reading journal.</p>
+                        <p>Track ebook progress, sync with Audiobookshelf, send EPUBs, and import highlights.</p>
                     </div>
 
-                    {% set bookfusion_configured = get_val('BOOKFUSION_API_KEY') != '' %}
-                    {% set bookfusion_enabled = get_bool('BOOKFUSION_ENABLED') or (bookfusion_configured and get_val('BOOKFUSION_ENABLED') == '') %}
+                    {% set bookfusion_enabled = get_bool('BOOKFUSION_ENABLED') %}
                     <div class="sub-section">
                         <div class="sub-section-header">
                             <h3><span class="accent-dot accent-dot-bookfusion"></span> BookFusion</h3>
@@ -592,6 +598,24 @@
                             </div>
                         </div>
                         <div id="bookfusion_body" class="sub-section-body {% if not bookfusion_enabled %}collapsed{% endif %}">
+                            <div class="form-group full-width" id="bf-progress-account">
+                                <label>Reading progress (experimental)</label>
+                                <div class="help-text">Connect through BookFusion’s KOReader device sign-in. Then link the same EPUB on each book’s Overview tab.</div>
+                                {% if bookfusion_enabled %}
+                                <div class="input-row input-row-compact">
+                                    <button type="button" class="btn btn-sm" id="bf-connect" {% if get_val('BOOKFUSION_ACCESS_TOKEN') %}hidden{% endif %}>Connect BookFusion</button>
+                                    <button type="button" class="btn btn-sm" id="bf-disconnect" {% if not get_val('BOOKFUSION_ACCESS_TOKEN') %}hidden{% endif %}>Disconnect progress</button>
+                                </div>
+                                <div id="bf-device" hidden>
+                                    Enter <strong id="bf-device-code"></strong> at
+                                    <a href="https://www.bookfusion.com/device" target="_blank" rel="noopener noreferrer">BookFusion</a> and keep this tab open.
+                                </div>
+                                <div class="help-text" role="status" id="bf-account-status">{% if get_val('BOOKFUSION_ACCESS_TOKEN') %}Connected. Progress sync only runs for books you link.{% endif %}</div>
+                                {% else %}
+                                <div class="help-text">Save Settings to enable the connection.</div>
+                                {% endif %}
+                            </div>
+                            <div class="section-divider"></div>
                             <div class="form-group full-width">
                                 <label>Highlights API Key</label>
                                 <div class="input-row input-row-compact">
@@ -599,7 +623,7 @@
                                         oninput="extractBfToken(this)">
                                     <button type="button" class="btn btn-sm" onclick="testConnection('bookfusion', this)">Test Highlights</button>
                                 </div>
-                                <div class="help-text">BookFusion &rarr; Settings &rarr; <strong>Obsidian</strong> &rarr; copy the connect link. The token is extracted automatically.</div>
+                                <div class="help-text">Copy the connect link from <a href="https://www.bookfusion.com/integrations/obsidian" target="_blank" rel="noopener noreferrer">BookFusion’s Obsidian integration</a>. PageKeeper extracts the token.</div>
                             </div>
                             <div class="form-group full-width">
                                 <label>Upload API Key</label>
@@ -607,14 +631,19 @@
                                     <input type="password" id="bf_upload_key" name="BOOKFUSION_UPLOAD_API_KEY" placeholder="{{ '(unchanged)' if get_val('BOOKFUSION_UPLOAD_API_KEY') else '' }}" class="input-flex">
                                     <button type="button" class="btn btn-sm" onclick="testConnection('bookfusion_upload', this)">Test Upload</button>
                                 </div>
-                                <div class="help-text">BookFusion &rarr; Settings &rarr; <strong>Calibre</strong> section. Used for book uploads.</div>
+                                <div class="help-text">Copy the upload key from <a href="https://www.bookfusion.com/integrations/calibre" target="_blank" rel="noopener noreferrer">BookFusion’s Calibre integration</a>.</div>
+                                {% if bookfusion_enabled %}
+                                <a href="/bookfusion" class="help-text">Choose EPUBs in Library Browser</a>
+                                {% endif %}
                             </div>
+                            {% if bookfusion_enabled and get_val('BOOKFUSION_API_KEY') %}
                             <div class="section-divider"></div>
                             <div class="form-group full-width">
                                 <label>Maintenance</label>
                                 <p class="help-text full-width settings-help-block settings-help-block-topless">Re-sync all BookFusion highlights from the server. This refreshes cached highlight data and does not re-import journal entries.</p>
                                 <button type="button" class="btn btn-secondary" id="bf-resync-all-btn">Re-sync All Highlights</button>
                             </div>
+                            {% endif %}
                         </div>
                     </div>
                 </div>
@@ -822,39 +851,24 @@
                             </div>
                             {% endif %}
 
-                            {% if get_bool('GRIMMORY_ENABLED') %}
+                            {% for instance, prefix, service, default_name in grimmory_servers if get_bool(prefix ~ '_ENABLED') %}
+                            {% set name = get_grimmory_label(instance, settings=true) %}
+                            {% set custom = get_val(prefix ~ '_POLL_MODE') == 'custom' %}
                             <div class="form-group">
-                                <label>{{ get_val('GRIMMORY_LABEL', 'Grimmory') or 'Grimmory' }} Poll Mode</label>
-                                <select name="GRIMMORY_POLL_MODE" id="grimmory_poll_mode"
-                                        onchange="togglePollSeconds('grimmory_poll_seconds_row', this.value)">
-                                    <option value="global" {% if get_val('GRIMMORY_POLL_MODE', 'global') == 'global' %}selected{% endif %}>Global</option>
-                                    <option value="custom" {% if get_val('GRIMMORY_POLL_MODE') == 'custom' %}selected{% endif %}>Custom</option>
+                                <label for="{{ service }}_poll_mode">{{ name }} Poll Mode</label>
+                                <select name="{{ prefix }}_POLL_MODE" id="{{ service }}_poll_mode"
+                                        onchange="togglePollSeconds('{{ service }}_poll_seconds_row', this.value)">
+                                    <option value="global" {% if not custom %}selected{% endif %}>Global</option>
+                                    <option value="custom" {% if custom %}selected{% endif %}>Custom</option>
                                 </select>
                             </div>
-                            <div class="form-group poll-settings-row {% if get_val('GRIMMORY_POLL_MODE') != 'custom' %}is-disabled{% endif %}" id="grimmory_poll_seconds_row">
-                                <label>{{ get_val('GRIMMORY_LABEL', 'Grimmory') or 'Grimmory' }} Poll Interval (seconds)</label>
-                                <input type="number" name="GRIMMORY_POLL_SECONDS" min="10"
-                                       value="{{ get_val('GRIMMORY_POLL_SECONDS', '300') }}">
+                            <div class="form-group poll-settings-row {% if not custom %}is-disabled{% endif %}" id="{{ service }}_poll_seconds_row">
+                                <label>{{ name }} Poll Interval (seconds)</label>
+                                <input type="number" name="{{ prefix }}_POLL_SECONDS" min="10"
+                                       value="{{ get_val(prefix ~ '_POLL_SECONDS', '300') }}">
                                 <div class="help-text">Recommended: 300s for Grimmory.</div>
                             </div>
-                            {% endif %}
-
-                            {% if get_bool('GRIMMORY_2_ENABLED') %}
-                            <div class="form-group">
-                                <label>{{ get_val('GRIMMORY_2_LABEL', 'Grimmory 2') or 'Grimmory 2' }} Poll Mode</label>
-                                <select name="GRIMMORY_2_POLL_MODE" id="grimmory2_poll_mode"
-                                        onchange="togglePollSeconds('grimmory2_poll_seconds_row', this.value)">
-                                    <option value="global" {% if get_val('GRIMMORY_2_POLL_MODE', 'global') == 'global' %}selected{% endif %}>Global</option>
-                                    <option value="custom" {% if get_val('GRIMMORY_2_POLL_MODE') == 'custom' %}selected{% endif %}>Custom</option>
-                                </select>
-                            </div>
-                            <div class="form-group poll-settings-row {% if get_val('GRIMMORY_2_POLL_MODE') != 'custom' %}is-disabled{% endif %}" id="grimmory2_poll_seconds_row">
-                                <label>{{ get_val('GRIMMORY_2_LABEL', 'Grimmory 2') or 'Grimmory 2' }} Poll Interval (seconds)</label>
-                                <input type="number" name="GRIMMORY_2_POLL_SECONDS" min="10"
-                                       value="{{ get_val('GRIMMORY_2_POLL_SECONDS', '300') }}">
-                                <div class="help-text">Recommended: 300s for Grimmory.</div>
-                            </div>
-                            {% endif %}
+                            {% endfor %}
 
                         </div>
                     </div>
@@ -926,6 +940,7 @@
     </script>
     <script src="/static/js/confirm-modal.js"></script>
     <script src="/static/js/settings.js"></script>
+    <script src="/static/js/bookfusion-progress.js"></script>
 </body>
 
 </html>

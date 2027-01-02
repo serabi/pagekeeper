@@ -3827,3 +3827,62 @@ a.r-service-row-name:hover { text-decoration: underline; }
   color: var(--color-warning);
   background: rgba(241, 196, 15, 0.15);
 }
+
+#bf-progress:not(:last-child) {
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+#bf-progress .r-service-row {
+  border-bottom: 0;
+}
+
+#bf-progress .r-service-row-action {
+  color: var(--color-text-muted);
+}
+
+#bf-progress .r-service-row-action:hover {
+  color: var(--color-text);
+}
+
+#bf-progress .r-service-row-action,
+#bf-progress .r-service-row-link-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.bf-progress-info {
+  padding: 0 14px 10px 44px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.bf-progress-info:empty {
+  display: none;
+}
+
+#bf-search {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#bf-query {
+  flex: 1;
+  min-width: 0;
+}
+
+#bf-results button {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--color-border-light);
+  color: var(--color-primary-hover);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}

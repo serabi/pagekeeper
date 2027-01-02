@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
+from src.api.bookfusion_client import BookFusionClient
+
 from .book_repository import BookRepository
 from .bookfusion_repository import BookFusionRepository
 from .detected_repository import DetectedRepository
@@ -425,7 +427,8 @@ class DatabaseService:
         self._ensure_book_kosync_document(result)
         if is_new and book.title:
             self._tbr.auto_link_by_title(book)
-            self._bookfusion.auto_link_by_title(book)
+            if BookFusionClient.is_configured():
+                self._bookfusion.auto_link_by_title(book)
         return result
 
     def _ensure_book_kosync_document(self, book):

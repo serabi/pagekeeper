@@ -3,13 +3,21 @@
 import logging
 import re
 from collections import Counter
-from pathlib import Path, PurePath
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, render_template, request
 
-from src.blueprints.helpers import get_container, get_database_service
-from src.db.models import BookfusionBook
+from src.api.bookfusion_client import bookfusion_enabled
+from src.blueprints.helpers import (
+    dashboard_origin_allowed,
+    get_container,
+    get_database_service,
+)
+from src.blueprints.settings_bp import dashboard_admin_allowed
 from src.db.reading_repository import normalize_bookfusion_chapter
+from src.services.bookfusion_library import paired_epub, send_edition, upload_paired_book
+from src.services.calibre_library import CalibreLibrary
+from src.services.library_browser import LibraryError, LibraryPage, get_library_sources, safe_epub_filename
+from src.utils.runtime_config import get_bool
 
 logger = logging.getLogger(__name__)
 
@@ -18,44 +26,69 @@ SAFE_BOOK_REF_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,255}$")
 
 
 def _safe_book_ref(value):
+    if type(value) is int:
+        return value if value > 0 else None
     ref = str(value or "").strip()
     if not ref or not SAFE_BOOK_REF_RE.fullmatch(ref):
         return None
     return ref
 
 
-def _safe_ebook_filename(filename):
-    if not filename:
-        return None
-    candidate = str(filename).strip()
-    if not candidate:
-        return None
-    path = PurePath(candidate)
-    if path.name != candidate or candidate in {".", ".."} or ".." in path.parts:
-        return None
-    return candidate
+@bookfusion_bp.before_request
+def authorize():
+    if request.method == "POST" and not dashboard_origin_allowed():
+        return jsonify(error="Cross-site request denied."), 403
+    if request.endpoint != "bookfusion.save_highlight_to_journal" and not dashboard_admin_allowed():
+        return jsonify(error="Dashboard administrator access required."), 403
 
 
-def _is_path_within_roots(file_path, roots):
-    try:
-        resolved_path = Path(file_path).resolve()
-    except (OSError, RuntimeError, ValueError):
-        return False
+@bookfusion_bp.errorhandler(LibraryError)
+def transfer_error(error):
+    return jsonify(error=str(error)), error.status
 
-    for root in roots:
+
+@bookfusion_bp.get("/bookfusion")
+def library():
+    container = get_container()
+    enabled = bookfusion_enabled()
+    sources = get_library_sources(container) if enabled else []
+    if not enabled and get_bool("CALIBRE_ENABLED"):
+        sources = [CalibreLibrary()]
+    key = request.args.get("source")
+    selected = next((source for source in sources if source.key == key), None)
+    if sources and key is None:
+        selected = sources[0]
+    query = request.args.get("q", "").strip()[:500]
+    page = LibraryPage([])
+    error = None
+    if selected:
         try:
-            if resolved_path.is_relative_to(Path(root).resolve()):
-                return True
-        except (OSError, RuntimeError, ValueError):
-            continue
-    return False
+            page = selected.browse(query, cursor=request.args.get("cursor"), refresh=request.args.get("refresh") == "1")
+        except LibraryError as exc:
+            error = str(exc)
+    elif sources:
+        error = "This library is unavailable. Choose a connected library."
+    return render_template(
+        "bookfusion_library.html", enabled=enabled, sources=sources, query=query,
+        can_send=enabled and bool(container.bookfusion_client().upload_api_key),
+        selected=selected, page=page, error=error,
+    )
+
+
+@bookfusion_bp.post("/api/bookfusion/send")
+def send_from_library():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Select a library EPUB."), 400
+    status = send_edition(get_container(), data.get("source"), data.get("edition_id"), data.get("filename"))
+    return jsonify(status=status)
 
 
 @bookfusion_bp.route("/api/bookfusion/upload", methods=["POST"])
 def upload_book():
     """Upload a book from PageKeeper to BookFusion."""
-    data = request.get_json()
-    if not data:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
         return jsonify({"error": "No data provided"}), 400
 
     abs_id = _safe_book_ref(data.get("abs_id"))
@@ -76,62 +109,12 @@ def upload_book():
     if not book.ebook_filename and not book.original_ebook_filename:
         return jsonify({"error": "No ebook file associated with this book"}), 400
 
-    ebook_filename = _safe_ebook_filename(book.original_ebook_filename or book.ebook_filename)
-    if not ebook_filename:
+    ebook_filename = book.ebook_filename if book.calibre_source_id else book.original_ebook_filename or book.ebook_filename
+    if not safe_epub_filename(ebook_filename):
         return jsonify({"error": "Invalid ebook filename"}), 400
 
-    from src.utils.epub_resolver import get_local_epub
-
-    books_dir = container.config.get("BOOKS_DIR") or "/books"
-    epub_cache_dir = container.config.get("EPUB_CACHE_DIR") or "/tmp/epub_cache"
-    grimmory_client = container.grimmory_client() if hasattr(container, "grimmory_client") else None
-
-    file_path = get_local_epub(ebook_filename, books_dir, epub_cache_dir, grimmory_client)
-    if not file_path:
-        return jsonify({"error": "Could not locate ebook file"}), 500
-    if not _is_path_within_roots(file_path, (books_dir, epub_cache_dir)):
-        logger.error("Resolved ebook path is outside allowed roots")
-        return jsonify({"error": "Could not locate ebook file"}), 500
-
-    try:
-        with open(file_path, "rb") as f:
-            file_bytes = f.read()
-    except Exception as e:
-        logger.error("Failed to read ebook file: %s", e)
-        return jsonify({"error": "Failed to read ebook file"}), 500
-
-    title = book.title or ""
-    authors = book.author or ""
-
-    logger.info(
-        "BookFusion upload request: title='%s', authors='%s', filename='%s'",
-        title,
-        authors,
-        ebook_filename,
-    )
-    result = bf_client.upload_book(ebook_filename, file_bytes, title, authors)
-    if not result:
-        return jsonify({"error": "Upload to BookFusion failed"}), 500
-
-    bf_book_id = result.get("id")
-    already_linked = False
-    if bf_book_id:
-        existing = db_service.get_bookfusion_book_by_book_id(book.id)
-        if existing:
-            already_linked = True
-            logger.info(f"BookFusion book already linked: bf_id={bf_book_id}, book_id={book.id}")
-        else:
-            db_service.save_bookfusion_book(
-                BookfusionBook(
-                    bookfusion_id=bf_book_id,
-                    title=title,
-                    authors=authors,
-                    filename=ebook_filename,
-                    matched_book_id=book.id,
-                )
-            )
-            logger.info(f"BookFusion book linked: bf_id={bf_book_id}, book_id={book.id}")
-
+    file_bytes = paired_epub(container, book, ebook_filename)
+    result, already_linked = upload_paired_book(container, book, book.calibre_filename or ebook_filename, file_bytes)
     return jsonify({"success": True, "already_linked": already_linked, "result": result})
 
 
@@ -147,7 +130,7 @@ def sync_highlights():
 
     data = request.get_json(silent=True) or {}
 
-    if data.get("full_resync"):
+    if isinstance(data, dict) and data.get("full_resync"):
         db_service.set_bookfusion_sync_cursor(None)
 
     try:
@@ -168,8 +151,8 @@ def sync_highlights():
 @bookfusion_bp.route("/api/bookfusion/sync-book", methods=["POST"])
 def sync_book_highlights():
     """Sync highlights for a specific book from BookFusion."""
-    data = request.get_json()
-    if not data:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
         return jsonify({"error": "No data provided"}), 400
 
     abs_id = data.get("abs_id")

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ title_prefix }}Library Browser - PageKeeper</title>
+    {% include 'partials/app_head.html' %}
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    {% for sheet in ('variables', 'base', 'layout', 'components', 'bookfusion-library') %}
+    <link rel="stylesheet" href="/static/css/{{ sheet }}.css">
+    {% endfor %}
+</head>
+<body>
+    {% include 'partials/navbar.html' %}
+    <main class="container bf-library" id="main">
+        <header class="page-header">
+            <h1>Library Browser</h1>
+            <p>{% if get_bool('CALIBRE_ENABLED') %}Track a Calibre EPUB or pair it with an audiobook.{% if can_send %} Select books to send to BookFusion.{% endif %}{% else %}Choose EPUBs to send to BookFusion.{% endif %}</p>
+        </header>
+        {% if not enabled and not sources %}
+        <p><a href="/settings?tab=bookfusion">Enable BookFusion</a> to send books.</p>
+        {% elif not sources %}
+        <p><a href="/settings">Connect a library in Settings</a> to browse EPUBs.</p>
+        {% else %}
+        {% if enabled and not can_send %}
+        <p class="bf-notice"><a href="/settings?tab=bookfusion&focus=bf_upload_key">Add a BookFusion upload key</a> to send books from this library.</p>
+        {% endif %}
+        <form action="/bookfusion" class="bf-search" role="search">
+            <label class="bf-source">Library
+                <select name="source">
+                    {% if not selected %}<option value="" disabled selected>Choose a library</option>{% endif %}
+                    {% for source in sources %}
+                    <option value="{{ source.key }}" {% if source == selected %}selected{% endif %}>{{ source.label }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <input type="search" name="q" value="{{ query }}" aria-label="Search library" maxlength="500" placeholder="Title, author, or filename">
+            <button class="btn" type="submit">Search</button>
+        </form>
+        {% if can_send %}
+        <div class="bf-selection">
+            <span id="bf-count" role="status">0 selected</span>
+            <button id="bf-clear" class="btn" hidden>Clear</button>
+            <button id="bf-review" class="btn btn-primary" disabled>Review &amp; send</button>
+        </div>
+        {% endif %}
+        <p role="status" id="bf-feedback"></p>
+        <section id="bf-list" aria-label="Library EPUBs" tabindex="-1">
+            {% if selected %}
+            <div class="bf-result-heading">
+                <strong>
+                    {% if page.total is not none %}{{ page.total }} EPUB{{ '' if page.total == 1 else 's' }}{% else %}{{ selected.label }}{% endif %}
+                    {% if query %} matching “{{ query }}”{% endif %}
+                </strong>
+                <a href="{{ url_for('bookfusion.library', source=selected.key, q=query, refresh=1) }}">Refresh library</a>
+            </div>
+            {% endif %}
+            {% if error %}
+            <p class="bf-notice" role="alert">{{ error }}</p>
+            {% elif not page.editions %}
+            <p class="bf-notice">{% if query %}No matching EPUBs. <a href="{{ url_for('bookfusion.library', source=selected.key) }}">Show all books</a>{% else %}No EPUBs found in this library.{% endif %}</p>
+            {% endif %}
+            <div class="bf-shelf">
+                {% for edition in page.editions %}
+                <div class="bf-edition">
+                    <label class="bf-choice">
+                        {% if edition.cover_url and selected.key == 'calibre' %}
+                        <span class="bf-cover" aria-hidden="true" data-thumbnail="{{ edition.cover_url }}">EPUB</span>
+                        {% elif edition.cover_url %}
+                        <img alt="" loading="lazy" width="46" height="68" src="{{ edition.cover_url }}">
+                        {% else %}
+                        <span class="bf-cover" aria-hidden="true">EPUB</span>
+                        {% endif %}
+                        <span class="bf-edition-data">
+                            <strong>{{ edition.title }}</strong>
+                            {% if edition.authors %}<span>{{ edition.authors }}</span>{% endif %}
+                            <span class="bf-file">{% if selected.key == 'calibre' %}{{ selected.label }} #{{ edition.id.split('-')[0] }}{% else %}{{ selected.label }} · {{ edition.filename }}{% endif %}</span>
+                            <span class="bf-result"></span>
+                        </span>
+                        {% if can_send or selected.key != 'calibre' %}<input type="checkbox" name="edition" value="{{ edition.id }}" data-source="{{ selected.key }}" data-filename="{{ edition.filename }}" {% if not can_send %}disabled{% endif %}>{% endif %}
+                    </label>
+                    {% if selected.key == 'calibre' %}
+                    <a class="bf-pair" href="/library/calibre/{{ edition.id }}" aria-label="Pair or track {{ edition.title }}, Calibre {{ edition.id.split('-')[0] }}">Pair or track</a>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            {% if page.previous_cursor or page.next_cursor %}
+            <nav class="bf-pages" aria-label="Library pages">
+                {% if page.previous_cursor %}<a class="btn" href="{{ url_for('bookfusion.library', source=selected.key, q=query, cursor=page.previous_cursor) }}">Previous</a>{% endif %}
+                {% if page.next_cursor %}<a class="btn" href="{{ url_for('bookfusion.library', source=selected.key, q=query, cursor=page.next_cursor) }}">Next</a>{% endif %}
+            </nav>
+            {% endif %}
+        </section>
+        {% if can_send %}
+        <dialog id="bf-transfer" aria-labelledby="bf-transfer-title">
+            <h2 id="bf-transfer-title">Send to BookFusion</h2>
+            <p id="bf-summary" role="status">Only the editions below will be sent. Reading progress stays separate.</p>
+            <ul id="bf-queue"></ul>
+            <div class="bf-actions">
+                <button id="bf-close" class="btn btn-secondary">Cancel</button>
+                <button id="bf-send" class="btn btn-primary">Send</button>
+            </div>
+        </dialog>
+        {% endif %}
+        <script src="/static/js/bookfusion-library.js"></script>
+        {% endif %}
+    </main>
+</body>
+</html>

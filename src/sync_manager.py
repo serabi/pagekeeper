@@ -4,6 +4,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
 
 from src.api.storyteller_api import StorytellerAPIClient
@@ -43,6 +44,16 @@ if not hasattr(root_logger, "_configured") or not root_logger._configured:
 logger = logging.getLogger(__name__)
 
 
+def _merge_audio_handoffs(audio_states, updates):
+    """Cover a delayed ABS update without undoing playback since the handoff."""
+    for abs_id, update in updates.items():
+        latest = audio_states.get(abs_id) or {}
+        current = latest.get("currentTime")
+        if latest.get("isFinished") or (isinstance(current, (int, float)) and current >= update["currentTime"]):
+            continue
+        audio_states[abs_id] = {**latest, **update}
+
+
 class SyncManager:
     def __init__(
         self,
@@ -63,6 +74,7 @@ class SyncManager:
         epub_cache_dir=None,
         data_dir=None,
         books_dir=None,
+        bookfusion_progress=None,
     ):
 
         logger.info("=== Sync Manager Starting ===")
@@ -73,6 +85,7 @@ class SyncManager:
         self.hardcover_client = hardcover_client
         self.transcriber = transcriber
         self.ebook_parser = ebook_parser
+        self.bookfusion_progress = bookfusion_progress
         self.database_service = database_service
         self.storyteller_client = storyteller_client
 
@@ -369,6 +382,16 @@ class SyncManager:
 
         return leader, leader_pct
 
+    @contextmanager
+    def pause_for_pairing(self):
+        """Keep in-flight syncs from writing positions for a superseded edition."""
+        acquired = self._sync_lock.acquire(timeout=5)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                self.progress_reset_service.finish_sync_cycle()
+
     def sync_cycle(self, target_book_id=None):
         """
         Run a sync cycle.
@@ -384,19 +407,21 @@ class SyncManager:
             acquired = self._sync_lock.acquire(timeout=10)
             if not acquired:
                 logger.warning(f"Sync lock timeout for book_id={target_book_id} - skipping")
-                return
+                return False
         else:
             # Daemon: Non-blocking attempt
             acquired = self._sync_lock.acquire(blocking=False)
             if not acquired:
                 logger.debug("Sync cycle skipped - another cycle is running")
-                return
+                return False
 
         try:
             self._sync_cycle_internal(target_book_id)
+            return True
         except Exception as e:
             logger.error(f"Sync cycle internal error: {type(e).__name__}")
             logger.debug(traceback.format_exc())
+            return False
         finally:
             self.progress_reset_service.finish_sync_cycle()
 
@@ -420,7 +445,20 @@ class SyncManager:
             except Exception as e:
                 logger.warning(f"Ebook discovery promotion failed: {sanitize_exception(e)}")
 
+        # Run under the same lock as ordinary sync. A handoff can activate a new book
+        # and the other readers must see the new audio position in this same cycle.
+        audio_updates = {}
+        if self.bookfusion_progress:
+            with self._pending_clears_lock:
+                pending = set(self._pending_clears)
+            try:
+                audio_updates = self.bookfusion_progress.sync_linked(target_book_id, pending, self.container)
+            except Exception as e:
+                logger.warning("BookFusion sync unavailable: %s", sanitize_exception(e))
+
         active_books, bulk_states_per_client = self._prepare_sync_books(target_book_id)
+        if audio_updates:
+            _merge_audio_handoffs(bulk_states_per_client.setdefault("ABS", {}), audio_updates)
         if not active_books:
             return
 

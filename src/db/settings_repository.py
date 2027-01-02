@@ -22,6 +22,7 @@ from src.utils.secret_settings import is_secret_setting
 from src.utils.settings_crypto import SettingsCryptoError, get_settings_crypto
 
 from .base_repository import BaseRepository
+from .bookfusion_repository import remove_progress_links
 from .models import Setting
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,13 @@ class SettingsRepository(BaseRepository):
         session.execute(insert(Setting).values(key=key, value=stored_value).on_conflict_do_update(
             index_elements=[Setting.key], set_={"value": stored_value},
         ))
+
+    def set_bookfusion_access_token(self, token):
+        """A new authorization can belong to a different library."""
+        key = "BOOKFUSION_ACCESS_TOKEN"
+        with self.get_session() as session:
+            self._write_setting(session, key, self._encrypt_for_storage(key, token))
+            remove_progress_links(session, keep_percentage=True)
 
     def set_settings(self, values):
         with self.get_session() as session:

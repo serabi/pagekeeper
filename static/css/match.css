@@ -433,6 +433,22 @@ input[type="radio"] {
   margin: 16px 0;
 }
 
+.match-calibre label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  min-height: 44px;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.match-calibre input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--color-primary);
+}
+
 .match-inline-error {
   color: var(--color-error);
   background: rgba(239, 68, 68, 0.12);
@@ -600,6 +616,10 @@ input[type="radio"] {
 
 .match-action-status[data-state="ready"] {
   color: var(--color-success);
+}
+
+.match-action-status[data-state="info"] {
+  color: var(--color-text-muted);
 }
 
 .match-action-status[data-state="warning"] {

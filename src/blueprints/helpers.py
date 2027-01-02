@@ -13,6 +13,8 @@ from pathlib import Path
 from flask import abort, current_app, request
 
 from src.services import ebook_lookup
+from src.utils.grimmory_labels import grimmory_label
+from src.utils.runtime_config import get_bool
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url  # noqa: F401
 
 logger = logging.getLogger(__name__)
@@ -85,23 +87,9 @@ def get_enabled_grimmory_server_ids():
     return {c.instance_id for c in active}
 
 
-def grimmory_cover_proxy_prefix(server_id):
-    """Return the cover-proxy URL path prefix for a Grimmory instance."""
-    if server_id == "2":
-        return "/api/cover-proxy/grimmory2"
-    return "/api/cover-proxy/grimmory"
-
-
 def any_grimmory_configured():
     """Return True if any Grimmory server is configured."""
     return get_grimmory_client().is_configured()
-
-
-def _grimmory_label(instance_id):
-    """Return the user-facing label for a Grimmory instance."""
-    if instance_id == "2":
-        return os.environ.get("GRIMMORY_2_LABEL", "Grimmory 2")
-    return os.environ.get("GRIMMORY_LABEL", "Grimmory")
 
 
 # --------------- Helper functions ---------------
@@ -239,7 +227,7 @@ def get_searchable_ebooks(search_term):
                         found_filenames.add(fname.lower())
                         found_stems.add(Path(fname).stem.lower())
                         bl_id = book_id
-                        label = _grimmory_label(instance_id)
+                        label = grimmory_label(instance_id)
                         cover_prefix = "grimmory2" if instance_id == "2" else "grimmory"
                         cover = f"/api/cover-proxy/{cover_prefix}/{bl_id}" if bl_id else None
                         results.append(
@@ -304,7 +292,7 @@ def get_searchable_ebooks(search_term):
         except Exception as e:
             logger.warning(f"Filesystem search failed: {e}")
 
-    if not results and not EBOOK_DIR.exists() and not any_grimmory_configured():
+    if not results and not EBOOK_DIR.exists() and not any_grimmory_configured() and not get_bool("CALIBRE_ENABLED"):
         logger.warning(
             "No ebooks available: Neither Grimmory integration nor /books volume is configured. "
             "Enable Grimmory (GRIMMORY_SERVER, GRIMMORY_USER, GRIMMORY_PASSWORD) "
@@ -371,11 +359,16 @@ def serialize_suggestion(s):
     }
 
 
-def find_grimmory_metadata(book, grimmory_by_filename):
-    """Find best Grimmory metadata entry for a book by filename."""
+def find_grimmory_metadata(book, grimmory_by_filename, source_id=None):
+    """Match the saved file identity first. Legacy records only have filenames."""
     for fn in (book.ebook_filename, book.original_ebook_filename):
         if fn:
             candidates = grimmory_by_filename.get(fn.lower(), [])
+            if isinstance(source_id, str):
+                candidates = [
+                    row for row in candidates
+                    if f"{row.server_id}:{row.remote_book_id}:{row.remote_file_id}" == source_id
+                ]
             match = next((b for b in candidates if b.title), candidates[0] if candidates else None)
             if match:
                 return match

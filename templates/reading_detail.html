@@ -199,7 +199,7 @@
         {# ── Overview Tab ── #}
         <div class="r-tab-panel" data-tab="overview" style="{% if active_tab != 'overview' %}display: none;{% endif %}">
             {# Services — dashboard order: ABS, KoSync, Storyteller, Grimmory, Hardcover, BookFusion #}
-            {% set any_service = integrations.abs or integrations.kosync or integrations.storyteller or integrations.grimmory or integrations.hardcover or integrations.bookfusion or services_enabled.storyteller or services_enabled.grimmory or services_enabled.hardcover or services_enabled.bookfusion or (services_enabled.abs and not integrations.abs and book.book_type == 'ebook-only') %}
+            {% set any_service = calibre_filename or integrations.abs or integrations.kosync or integrations.storyteller or integrations.grimmory or integrations.hardcover or integrations.bookfusion or services_enabled.storyteller or services_enabled.grimmory or services_enabled.hardcover or services_enabled.bookfusion or bookfusion_progress_available or (services_enabled.abs and not integrations.abs and book.book_type == 'ebook-only') %}
             {% if any_service %}
             <div class="r-detail-section">
                 <div class="r-services-list">
@@ -218,6 +218,20 @@
                         <span class="r-service-row-name">Audiobookshelf</span>
                         <span class="r-service-row-link-action">Link</span>
                     </a>
+                    {% endif %}
+
+                    {% if calibre_filename %}
+                    <div class="r-service-row">
+                        <svg class="nav-item-icon r-service-row-icon" aria-hidden="true"><use href="#nav-icon-library"></use></svg>
+                        <span class="r-service-row-name" title="{{ calibre_filename }}">Calibre EPUB</span>
+                        {% if calibre_number and get_bool('CALIBRE_ENABLED') %}
+                        <form method="post" action="/library/calibre/saved/{{ book.id }}/check">
+                            <button class="r-service-row-link-action">Check edition</button>
+                        </form>
+                        {% else %}
+                        <span class="r-service-row-value">Saved locally</span>
+                        {% endif %}
+                    </div>
                     {% endif %}
 
                     {# ── KoSync ── #}
@@ -252,18 +266,19 @@
                     {% endif %}
 
                     {# ── Grimmory ── #}
-                    {% if services_enabled.grimmory %}
+                    {% if services_enabled.grimmory and not calibre_filename %}
                     {% if integrations.grimmory %}
                     <div class="r-service-row">
                         <img src="/static/grimmory.png" alt="GR" class="r-service-row-icon">
                         {% if metadata.grimmory_url %}
-                        <a href="{{ metadata.grimmory_url }}" target="_blank" rel="noopener noreferrer" class="r-service-row-name">Grimmory</a>
+                        <a href="{{ metadata.grimmory_url }}" target="_blank" rel="noopener noreferrer" class="r-service-row-name">{{ metadata.grimmory_label }}</a>
                         {% else %}
                         <span class="r-service-row-name">Grimmory</span>
                         {% endif %}
                         <button type="button" class="r-service-row-action" onclick="openGrimmoryModal(_rdAbsId, _rdTitle)">Edit</button>
                         <span class="r-service-row-value">
-                            {% if service_states.grimmory is defined %}{{ '%.1f' | format(service_states.grimmory.percentage) }}%{% else %}--{% endif %}
+                            {% set grimmory_state = service_states.get(metadata.grimmory_client) %}
+                            {% if grimmory_state %}{{ '%.1f' | format(grimmory_state.percentage) }}%{% else %}--{% endif %}
                         </span>
                     </div>
                     {% else %}
@@ -303,21 +318,24 @@
                     {% endif %}
 
                     {# ── BookFusion ── #}
+                    {% if bookfusion_progress_available %}
+                    {% include 'partials/bookfusion_progress.html' %}
+                    {% endif %}
                     {% if services_enabled.bookfusion %}
                     {% if integrations.bookfusion %}
                     <div class="r-service-row">
                         <img src="/static/bookfusion-logo.svg" alt="BF" class="r-service-row-icon">
-                        <span class="r-service-row-name">BookFusion</span>
+                        <span class="r-service-row-name">BookFusion highlights</span>
                         <span class="r-service-row-value">Linked</span>
-                        <button type="button" class="r-service-row-action" id="bf-refresh-btn"
-                                data-abs-id="{{ book.abs_id }}">Refresh</button>
+                        {% if bookfusion_refresh_eligible %}
+                        <button type="button" class="r-service-row-action" id="bf-refresh-btn">Refresh</button>
+                        {% endif %}
                     </div>
                     {% elif bookfusion_upload_eligible %}
                     <div class="r-service-row r-service-row--unlinked">
                         <img src="/static/bookfusion-logo.svg" alt="BF" class="r-service-row-icon">
                         <span class="r-service-row-name">BookFusion</span>
-                        <button type="button" class="r-service-row-link-action" id="bf-upload-btn"
-                                data-abs-id="{{ book.abs_id }}">Upload</button>
+                        <button type="button" class="r-service-row-link-action" id="bf-upload-btn">Upload</button>
                     </div>
                     {% endif %}
                     {% endif %}
@@ -562,8 +580,9 @@
                     <p class="r-section-description">{{ bf_highlights|length }} highlight{{ 's' if bf_highlights|length != 1 }}</p>
                 </div>
                 <div class="r-highlights-actions">
-                    <button class="btn btn-secondary btn-sm" id="bf-refresh-highlights-btn" type="button"
-                            data-abs-id="{{ book.abs_id }}">Refresh</button>
+                    {% if bookfusion_refresh_eligible %}
+                    <button class="btn btn-secondary btn-sm" id="bf-refresh-highlights-btn" type="button">Refresh</button>
+                    {% endif %}
                     <button class="btn btn-primary btn-sm" id="bulk-import-highlights" type="button"
                             data-book-id="{{ book.id }}">Import to Journal</button>
                 </div>
@@ -883,13 +902,12 @@
             var uploadBtn = document.getElementById('bf-upload-btn');
             if (uploadBtn) {
                 uploadBtn.addEventListener('click', function() {
-                    var absId = this.dataset.absId;
                     uploadBtn.disabled = true;
                     uploadBtn.textContent = 'Uploading...';
                     fetch('/api/bookfusion/upload', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ abs_id: absId })
+                        body: JSON.stringify({ abs_id: _rdBookId })
                     })
                     .then(function(r) { return r.json(); })
                     .then(function(data) {
@@ -921,13 +939,12 @@
             var refreshBtn = document.getElementById('bf-refresh-btn');
             if (refreshBtn) {
                 refreshBtn.addEventListener('click', function() {
-                    var absId = this.dataset.absId;
                     refreshBtn.disabled = true;
                     refreshBtn.textContent = 'Syncing...';
                     fetch('/api/bookfusion/sync-book', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ abs_id: absId })
+                        body: JSON.stringify({ abs_id: _rdBookId })
                     })
                     .then(function(r) { return r.json(); })
                     .then(function(data) {
@@ -954,13 +971,12 @@
             var refreshHighlightsBtn = document.getElementById('bf-refresh-highlights-btn');
             if (refreshHighlightsBtn) {
                 refreshHighlightsBtn.addEventListener('click', function() {
-                    var absId = this.dataset.absId;
                     refreshHighlightsBtn.disabled = true;
                     refreshHighlightsBtn.textContent = 'Syncing...';
                     fetch('/api/bookfusion/sync-book', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ abs_id: absId })
+                        body: JSON.stringify({ abs_id: _rdBookId })
                     })
                     .then(function(r) { return r.json(); })
                     .then(function(data) {
@@ -1006,13 +1022,13 @@
                 }
             }
 
-            coverImage.addEventListener('error', function() {
+            function tryNextCover() {
                 var fallbackCoverUrl = coverImage.dataset.fallbackCoverUrl;
                 var kosyncCoverUrl = coverImage.dataset.kosyncCoverUrl;
 
-                if (fallbackCoverUrl && coverImage.src !== fallbackCoverUrl) {
-                    coverImage.src = fallbackCoverUrl;
+                if (fallbackCoverUrl && coverImage.getAttribute('src') !== fallbackCoverUrl) {
                     delete coverImage.dataset.fallbackCoverUrl;
+                    coverImage.src = fallbackCoverUrl;
                     return;
                 }
 
@@ -1023,7 +1039,9 @@
                 }
 
                 showPlaceholder();
-            });
+            }
+            coverImage.addEventListener('error', tryNextCover);
+            if (coverImage.complete && !coverImage.naturalWidth) tryNextCover();
         })();
 
         // Hardcover re-link
@@ -1113,7 +1131,7 @@
                 if (btn) { btn.disabled = true; btn.textContent = '...'; }
                 fetch('/api/sync-now/' + encodeURIComponent(_rdAbsId), { method: 'POST', headers: {'Content-Type': 'application/json'} })
                 .then(function(r) { return r.json(); })
-                .then(function(d) { if (d.success) { location.reload(); } else { if (btn) { btn.textContent = 'Err'; btn.disabled = false; } } })
+                .then(function(d) { if (d.success) { location.reload(); } else { if (btn) { btn.textContent = 'Sync Now'; btn.disabled = false; } PKModal.alert({ title: 'Sync unavailable', message: d.error || 'Please try again.' }); } })
                 .catch(function() { if (btn) { btn.textContent = 'Err'; btn.disabled = false; } });
             } else if (action === 'pause') {
                 fetch('/api/pause/' + encodeURIComponent(_rdAbsId), { method: 'POST', headers: {'Content-Type': 'application/json'} })
@@ -1146,7 +1164,7 @@
             } else if (action === 'complete') {
                 showRdConfirm('Mark Complete', 'Mark "' + _rdTitle + '" as complete? This will set progress to 100% on all synced platforms.', 'complete');
             } else if (action === 'clear') {
-                showRdConfirm('Clear Progress', 'Clear all reading progress for this book across all synced platforms?', 'clear');
+                showRdConfirm('Clear Progress', '{% if bookfusion_progress_link %}Clear progress and unlink BookFusion? Your position in BookFusion will stay unchanged.{% else %}Clear all reading progress for this book across all synced platforms?{% endif %}', 'clear');
             } else if (action === 'delete') {
                 showRdConfirm('Delete Book', 'Permanently delete this book mapping and all cached data?', 'delete');
             }
@@ -1306,7 +1324,7 @@
                 fetch('/api/bookfusion/save-journal', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ abs_id: _rdAbsId }),
+                    body: JSON.stringify({ abs_id: _rdBookId }),
                 })
                 .then(function(r) { return r.json(); })
                 .then(function(data) {
@@ -1332,5 +1350,6 @@
     </script>
     {% include 'partials/confirm_modal.html' %}
     <script src="/static/js/confirm-modal.js"></script>
+    {% if bookfusion_progress_available %}<script src="/static/js/bookfusion-progress.js"></script>{% endif %}
 </body>
 </html>

@@ -5,6 +5,7 @@ import threading
 
 from flask import Blueprint, flash, jsonify, redirect, request, url_for
 
+from src.api.bookfusion_reader import BookFusionReader
 from src.blueprints.helpers import (
     cleanup_mapping_resources,
     dashboard_origin_allowed,
@@ -17,6 +18,7 @@ from src.blueprints.helpers import (
 )
 from src.services.reading_service import ReadingService
 from src.utils.logging_utils import sanitize_log_data
+from src.utils.managed_epub import MISSING_EPUB, is_calibre_book, managed_path
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +110,8 @@ def realign_book(book_ref):
 
 @books_bp.route("/api/sync-now/<book_ref>", methods=["POST"])
 def sync_now(book_ref):
+    if not dashboard_origin_allowed():
+        return jsonify(success=False, error="Cross-site request denied."), 403
     manager = get_manager()
     book = get_book_or_404(book_ref)
 
@@ -115,9 +119,17 @@ def sync_now(book_ref):
         container = get_container()
         _get_reading_service().mark_complete_with_sync(book.id, container)
         return jsonify({"success": True, "reload": True})
-    else:
-        threading.Thread(target=manager.sync_cycle, kwargs={"target_book_id": book.id}, daemon=True).start()
-        return jsonify({"success": True})
+    if (
+        book.status in ("active", "not_started")
+        and BookFusionReader.is_configured()
+        and get_database_service().get_bookfusion_progress_link(book.id)
+    ):
+        # The reader is switching formats now. Wait for the handoff before reloading the positions.
+        if not manager.sync_cycle(target_book_id=book.id):
+            return jsonify(success=False, error="Could not start sync. Try again in a moment."), 503
+        return jsonify(success=True, reload=True)
+    threading.Thread(target=manager.sync_cycle, kwargs={"target_book_id": book.id}, daemon=True).start()
+    return jsonify({"success": True})
 
 
 @books_bp.route("/api/mark-complete/<book_ref>", methods=["POST"])
@@ -177,10 +189,22 @@ def update_hash(book_ref):
 
     old_hash = book.kosync_doc_id
 
+    if not new_hash and is_calibre_book(book):
+        container = get_container()
+        try:
+            path = managed_path(container.epub_cache_dir(), book.ebook_filename)
+            new_hash = container.ebook_parser().get_kosync_id_from_bytes(book.calibre_filename, path.read_bytes())
+        except OSError:
+            flash(MISSING_EPUB, "error")
+            return redirect(url_for("dashboard.index"))
+        if not new_hash:
+            flash("Could not recalculate the hash for this EPUB.", "error")
+            return redirect(url_for("dashboard.index"))
+
     if new_hash:
         book.kosync_doc_id = new_hash
         get_database_service().save_book(book)
-        logger.info(f"Updated KoSync hash for '{sanitize_log_data(book.title)}' to manual input: '{new_hash}'")
+        logger.info(f"Updated KoSync hash for '{sanitize_log_data(book.title)}' to '{new_hash}'")
         updated = True
     else:
         target_filename = book.original_ebook_filename or book.ebook_filename

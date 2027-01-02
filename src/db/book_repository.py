@@ -5,8 +5,10 @@ import logging
 from sqlalchemy import func, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import object_session
 
 from .base_repository import BaseRepository
+from .bookfusion_repository import remove_progress_links
 from .kosync_repository import KoSyncRepository
 from .models import (
     Book,
@@ -97,6 +99,9 @@ class BookRepository(BaseRepository):
 
         return None
 
+    def get_book_by_calibre_source_id(self, source_id):
+        return self._get_one(Book, Book.calibre_source_id == source_id)
+
     def get_book_by_kosync_id(self, kosync_id):
         return self._get_one(Book, Book.kosync_doc_id == kosync_id)
 
@@ -126,7 +131,9 @@ class BookRepository(BaseRepository):
                 query = query.filter(or_(
                     title.contains(search.lower(), autoescape=True),
                     author.contains(search.lower(), autoescape=True),
-                    func.unicode_lower(Book.ebook_filename).contains(search.lower(), autoescape=True),
+                    func.unicode_lower(func.coalesce(Book.calibre_filename, Book.ebook_filename)).contains(
+                        search.lower(), autoescape=True
+                    ),
                 ))
 
             progress = func.coalesce(
@@ -178,13 +185,23 @@ class BookRepository(BaseRepository):
 
         return self._get_one(Book, or_(Book.ebook_filename == filename, Book.original_ebook_filename == filename))
 
+    @staticmethod
+    def _prepare_book_update(book, existing):
+        audio_changed = (
+            existing.abs_id != book.abs_id
+            or existing.sync_mode != book.sync_mode
+            or existing.grimmory_audio_source_id != book.grimmory_audio_source_id
+        )
+        if existing.calibre_source_id and (existing.ebook_filename != book.ebook_filename or audio_changed):
+            raise KoSyncOwnershipConflict("The Calibre pairing changed. Reload the book before saving.")
+        if audio_changed:
+            remove_progress_links(object_session(existing), [existing.id])
+
     def save_book(self, book):
-        if book.id:
-            return self._upsert(Book, [Book.id == book.id], book, _BOOK_SAVE_ATTRS)
-        elif book.abs_id:
-            return self._upsert(Book, [Book.abs_id == book.abs_id], book, _BOOK_SAVE_ATTRS)
-        else:
+        if not book.id and not book.abs_id:
             return self._save_new(book)
+        lookup = Book.id == book.id if book.id else Book.abs_id == book.abs_id
+        return self._upsert(Book, [lookup], book, _BOOK_SAVE_ATTRS, normalize=self._prepare_book_update)
 
     def save_book_with_kosync_ownership(self, book):
         """Atomically persist a Book and claim its KoSync document.
@@ -225,6 +242,7 @@ class BookRepository(BaseRepository):
                 target = book
                 session.add(target)
             else:
+                self._prepare_book_update(book, target)
                 for attr in _BOOK_SAVE_ATTRS:
                     setattr(target, attr, getattr(book, attr))
 
@@ -327,6 +345,16 @@ class BookRepository(BaseRepository):
             expected_abs_id, new_abs_id, overrides, preserve_source=True,
         )
 
+    @staticmethod
+    def assign_audiobook_in_session(session, book, new_abs_id):
+        """Keep legacy audiobook references consistent while retaining the canonical book ID."""
+        book.abs_id = new_abs_id
+        for model in (State, Job, ReadingJournal, StorytellerSubmission, HardcoverDetails, BookAlignment, HardcoverSyncLog):
+            session.query(model).filter_by(book_id=book.id).update({model.abs_id: new_abs_id}, synchronize_session=False)
+        session.query(TbrItem).filter_by(book_id=book.id).update(
+            {TbrItem.book_abs_id: new_abs_id}, synchronize_session=False
+        )
+
     def _migrate_book_data(self, lookup_filters, old_abs_id, new_abs_id, overrides, *, preserve_source=False):
         with self.get_session() as session:
             try:
@@ -337,13 +365,17 @@ class BookRepository(BaseRepository):
 
                 canonical_book_id = book.id
                 previous_abs_id = book.abs_id
-                incoming_clients = {
-                    r[0] for r in session.query(State.client_name).filter(State.book_id == canonical_book_id).all()
-                }
                 target_book = session.query(Book).filter(Book.abs_id == new_abs_id).first()
                 target_book_id = target_book.id if target_book else None
+                if book.calibre_source_id or (target_book and target_book.calibre_source_id):
+                    return None
+                if previous_abs_id != new_abs_id:
+                    remove_progress_links(session, [canonical_book_id, target_book_id])
 
                 if target_book and target_book_id != canonical_book_id:
+                    incoming_clients = {
+                        r[0] for r in session.query(State.client_name).filter(State.book_id == canonical_book_id).all()
+                    }
                     for attr in _BOOK_MERGE_METADATA_ATTRS:
                         value = getattr(target_book, attr)
                         if preserve_source and getattr(book, attr) is not None:
@@ -409,34 +441,7 @@ class BookRepository(BaseRepository):
                     if attr in _BOOK_MERGE_METADATA_ATTRS:
                         setattr(book, attr, value)
 
-                # Update the book's abs_id — child rows follow via book_id FK
-                book.abs_id = new_abs_id
-
-                # Update denormalized abs_id on child rows
-                session.query(State).filter(State.book_id == canonical_book_id).update(
-                    {State.abs_id: new_abs_id}, synchronize_session=False
-                )
-                session.query(Job).filter(Job.book_id == canonical_book_id).update(
-                    {Job.abs_id: new_abs_id}, synchronize_session=False
-                )
-                session.query(ReadingJournal).filter(ReadingJournal.book_id == canonical_book_id).update(
-                    {ReadingJournal.abs_id: new_abs_id}, synchronize_session=False
-                )
-                session.query(StorytellerSubmission).filter(StorytellerSubmission.book_id == canonical_book_id).update(
-                    {StorytellerSubmission.abs_id: new_abs_id}, synchronize_session=False
-                )
-                session.query(HardcoverDetails).filter(HardcoverDetails.book_id == canonical_book_id).update(
-                    {HardcoverDetails.abs_id: new_abs_id}, synchronize_session=False
-                )
-                session.query(BookAlignment).filter(BookAlignment.book_id == canonical_book_id).update(
-                    {BookAlignment.abs_id: new_abs_id}, synchronize_session=False
-                )
-                session.query(HardcoverSyncLog).filter(HardcoverSyncLog.book_id == canonical_book_id).update(
-                    {HardcoverSyncLog.abs_id: new_abs_id}, synchronize_session=False
-                )
-                session.query(TbrItem).filter(TbrItem.book_id == canonical_book_id).update(
-                    {TbrItem.book_abs_id: new_abs_id}, synchronize_session=False
-                )
+                self.assign_audiobook_in_session(session, book, new_abs_id)
 
                 session.query(KosyncDocument).filter(
                     or_(
