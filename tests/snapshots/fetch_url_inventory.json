@@ -4,6 +4,7 @@
   "/api/bookfusion/add-to-dashboard",
   "/api/bookfusion/send",
   "/api/bookfusion/sync-highlights",
+  "/api/calibre/libraries",
   "/api/cancel-transcription/",
   "/api/detected/dismiss-group",
   "/api/dnf/",
