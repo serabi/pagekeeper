@@ -374,11 +374,13 @@ class HardcoverService:
 
     def link(self, book, match, *, matched_by="manual", mode=None):
         with hardcover_lock(book.id):
+            # A reread or unlink may have completed while the picker fetched editions.
+            book = self.database_service.get_book_by_id(book.id)
+            if not book:
+                raise ValueError("This book is no longer in PageKeeper.")
             previous = self.database_service.get_hardcover_details(book.id)
-            if matched_by != "manual":
-                current = self.database_service.get_book_by_id(book.id)
-                if previous or not current or current.hardcover_auto_match_disabled:
-                    return previous
+            if matched_by != "manual" and (previous or book.hardcover_auto_match_disabled):
+                return previous
             if previous and previous.pending_completion:
                 raise ValueError("Wait for Hardcover to confirm the finish or unlink to cancel it before changing editions.")
             if previous and previous.read_conflict and previous.hardcover_book_id == str(match["book_id"]):

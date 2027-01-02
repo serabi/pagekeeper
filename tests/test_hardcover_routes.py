@@ -71,6 +71,7 @@ class MockContainer:
         book = Book(abs_id="test-abs-id", title="Test Book", status="active")
         book.id = 1
         self.mock_database_service.get_book_by_ref.return_value = book
+        self.mock_database_service.get_book_by_id.return_value = book
         self.mock_database_service.get_hardcover_details.return_value = None
         self.mock_database_service.get_states_for_book.return_value = []
         self.mock_hardcover_service = HardcoverService(
