@@ -323,7 +323,8 @@ def test_reread_keeps_previous_finishes_in_their_own_month_and_year(shelf, web):
                   if j.event == "finished") == ["2025-02-11", date.today().isoformat()]
 
 
-def test_reader_still_at_100_after_a_reread_does_not_finish_the_new_session(shelf, monkeypatch):
+@pytest.mark.parametrize("reset_confirmed", [False, True])
+def test_reader_still_at_100_after_a_reread_requires_a_confirmed_reset(shelf, monkeypatch, reset_confirmed):
     from src.sync_clients.abs_ebook_sync_client import ABSEbookSyncClient
 
     monkeypatch.setenv("SYNC_ABS_EBOOK", "true")
@@ -334,14 +335,17 @@ def test_reader_still_at_100_after_a_reread_does_not_finish_the_new_session(shel
     api.get_latest_read.return_value = {"id": 31, "finished_at": "2025-01-10"}
     api.create_read_with_dates.return_value = 32
     abs_api = Mock()
-    abs_api.update_ebook_progress.return_value = False
+    abs_api.update_ebook_progress.return_value = reset_confirmed
     abs_api.get_progress.side_effect = [{"ebookProgress": 1}, {"ebookProgress": 0.05}]
     clients = {**container.sync_clients(), "ABSEbook": ABSEbookSyncClient(abs_api, None)}
     manager = SyncManager(database_service=db, sync_clients=clients)
     result = manager.progress_reset_service.start_reread(book.id)
-    assert result["failed_clients"] == ["ABSEbook"]
+    assert result.get("failed_clients", []) == ([] if reset_confirmed else ["ABSEbook"])
     api.update_progress.return_value = {"success": True, "read_id": 32}
     manager.sync_cycle(target_book_id=book.id)
+    if reset_confirmed:
+        assert db.get_state(book.id, "hardcover").percentage == 1
+        return
     assert not db.get_states_for_book(book.id)
     manager.sync_cycle(target_book_id=book.id)
     assert db.get_state(book.id, "hardcover").percentage == 0.05
