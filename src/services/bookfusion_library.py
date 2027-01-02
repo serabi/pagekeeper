@@ -2,7 +2,7 @@
 
 from src.services.grimmory_library import unique_grimmory_epub
 from src.services.library_browser import LibraryError, fetch_edition, get_library_sources
-from src.utils.epub_resolver import get_local_epub
+from src.utils import epub_resolver
 from src.utils.path_utils import is_safe_path_within
 
 
@@ -25,7 +25,7 @@ def paired_epub(container, filename):
     books_dir = container.config.get("BOOKS_DIR") or container.books_dir()
     cache_dir = container.config.get("EPUB_CACHE_DIR") or container.epub_cache_dir()
     try:
-        path = get_local_epub(filename, books_dir, cache_dir, require_unique=True)
+        path = epub_resolver.get_local_epub(filename, books_dir, cache_dir, require_unique=True)
         if path:
             if not any(is_safe_path_within(path, root) for root in (books_dir, cache_dir)):
                 raise LibraryError("Could not locate ebook file", 500)
