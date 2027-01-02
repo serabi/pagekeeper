@@ -297,6 +297,52 @@ def test_ebook_only_tracks_reading_without_audio_or_repeat_activity(ebook_only, 
     ]
 
 
+def test_only_new_paired_ebook_positions_reach_hardcover(ebook_only, services):
+    from unittest.mock import Mock
+
+    from src.api.hardcover_client import HardcoverClient
+    from src.db.models import HardcoverDetails
+    from src.services.hardcover_service import HardcoverService
+    from src.services.reading_service import ReadingService
+    from src.sync_clients.hardcover_sync_client import HardcoverSyncClient
+    from src.sync_manager import SyncManager
+
+    db, book = ebook_only.db, ebook_only.book
+    details = HardcoverDetails(
+        book_id=book.id, hardcover_book_id="21", hardcover_edition_id="9", hardcover_pages=320,
+        hardcover_user_book_id=10, hardcover_status_id=2,
+    )
+    details.hardcover_user_id = 42
+    db.save_hardcover_details(details)
+    api = Mock(spec=HardcoverClient)
+    api.is_configured.return_value = True
+    api.get_user_id.return_value = 42
+    api.update_progress.return_value = {"success": True, "read_id": 31}
+    client = HardcoverSyncClient(HardcoverService(api, db))
+    container = SimpleNamespace(sync_clients=lambda: {"Hardcover": client})
+    manager = SyncManager(
+        database_service=db, sync_clients=container.sync_clients(),
+        bookfusion_progress=ebook_only.container.bookfusion_progress(),
+    )
+
+    services.position = {"percentage": 25}
+    manager.sync_cycle(target_book_id=book.id)
+    assert db.get_state(book.id, "hardcover").percentage == 0.25
+    ReadingService(db).set_progress(book.id, 0.1, container)
+    manager.sync_cycle()
+    assert db.get_state(book.id, "hardcover").percentage == 0.1
+    services.position = {"percentage": 50}
+    manager.sync_cycle()
+    assert [call.args[1] for call in api.update_progress.call_args_list] == [80, 32, 160]
+
+    db.unlink_bookfusion_progress(book.id)
+    services.position = {"percentage": 80}
+    manager.sync_cycle()
+    assert api.update_progress.call_count == 3
+    assert db.get_state(book.id, "bookfusion_local").percentage == 0.5
+    assert not services.writes
+
+
 def test_ebook_only_finishing_never_marks_an_audiobook_finished(ebook_only, services, monkeypatch):
     from src.services.reading_service import ReadingService
 

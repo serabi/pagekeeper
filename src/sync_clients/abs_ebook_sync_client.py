@@ -14,7 +14,7 @@ class ABSEbookSyncClient(SyncClient):
         super().__init__(ebook_parser)
         self.abs_client = abs_client
         self.ebook_parser = ebook_parser
-        self.delta_abs_thresh = float(os.getenv("SYNC_DELTA_ABS_EBOOK_PERCENT", 1))
+        self.delta_abs_thresh = float(os.getenv("SYNC_DELTA_ABS_EBOOK_PERCENT", 1)) / 100.0
 
     def is_configured(self) -> bool:
         if not self.abs_client.is_configured():
@@ -79,21 +79,22 @@ class ABSEbookSyncClient(SyncClient):
 
     def update_progress(self, book: Book, request: UpdateProgressRequest) -> SyncResult:
         locator = request.locator_result
-        if locator.percentage == 0:
-            self.abs_client.update_ebook_progress(book.abs_id, 0, "")
-            return SyncResult(0, True, {"pct": 0, "cfi": ""})
-        if locator.cfi is None:
+        target_id = book.ebook_item_id or book.abs_ebook_item_id or book.abs_id
+        if not target_id:
+            return SyncResult(0, False)
+        if locator.percentage != 0 and locator.cfi is None:
             logger.warning("Cannot update ABS eBook progress - cfi is not set")
             return SyncResult(0, False)
 
         pct = locator.percentage
-        target_id = book.ebook_item_id or book.abs_ebook_item_id or book.abs_id
-        cfi = locator.cfi
+        cfi = locator.cfi if pct else ""
         success = self.abs_client.update_ebook_progress(target_id, pct, cfi)
+        if not success:
+            return SyncResult(pct, False)
         try:
             from src.services.abs_socket_listener import record_abs_write
 
-            record_abs_write(book.abs_id)
+            record_abs_write(target_id)
         except ImportError:
             pass
         updated_state = {"pct": pct, "cfi": cfi}

@@ -35,17 +35,20 @@ class BookFusionProgressService:
         self.alignment = alignment_service
 
     def sync_linked(self, target_book_id, pending, container):
-        updates = {}
+        audio_updates, changed_ebooks = {}, set()
         if not self.reader.is_configured():
-            return updates
+            return audio_updates, changed_ebooks
 
         for link in self.db.get_bookfusion_progress_candidates(target_book_id):
             if link.book_id in pending:
                 continue
             try:
-                audio_update = self._handoff(link, container)
-                if audio_update is not None:
-                    updates[link.abs_id] = {"currentTime": audio_update}
+                saved = self._handoff(link, container)
+                if saved is not None:
+                    if link.abs_id is None:
+                        changed_ebooks.add(link.book_id)
+                    else:
+                        audio_updates[link.abs_id] = {"currentTime": saved.timestamp}
                 self.db.set_bookfusion_progress_error(link, None)
             except ReaderError as error:
                 logger.warning("BookFusion book %s: %s", link.book_id, error)
@@ -53,7 +56,7 @@ class BookFusionProgressService:
             except Exception:
                 logger.exception("BookFusion handoff failed for book %s", link.book_id)
                 self.db.set_bookfusion_progress_error(link, "Could not sync this book. Check the EPUB and alignment.")
-        return updates
+        return audio_updates, changed_ebooks
 
     def _book(self, link):
         book = self.db.get_book_by_id(link.book_id)
@@ -100,10 +103,10 @@ class BookFusionProgressService:
                 result = StatusMachine(self.db).promote_not_started(book, percentage, source_label="BookFusion")
                 if not result or not result.get("success"):
                     return
-            self._save_position(book, position, percentage)
+            return self._save_position(book, position, percentage)
 
     def _save_position(self, book, position, percentage, audio_time=None):
-        self.db.save_state(
+        return self.db.save_state(
             State(
                 book_id=book.id,
                 abs_id=book.abs_id,
@@ -129,8 +132,7 @@ class BookFusionProgressService:
         position = self.reader.get_position(link.user_book_id)
         index = reading_offset(position, text, spine)
         if book.sync_mode == "ebook_only":
-            self._track_ebook(link, position, index, text, spine)
-            return None
+            return self._track_ebook(link, position, index, text, spine)
 
         ebook_time = self.alignment.get_time_for_text(book.id, char_offset_hint=index) if index else 0
         current_time = self._audio_position(book)
@@ -199,5 +201,5 @@ class BookFusionProgressService:
                 self.reader.put_position(link.user_book_id, outgoing)
                 position = outgoing
 
-            self._save_position(book, position, percentage, current_time)
-            return current_time if to_audio else None
+            saved = self._save_position(book, position, percentage, current_time)
+            return saved if to_audio else None

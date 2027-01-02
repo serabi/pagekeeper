@@ -117,8 +117,8 @@ def sync_now(book_ref):
 
     if book.status == "completed":
         container = get_container()
-        _get_reading_service().mark_complete_with_sync(book.id, container)
-        return jsonify({"success": True, "reload": True})
+        result = _get_reading_service().mark_complete_with_sync(book.id, container)
+        return jsonify({**result, "reload": True})
     if (
         book.status in ("active", "not_started")
         and BookFusionReader.is_configured()

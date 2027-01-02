@@ -3,59 +3,65 @@
  * Allows users to select which edition to use when linking a book to Hardcover.
  */
 
-// Modal state
-var hardcoverModalState = {
-    bookId: null,
-    bookData: null,
-    selectedEditionId: null,
-    linkedEditionId: null,
-    bookTitle: null
-};
+let hardcoverModalState;
+let hardcoverRequest = 0;
 
 function linkHardcover(event) {
     event.stopPropagation();
+    const opener = event.currentTarget;
+    const {bookId, title, linked} = opener.dataset;
     if (typeof closeActionPanel === 'function') closeActionPanel();
-    hardcoverModalState.bookId = event.currentTarget.dataset.bookId;
-    hardcoverModalState.bookTitle = event.currentTarget.dataset.title || '';
-    hardcoverModalState.bookData = null;
-    hardcoverModalState.selectedEditionId = null;
-    openHardcoverModal();
-    autoResolveBook();
-}
-
-function openHardcoverModal() {
-    document.getElementById('hardcover-modal').style.display = 'flex';
-    showHcState('loading');
+    hardcoverModalState = {bookId, bookTitle: title, opener};
+    const modal = document.getElementById('hardcover-modal');
+    document.getElementById('hc-unlink-btn').hidden = linked !== 'true';
+    document.getElementById('hc-modal-title').textContent = linked === 'true' ? 'Edit Hardcover link' : 'Link to Hardcover';
+    document.querySelector('#hc-error .hc-text-muted').hidden = false;
+    document.getElementById('hc-url-fallback').style.display = 'none';
+    modal.style.display = 'flex';
+    modal.querySelector('.hc-modal-close').focus();
+    resolveHardcoverBook();
 }
 
 function closeHardcoverModal() {
+    hardcoverRequest++;
     document.getElementById('hardcover-modal').style.display = 'none';
+    hardcoverModalState?.opener.focus();
+    hardcoverModalState = null;
 }
+
+document.addEventListener('keydown', function(event) {
+    if (event.key === 'Escape' && hardcoverModalState) closeHardcoverModal();
+});
 
 function showHcState(state) {
     ['loading', 'found', 'manual', 'error'].forEach(function(s) {
         document.getElementById('hc-' + s).style.display = (s === state) ? 'block' : 'none';
     });
-    document.getElementById('hc-link-btn').disabled = (state !== 'found');
+    document.getElementById('hc-link-btn').disabled = state !== 'found';
 }
 
-async function autoResolveBook() {
+async function resolveHardcoverBook(input) {
+    const request = ++hardcoverRequest;
     showHcState('loading');
     try {
-        const resp = await fetch('/api/hardcover/resolve?abs_id=' + hardcoverModalState.bookId);
+        const params = new URLSearchParams({abs_id: hardcoverModalState.bookId});
+        if (input) params.set('input', input);
+        const resp = await fetch('/api/hardcover/resolve?' + params);
         const data = await resp.json();
-        if (data && data.found) {
+        if (request !== hardcoverRequest) return;
+        if (resp.ok && data.found) {
             displayBookWithEditions(data);
-            return;
-        }
-        if (!resp.ok) {
-            document.getElementById('hc-error-msg').textContent = (data && data.message) || 'Search failed';
+        } else if (!input && resp.status === 404) {
+            showManualInput();
+        } else {
+            document.querySelector('#hc-error .hc-text-muted').hidden = resp.status === 400 && !input;
+            document.getElementById('hc-error-msg').textContent = data.message || data.error || 'Book not found';
             showHcState('error');
-            return;
         }
-        showHcState('manual');
     } catch (err) {
-        showHcState('manual');
+        if (request !== hardcoverRequest) return;
+        document.getElementById('hc-error-msg').textContent = 'Could not load Hardcover editions. Please try again.';
+        showHcState('error');
     }
 }
 
@@ -76,23 +82,9 @@ function showManualInput() {
     }
 }
 
-async function resolveManualInput() {
+function resolveManualInput() {
     const input = document.getElementById('hc-input').value.trim();
-    if (!input) return;
-    showHcState('loading');
-    try {
-        const resp = await fetch('/api/hardcover/resolve?abs_id=' + hardcoverModalState.bookId + '&input=' + encodeURIComponent(input));
-        const data = await resp.json();
-        if (data && data.found) {
-            displayBookWithEditions(data);
-            return;
-        }
-        document.getElementById('hc-error-msg').textContent = (data && data.message) || 'Book not found';
-        showHcState('error');
-    } catch (err) {
-        document.getElementById('hc-error-msg').textContent = 'Search failed';
-        showHcState('error');
-    }
+    if (input) resolveHardcoverBook(input);
 }
 
 function _setResultsMessage(container, text, className) {
@@ -104,6 +96,7 @@ function _setResultsMessage(container, text, className) {
 }
 
 async function searchByTitle() {
+    const request = ++hardcoverRequest;
     var searchInput = document.getElementById('hc-title-search');
     var query = searchInput ? searchInput.value.trim() : '';
     if (!query) return;
@@ -114,6 +107,8 @@ async function searchByTitle() {
     try {
         var resp = await fetch('/api/hardcover/cover-search?query=' + encodeURIComponent(query));
         var data = await resp.json();
+        if (request !== hardcoverRequest) return;
+        if (!resp.ok || data.error) throw new Error('Search failed');
         while (resultsContainer.firstChild) resultsContainer.removeChild(resultsContainer.firstChild);
 
         if (!data.results || data.results.length === 0) {
@@ -124,7 +119,7 @@ async function searchByTitle() {
         data.results.forEach(function(book) {
             var row = document.createElement('div');
             row.className = 'hc-search-result';
-            row.onclick = function() { selectSearchResult(book); };
+            row.onclick = function() { resolveHardcoverBook(book.book_id); };
 
             var img = document.createElement('img');
             img.className = 'hc-search-thumb';
@@ -150,7 +145,7 @@ async function searchByTitle() {
             selectBtn.type = 'button';
             selectBtn.textContent = 'Select';
             selectBtn.setAttribute('aria-label', 'Select ' + (book.title || 'book'));
-            selectBtn.onclick = function(e) { e.stopPropagation(); selectSearchResult(book); };
+            selectBtn.onclick = function(e) { e.stopPropagation(); resolveHardcoverBook(book.book_id); };
 
             info.appendChild(title);
             info.appendChild(author);
@@ -160,24 +155,8 @@ async function searchByTitle() {
             resultsContainer.appendChild(row);
         });
     } catch (err) {
+        if (request !== hardcoverRequest) return;
         _setResultsMessage(resultsContainer, 'Search failed. Try again or use the URL option below.', 'hc-no-results');
-    }
-}
-
-async function selectSearchResult(book) {
-    showHcState('loading');
-    try {
-        var resp = await fetch('/api/hardcover/resolve?abs_id=' + hardcoverModalState.bookId + '&input=' + encodeURIComponent(String(book.book_id)));
-        var data = await resp.json();
-        if (data && data.found) {
-            displayBookWithEditions(data);
-            return;
-        }
-        document.getElementById('hc-error-msg').textContent = (data && data.message) || 'Could not load editions';
-        showHcState('error');
-    } catch (err) {
-        document.getElementById('hc-error-msg').textContent = 'Failed to load book details';
-        showHcState('error');
     }
 }
 
@@ -227,30 +206,27 @@ function createSvgIcon(type) {
 
 function displayBookWithEditions(data) {
     hardcoverModalState.bookData = data;
-    hardcoverModalState.linkedEditionId = data.linked_edition_id || null;
+    hardcoverModalState.selectedEditionId = null;
     document.getElementById('hc-title').textContent = data.title || 'Unknown Title';
     document.getElementById('hc-author').textContent = data.author || 'Unknown Author';
 
     var container = document.getElementById('hc-editions');
     while (container.firstChild) container.removeChild(container.firstChild);
 
-    var hasEditions = data.editions && data.editions.length > 0;
-
-    if (hasEditions) {
-        // Determine which edition to pre-select (linked edition or first)
-        var linkedId = data.linked_edition_id ? String(data.linked_edition_id) : null;
-        var preSelectId = data.editions.some(function(ed) { return String(ed.id) === linkedId; })
-            ? linkedId : String(data.editions[0].id);
-
-        // Sort editions so linked edition appears first
-        var sortedEditions = data.editions.slice();
-        if (linkedId) {
-            sortedEditions.sort(function(a, b) {
-                if (String(a.id) === linkedId) return -1;
-                if (String(b.id) === linkedId) return 1;
-                return 0;
-            });
-        }
+    const linkedId = data.linked_edition_id ? String(data.linked_edition_id) : null;
+    const usable = data.editions.filter(ed => ed.id && (ed.pages > 0 || ed.audio_seconds > 0));
+    const preferred = usable.find(ed => data.progress_mode === 'seconds' ? ed.audio_seconds > 0 : !(ed.audio_seconds > 0));
+    const preSelectId = linkedId || (data.progress_mode !== 'none' && preferred ? String(preferred.id) : null);
+    const missing = linkedId && !usable.some(ed => String(ed.id) === linkedId);
+    if (missing) {
+        const notice = document.createElement('p');
+        notice.className = 'hc-text-error';
+        notice.textContent = 'The linked edition is unavailable. Select an edition to change the link.';
+        container.appendChild(notice);
+    }
+    if (usable.length) {
+        const sortedEditions = usable.sort((a, b) =>
+            Number(String(b.id) === preSelectId) - Number(String(a.id) === preSelectId));
 
         sortedEditions.forEach(function(ed) {
             var edId = String(ed.id);
@@ -260,8 +236,6 @@ function displayBookWithEditions(data) {
             var div = document.createElement('label');
             div.className = 'hc-edition-option' + (isSelected ? ' selected' : '');
             div.dataset.editionId = ed.id;
-            div.dataset.pages = ed.pages || '';
-            div.dataset.audioSeconds = ed.audio_seconds || '';
             div.appendChild(editionRadio(div, isSelected));
 
             // Icon section
@@ -328,11 +302,9 @@ function displayBookWithEditions(data) {
 
     // "No specific edition" option — always appended at the end
     var noneDiv = document.createElement('label');
-    noneDiv.className = 'hc-edition-option hc-edition-none' + (!hasEditions ? ' selected' : '');
+    noneDiv.className = 'hc-edition-option hc-edition-none' + (!preSelectId ? ' selected' : '');
     noneDiv.dataset.editionId = '';
-    noneDiv.dataset.pages = '';
-    noneDiv.dataset.audioSeconds = '';
-    noneDiv.appendChild(editionRadio(noneDiv, !hasEditions));
+    noneDiv.appendChild(editionRadio(noneDiv, !preSelectId));
 
     var noneIcon = document.createElement('span');
     noneIcon.className = 'hc-edition-icon';
@@ -355,12 +327,8 @@ function displayBookWithEditions(data) {
     noneDiv.appendChild(noneMain);
     container.appendChild(noneDiv);
 
-    if (!hasEditions) {
-        hardcoverModalState.selectedEditionId = null;
-    }
-
-    document.getElementById('hc-link-btn').disabled = false;
     showHcState('found');
+    document.getElementById('hc-link-btn').disabled = Boolean(missing);
 }
 
 
@@ -379,38 +347,59 @@ function selectEdition(div) {
         el.classList.remove('selected');
     });
     div.classList.add('selected');
+    document.getElementById('hc-link-btn').disabled = false;
     hardcoverModalState.selectedEditionId = div.dataset.editionId || null;
 }
 
 async function linkSelectedEdition() {
-    const data = hardcoverModalState.bookData;
-    const editionId = hardcoverModalState.selectedEditionId;
-    const edition = data.editions.find(function(e) { return e.id == editionId; });
-
+    const state = hardcoverModalState;
+    if (!state?.bookData || state.saving) return;
+    state.saving = true;
+    const data = state.bookData;
+    document.getElementById('hc-link-btn').disabled = true;
+    document.getElementById('hc-unlink-btn').disabled = true;
     try {
-        const resp = await fetch('/link-hardcover/' + hardcoverModalState.bookId, {
+        const resp = await fetch('/link-hardcover/' + encodeURIComponent(state.bookId), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 book_id: data.book_id,
-                edition_id: editionId,
-                pages: edition ? edition.pages : null,
-                audio_seconds: edition ? edition.audio_seconds : null,
+                edition_id: state.selectedEditionId,
                 title: data.title,
                 slug: data.slug,
                 cached_image: data.cached_image || null
             })
         });
-
-        if (resp.ok) {
-            closeHardcoverModal();
-            location.reload();
-        } else {
-            document.getElementById('hc-error-msg').textContent = 'Failed to link book';
-            showHcState('error');
-        }
+        const result = await resp.json();
+        if (state !== hardcoverModalState) return;
+        if (!resp.ok || !result.success) throw new Error(result.error || 'Failed to link book');
+        closeHardcoverModal();
+        reloadAfterReadingChange(result);
     } catch (err) {
-        document.getElementById('hc-error-msg').textContent = 'Failed to link book';
+        if (state !== hardcoverModalState) return;
+        document.getElementById('hc-error-msg').textContent = err.message || 'Failed to link book';
         showHcState('error');
+    } finally {
+        state.saving = false;
+        document.getElementById('hc-unlink-btn').disabled = false;
     }
+}
+
+function unlinkHardcover() {
+    const bookId = hardcoverModalState.bookId;
+    closeHardcoverModal();
+    PKModal.confirm({
+        title: 'Unlink Hardcover?',
+        message: 'Stop syncing this book and cancel pending updates. Your PageKeeper journal and Hardcover history will be kept.',
+        confirmLabel: 'Unlink',
+        onConfirm: async function() {
+            try {
+                const resp = await fetch('/link-hardcover/' + encodeURIComponent(bookId), { method: 'DELETE' });
+                if (!resp.ok || !(await resp.json()).success) throw new Error();
+                location.reload();
+            } catch (err) {
+                PKModal.alert({ title: 'Could not unlink Hardcover', message: 'Please try again.' });
+            }
+        }
+    });
 }

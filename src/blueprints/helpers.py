@@ -380,7 +380,7 @@ def attempt_hardcover_automatch(container, book):
     try:
         hc_service = container.hardcover_service()
         if hc_service.is_configured():
-            hc_service.automatch_hardcover(book, hardcover_sync_client=container.hardcover_sync_client())
+            hc_service.automatch_hardcover(book)
     except Exception as e:
         logger.warning(f"Hardcover automatch failed (book saved): {e}")
 

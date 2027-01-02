@@ -11,6 +11,7 @@ import requests as http_requests
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 
 from src.api.calibre import CalibreCatalog, CalibreError
+from src.api.hardcover_client import normalize_hardcover_token
 from src.api.kosync_auth import _is_private_ip
 from src.blueprints.helpers import dashboard_origin_allowed, get_container, get_database_service
 from src.utils.config_loader import load_settings, validate_timezone
@@ -549,7 +550,7 @@ def _test_grimmory_instance(prefix: str) -> tuple[bool, str]:
 
 
 def _test_hardcover() -> tuple[bool, str]:
-    token = _request_value("token", "HARDCOVER_TOKEN", secret=True)
+    token = normalize_hardcover_token(_request_value("token", "HARDCOVER_TOKEN", secret=True))
     if not token:
         return False, "API token not configured"
     resp = http_requests.post(

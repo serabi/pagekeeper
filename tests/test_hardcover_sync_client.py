@@ -7,20 +7,20 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.db.database_service import DatabaseService
 from src.db.models import Book, HardcoverDetails, State
-from src.services.hardcover_service import HardcoverService
-from src.sync_clients.hardcover_sync_client import (
+from src.services.hardcover_service import (
     HC_CURRENTLY_READING,
     HC_READ,
     HC_WANT_TO_READ,
-    HardcoverSyncClient,
+    HardcoverService,
 )
+from src.sync_clients.hardcover_sync_client import HardcoverSyncClient
 from src.sync_clients.sync_client_interface import LocatorResult, UpdateProgressRequest
 
 
@@ -35,11 +35,13 @@ class TestHardcoverSyncClient(unittest.TestCase):
 
         self.mock_hardcover_client = Mock()
         self.mock_abs_client = Mock()
-        self.mock_ebook_parser = Mock()
 
         self.mock_hardcover_client.is_configured.return_value = True
         self.mock_hardcover_client.update_progress.return_value = {"success": True, "read_id": 101}
-        self.mock_hardcover_client.get_latest_read.return_value = {}
+        self.mock_hardcover_client.get_user_id.return_value = 42
+        self.mock_hardcover_client.find_user_book.return_value = {"id": 789, "user_book_reads": []}
+        self.mock_hardcover_client.update_status = Mock(wraps=lambda _, status, edition: {"id": 789, "status_id": status})
+        self.mock_hardcover_client.get_all_editions.return_value = {}
 
         self.hardcover_service = HardcoverService(
             hardcover_client=self.mock_hardcover_client,
@@ -47,13 +49,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             abs_client=self.mock_abs_client,
         )
 
-        self.hardcover_sync_client = HardcoverSyncClient(
-            hardcover_client=self.mock_hardcover_client,
-            ebook_parser=self.mock_ebook_parser,
-            abs_client=self.mock_abs_client,
-            database_service=self.database_service,
-            hardcover_service=self.hardcover_service,
-        )
+        self.hardcover_sync_client = HardcoverSyncClient(self.hardcover_service)
 
         self.test_book = Book(
             abs_id="test-hardcover-book",
@@ -95,7 +91,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             "title": "Test ISBN Book",
         }
         # No existing user_book on Hardcover — will create one
-        self.mock_hardcover_client.get_user_book.return_value = None
+        self.mock_hardcover_client.find_user_book.return_value = None
         # update_status returns user_book result for caching
         self.mock_hardcover_client.update_status.return_value = {"id": 999, "status_id": HC_CURRENTLY_READING}
 
@@ -114,8 +110,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.assertEqual(saved_details.isbn, "9781234567890")
         self.assertEqual(saved_details.matched_by, "isbn")
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_update_progress_calls_hardcover_api(self, mock_record_write):
+    def test_update_progress_calls_hardcover_api(self):
         self._set_test_book_sync_mode("ebook_only")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -149,8 +144,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
 
         self.assertTrue(result.success)
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_audio_only_update_progress_uses_audio_edition_and_seconds(self, mock_record_write):
+    def test_audio_only_update_progress_uses_audio_edition_and_seconds(self):
         self._set_test_book_sync_mode("audiobook")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -185,8 +179,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.assertEqual(result.updated_state["progress_seconds"], 1800)
         self.assertNotIn("pages", result.updated_state)
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_audio_update_with_nan_percentage_fails_cleanly(self, mock_record_write):
+    def test_audio_update_with_nan_percentage_fails_cleanly(self):
         self._set_test_book_sync_mode("audiobook")
         self.database_service.save_hardcover_details(HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -204,9 +197,9 @@ class TestHardcoverSyncClient(unittest.TestCase):
 
         self.assertFalse(result.success)
         self.mock_hardcover_client.update_progress.assert_not_called()
+        self.mock_hardcover_client.get_user_id.assert_not_called()
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_linked_audiobook_ebook_update_progress_uses_audio_edition(self, mock_record_write):
+    def test_linked_audiobook_ebook_update_progress_uses_audio_edition(self):
         self._set_test_book_sync_mode("audiobook", kosync_doc_id="linked-ebook-doc")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -241,8 +234,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.assertEqual(result.updated_state["progress_seconds"], 3600)
         self.assertNotIn("pages", result.updated_state)
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_ebook_only_update_progress_uses_page_edition_even_when_audio_exists(self, mock_record_write):
+    def test_ebook_only_update_progress_uses_page_edition_even_when_audio_exists(self):
         self._set_test_book_sync_mode("ebook_only", kosync_doc_id="ebook-doc")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -276,8 +268,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.assertEqual(result.updated_state["pages"], 50)
         self.assertNotIn("progress_seconds", result.updated_state)
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_audio_only_without_audio_edition_does_not_push_page_progress(self, mock_record_write):
+    def test_audio_only_without_audio_edition_does_not_push_page_progress(self):
         self._set_test_book_sync_mode("audiobook")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -299,8 +290,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.assertFalse(result.success)
         self.mock_hardcover_client.update_progress.assert_not_called()
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_audio_only_with_resolved_no_audio_edition_does_not_re_resolve(self, mock_record_write):
+    def test_audio_only_with_resolved_no_audio_edition_does_not_re_resolve(self):
         self._set_test_book_sync_mode("audiobook")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -323,8 +313,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.mock_hardcover_client.get_all_editions.assert_not_called()
         self.mock_hardcover_client.update_progress.assert_not_called()
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_audio_progress_lazy_resolves_audio_edition_for_older_page_match(self, mock_record_write):
+    def test_audio_progress_lazy_resolves_audio_edition_for_older_page_match(self):
         self._set_test_book_sync_mode("audiobook")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -361,8 +350,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.assertEqual(saved.hardcover_audio_edition_id, "654")
         self.assertEqual(saved.hardcover_audio_seconds, 7200)
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_finished_book_status_promotion(self, mock_record_write):
+    def test_finished_book_status_promotion(self):
         self._set_test_book_sync_mode("ebook_only")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -391,12 +379,12 @@ class TestHardcoverSyncClient(unittest.TestCase):
             edition_id="456",
             is_finished=True,
             current_percentage=0.995,
+            before_complete=ANY,
             started_at=None,
             finished_at=None,
         )
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_automatch_skip_when_already_matched(self, mock_record_write):
+    def test_automatch_skip_when_already_matched(self):
         self._set_test_book_sync_mode("ebook_only")
         existing_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -410,16 +398,14 @@ class TestHardcoverSyncClient(unittest.TestCase):
         )
         self.database_service.save_hardcover_details(existing_details)
 
-        update_request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.4))
+        self.test_book.author = "A. Writer"
+        self.mock_hardcover_client.search_by_title_author.return_value = None
+        self.hardcover_service.automatch_hardcover(self.test_book)
 
-        self.hardcover_sync_client.update_progress(self.test_book, update_request)
+        self.mock_hardcover_client.search_by_title_author.assert_not_called()
+        self.assertEqual(self.database_service.get_hardcover_details(self.test_book.id).hardcover_edition_id, "200")
 
-        # ABS should NOT be called since book is already matched
-        self.mock_abs_client.get_item_details.assert_not_called()
-        self.mock_hardcover_client.search_by_isbn.assert_not_called()
-
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_zero_pages_edge_case(self, mock_record_write):
+    def test_zero_pages_edge_case(self):
         self._set_test_book_sync_mode("ebook_only")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
@@ -435,7 +421,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
 
         update_request = UpdateProgressRequest(locator_result=LocatorResult(percentage=0.5))
 
-        # Mock get_all_editions to return empty (refresh fails)
+        # The lookup succeeds, but no edition has pages.
         self.mock_hardcover_client.get_all_editions.return_value = {}
 
         result = self.hardcover_sync_client.update_progress(self.test_book, update_request)
@@ -452,14 +438,13 @@ class TestHardcoverSyncClient(unittest.TestCase):
         result = self.hardcover_sync_client.update_progress(self.test_book, update_request)
         self.assertFalse(result.success)
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_api_error_handling(self, mock_record_write):
+    def test_api_error_handling(self):
         self._set_test_book_sync_mode("ebook_only")
         hardcover_details = HardcoverDetails(
             abs_id="test-hardcover-book",
             book_id=self.test_book.id,
-            hardcover_book_id="error-123",
-            hardcover_edition_id="error-456",
+            hardcover_book_id="123",
+            hardcover_edition_id="456",
             hardcover_pages=150,
             matched_by="test",
             hardcover_user_book_id=789,
@@ -473,6 +458,8 @@ class TestHardcoverSyncClient(unittest.TestCase):
 
         result = self.hardcover_sync_client.update_progress(self.test_book, update_request)
         self.assertFalse(result.success)
+        self.mock_hardcover_client.update_progress.assert_called_once()
+        self.assertEqual(self.database_service.get_hardcover_details(self.test_book.id).pending_progress, 0.6)
 
     def test_get_text_from_current_state_returns_none(self):
         text = self.hardcover_sync_client.get_text_from_current_state(self.test_book, None)
@@ -500,8 +487,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         updated_details = self.database_service.get_hardcover_details(self.test_book.id)
         self.assertEqual(updated_details.hardcover_status_id, 4)
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_dnf_status_not_auto_resumed(self, mock_record_write):
+    def test_dnf_status_not_auto_resumed(self):
         """Test that DNF books are not auto-resumed by progress updates."""
         self._set_test_book_sync_mode("ebook_only")
         hardcover_details = HardcoverDetails(
@@ -575,7 +561,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             matched_by="test",
         )
         self.database_service.save_hardcover_details(hardcover_details)
-        self.mock_hardcover_client.get_user_book.return_value = None
+        self.mock_hardcover_client.find_user_book.return_value = None
         self.mock_hardcover_client.update_status.return_value = {"id": 999, "status_id": 2}
         self.mock_hardcover_client.update_user_book.return_value = {"id": 999, "rating": 3.5}
 
@@ -588,8 +574,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
         self.assertEqual(saved.hardcover_user_book_id, 999)
         mock_record_write.assert_called()
 
-    @patch("src.sync_clients.hardcover_sync_client.record_write")
-    def test_completed_book_forwards_historical_dates(self, mock_record_write):
+    def test_completed_book_forwards_historical_dates(self):
         """Test that a completed book's started_at/finished_at are forwarded to the API."""
         self._set_test_book_sync_mode("ebook_only")
         hardcover_details = HardcoverDetails(
@@ -617,6 +602,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             edition_id="456",
             is_finished=True,
             current_percentage=1.0,
+            before_complete=ANY,
             started_at="2024-06-01",
             finished_at="2024-07-15",
         )
@@ -634,7 +620,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             "title": "Already Read",
         }
         # Existing user_book on Hardcover with status = Read (3)
-        self.mock_hardcover_client.get_user_book.return_value = {"id": 555, "status_id": HC_READ}
+        self.mock_hardcover_client.find_user_book.return_value = {"id": 555, "status_id": HC_READ}
 
         self.hardcover_service.automatch_hardcover(self.test_book)
 
@@ -661,7 +647,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             "pages": 300,
             "title": "Done Book",
         }
-        self.mock_hardcover_client.get_user_book.return_value = None
+        self.mock_hardcover_client.find_user_book.return_value = None
         self.mock_hardcover_client.update_status.return_value = {"id": 600, "status_id": HC_READ}
 
         self.hardcover_service.automatch_hardcover(self.test_book)
@@ -681,9 +667,9 @@ class TestHardcoverSyncClient(unittest.TestCase):
         }
         self.mock_abs_client.get_item_details.return_value = {"media": {"metadata": {"isbn": "333", "asin": None}}}
         # Existing user_book with status = Read (3)
-        self.mock_hardcover_client.get_user_book.return_value = {"id": 700, "status_id": HC_READ}
+        self.mock_hardcover_client.find_user_book.return_value = {"id": 700, "status_id": HC_READ}
 
-        result = self.hardcover_service.set_manual_match("test-hardcover-book", "some-slug")
+        result = self.hardcover_service.link(self.test_book, self.mock_hardcover_client.resolve_book_from_input("some-slug"))
 
         self.assertTrue(result)
         self.mock_hardcover_client.update_status.assert_not_called()
@@ -692,19 +678,6 @@ class TestHardcoverSyncClient(unittest.TestCase):
         saved = self.database_service.get_hardcover_details(self.test_book.id)
         self.assertEqual(saved.hardcover_user_book_id, 700)
         self.assertEqual(saved.hardcover_status_id, HC_READ)
-
-    def _link_page_edition(self, pages):
-        self._set_test_book_sync_mode("ebook_only")
-        self.database_service.save_hardcover_details(HardcoverDetails(
-            abs_id="test-hardcover-book",
-            book_id=self.test_book.id,
-            hardcover_book_id="123",
-            hardcover_edition_id="456",
-            hardcover_pages=pages,
-            matched_by="test",
-            hardcover_user_book_id=789,
-            hardcover_status_id=HC_CURRENTLY_READING,
-        ))
 
     def test_push_local_rating_returns_local_only_for_unlinked_book(self):
         result = self.hardcover_service.push_local_rating(self.test_book, 4.0)
