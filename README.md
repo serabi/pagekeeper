@@ -40,10 +40,23 @@ The goal of PageKeeper is to be a full fledged reading tracking and journaling s
 | [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) | Audiobook companion app with synced EPUB3 support |
 | [Calibre Desktop](BOOKFUSION.md#send-an-epub-from-calibre-desktop) | Browse EPUBs, track a book, pair it with an audiobook or send it to BookFusion |
 | [Grimmory](https://github.com/grimmory) | Ebook library and shelf manager |
-| [Hardcover](https://hardcover.app/) | Book tracking service (write-only) |
+| [Hardcover](https://hardcover.app/) | Reading progress, status, ratings and dates |
 | [BookFusion](https://bookfusion.com/) | [Send EPUBs, import highlights and track progress](BOOKFUSION.md), including experimental two-way Audiobookshelf sync |
 
 You can use as few or as many of the above services as you want. None are required to use the app. If there's another platform you'd liek to see integrated, please open an issue or PR. 
+
+### Tracking with Hardcover
+
+Add your token in Settings and use Test Connection. On a book, choose Hardcover to
+link it by title, URL or ID. Pick an edition with pages or an audio duration, or
+choose no specific edition for status tracking without progress. You can enter a
+percentage on the book page even without a connected reader.
+
+PageKeeper retries pending progress and status changes when sync runs. Edit dates
+locally in the journal, then use the date controls to send or import corrections.
+Use **Read Again** on a completed book to start at zero and keep previous reads.
+**Unlink** cancels pending changes for that book and leaves your Hardcover history
+and PageKeeper journal intact.
 
 ---
 

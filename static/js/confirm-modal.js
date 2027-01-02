@@ -40,6 +40,7 @@ var PKModal = (function () {
     /* ── cached DOM refs (resolved lazily) ── */
     var _modal, _dialog, _icon, _title, _message, _cancelBtn, _confirmBtn, _form, _hiddenContainer;
     var _onConfirmCallback = null;
+    var _onAlertClose = null;
     var _opener = null;
 
     function _el(id) { return document.getElementById(id); }
@@ -185,6 +186,7 @@ var PKModal = (function () {
      * Alert / info mode — OK button only, no confirm action.
      */
     function alert(opts) {
+        _onAlertClose = opts.onClose || null;
         _resolve();
         if (!_modal) return;
 
@@ -223,6 +225,9 @@ var PKModal = (function () {
             _opener.focus();
         }
         _opener = null;
+        var callback = _onAlertClose;
+        _onAlertClose = null;
+        if (callback) callback();
     }
 
     /* ── keyboard support ── */
