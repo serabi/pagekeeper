@@ -15,11 +15,18 @@ def verified_epub(parser, book, expected_digest=None):
     name = book.ebook_filename
     if not name or not name.lower().endswith(".epub"):
         raise ReaderError("Choose a book with a local EPUB first.", 409)
+    if expected_digest is None:
+        expected_digest = managed_digest(name)
     try:
         path = get_local_epub(name, parser.books_dir, parser.epub_cache_dir, require_unique=True)
         if not path:
             raise ReaderError("The paired EPUB must be available locally to sync progress.", 409)
-        if parser.hash_method == "content" and re.fullmatch(r"[a-fA-F0-9]{32}", book.kosync_doc_id or ""):
+        # A confirmed file digest remains valid when a reader links a separate device copy.
+        if (
+            expected_digest is None
+            and parser.hash_method == "content"
+            and re.fullmatch(r"[a-fA-F0-9]{32}", book.kosync_doc_id or "")
+        ):
             if parser.get_kosync_id(path) != book.kosync_doc_id.lower():
                 raise ReaderError("This file does not match the paired EPUB. Check the edition.", 409)
         with path.open("rb") as stream:
