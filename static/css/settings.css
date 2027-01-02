@@ -214,6 +214,18 @@ input[aria-invalid="true"] {
   transform: translateX(2px);
 }
 
+html[data-theme="vici"] .sidebar-tab.active {
+  color: var(--color-on-primary);
+  background: var(--vici-mint);
+  box-shadow: 0 3px #28886e;
+}
+
+html[data-theme="vici"] .sidebar-tab:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
 .sidebar-tab svg {
   width: 18px;
   height: 18px;
