@@ -21,7 +21,7 @@ def _make_sync_manager(sync_clients):
             storyteller_client=Mock(),
             sync_clients=sync_clients,
             alignment_service=Mock(),
-            library_service=Mock(cwa_client=None),
+            library_service=Mock(),
             migration_service=Mock(),
             suggestion_service=Mock(),
             background_job_service=Mock(),
@@ -41,9 +41,10 @@ def test_startup_checks_treats_false_return_as_failed_connection():
 
     manager = _make_sync_manager({"Storyteller": client})
 
-    with patch("src.services.sync_manager_startup.time.sleep"), patch(
-        "src.services.sync_manager_startup.logger"
-    ) as mock_logger:
+    with (
+        patch("src.services.sync_manager_startup.time.sleep"),
+        patch("src.services.sync_manager_startup.logger") as mock_logger,
+    ):
         manager.startup_checks()
 
     assert client.check_connection.call_count == 2
@@ -58,9 +59,10 @@ def test_startup_checks_logs_retry_success_only_when_second_attempt_succeeds():
 
     manager = _make_sync_manager({"Storyteller": client})
 
-    with patch("src.services.sync_manager_startup.time.sleep"), patch(
-        "src.services.sync_manager_startup.logger"
-    ) as mock_logger:
+    with (
+        patch("src.services.sync_manager_startup.time.sleep"),
+        patch("src.services.sync_manager_startup.logger") as mock_logger,
+    ):
         manager.startup_checks()
 
     assert client.check_connection.call_count == 2
@@ -77,9 +79,10 @@ def test_startup_checks_treats_legacy_migration_failure_as_non_fatal():
     manager = _make_sync_manager({"Hardcover": hardcover_client})
     manager._startup.migration_service = migration_service
 
-    with patch("src.services.sync_manager_startup.time.sleep"), patch(
-        "src.services.sync_manager_startup.logger"
-    ) as mock_logger:
+    with (
+        patch("src.services.sync_manager_startup.time.sleep"),
+        patch("src.services.sync_manager_startup.logger") as mock_logger,
+    ):
         manager.startup_checks()
 
     migration_service.migrate_legacy_data.assert_called_once()

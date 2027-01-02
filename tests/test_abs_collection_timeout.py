@@ -13,18 +13,16 @@ def _response(status_code, payload=None):
     return response
 
 
-def test_add_to_collection_bounds_every_request():
+def test_add_to_collection_bounds_every_request(monkeypatch):
+    monkeypatch.setenv("ABS_SERVER", "http://abs.test")
+    monkeypatch.setenv("ABS_KEY", "test-key")
     client = ABSClient()
     client.session = Mock()
     client.session.get.side_effect = [
         _response(200, {"collections": []}),
-        _response(200, {"libraries": [{"id": "library-1"}]}),
-        _response(200, {"media": {"metadata": {"title": "Book"}}}),
+        _response(200, {"libraryId": "library-1", "media": {"metadata": {"title": "Book"}}}),
     ]
-    client.session.post.side_effect = [
-        _response(201, {"id": "collection-1"}),
-        _response(204),
-    ]
+    client.session.post.side_effect = [_response(200, {"id": "collection-1"})]
 
     assert client.add_to_collection("book-1", "Synced") is True
     assert all(call.kwargs["timeout"] == client.timeout for call in client.session.get.call_args_list)

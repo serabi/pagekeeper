@@ -3,15 +3,16 @@ import os
 
 # Adjust path to import src
 import sys
-from pathlib import Path
-from unittest.mock import MagicMock, mock_open, patch
+import time
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.api.grimmory_client import GrimmoryClient, GrimmoryClientGroup
-from src.db.models import GrimmoryBook
+from src.db.models import Book, GrimmoryBook, State
+from src.sync_clients.grimmory_sync_client import GrimmorySyncClient
 
 
 @pytest.fixture
@@ -146,12 +147,8 @@ def test_cache_book_info_updates_same_remote_identity_without_marking_ambiguous(
     ):
         client = GrimmoryClient(database_service=mock_db)
 
-    client._cache_book_info(
-        "Book.epub", {"id": "book", "bookFileId": "file", "fileName": "Book.epub", "title": "Old"}
-    )
-    client._cache_book_info(
-        "Book.epub", {"id": "book", "bookFileId": "file", "fileName": "Book.epub", "title": "New"}
-    )
+    client._cache_book_info("Book.epub", {"id": "book", "bookFileId": "file", "fileName": "Book.epub", "title": "Old"})
+    client._cache_book_info("Book.epub", {"id": "book", "bookFileId": "file", "fileName": "Book.epub", "title": "New"})
 
     assert client.find_book_by_filename("book.epub", allow_refresh=False)["id"] == "book"
     assert client.find_book_by_filename("BOOK.epub", allow_refresh=False)["title"] == "New"
@@ -195,38 +192,22 @@ def test_refresh_migrates_cached_book_id_to_live_filename_casing(mock_db):
     assert saved_book.filename == "Book.epub"
 
 
-def test_migration_from_legacy_json(mock_db):
-    # Setup: DB is empty, Legacy JSON exists
-    mock_db.get_all_grimmory_books.side_effect = [[], []]  # First call empty, second call empty
+def test_migration_from_legacy_json(tmp_path):
+    from src.db.database_service import DatabaseService
+    from src.services.migration_service import MigrationService
 
-    legacy_data = {"books": {"legacy.epub": {"id": "999", "title": "Legacy Book", "authors": "Old Author"}}}
+    db = DatabaseService(str(tmp_path / "fixture.db"))
+    path = tmp_path / "grimmory_cache.json"
+    path.write_text(json.dumps({"books": {
+        "legacy.epub": {"id": "999", "title": "Legacy Book", "authors": "Old Author"},
+    }}))
+    MigrationService(db, None, tmp_path).migrate_legacy_data()
 
-    # Mock open AND json.load to ensure data is returned correctly
-    with patch("builtins.open", mock_open(read_data=json.dumps(legacy_data))):
-        # Need to ensure json.load reads from the mock
-        with patch("json.load", return_value=legacy_data):
-            with patch.object(Path, "exists", return_value=True):
-                with patch.object(Path, "rename") as mock_rename:
-                    with patch.dict(
-                        os.environ,
-                        {
-                            "GRIMMORY_SERVER": "http://mock",
-                            "GRIMMORY_USER": "u",
-                            "GRIMMORY_PASSWORD": "p",
-                            "DATA_DIR": "/tmp/data",
-                        },
-                    ):
-                        GrimmoryClient(database_service=mock_db)
-
-                        # Verification
-                        mock_db.save_grimmory_book.assert_called_once()
-                        call_args = mock_db.save_grimmory_book.call_args[0][0]
-                        assert isinstance(call_args, GrimmoryBook)
-                        assert call_args.filename == "legacy.epub"
-                        assert call_args.title == "Legacy Book"
-
-                        # Verify rename was called
-                        mock_rename.assert_called()
+    (book,) = db.get_all_grimmory_books(server_id="default")
+    assert book.filename == "legacy.epub"
+    assert book.title == "Legacy Book"
+    assert not path.exists()
+    assert path.with_suffix(".json.bak").exists()
 
 
 def test_save_to_db_on_fetch(mock_db):
@@ -357,6 +338,57 @@ def test_update_exact_audiobook_uses_file_progress(grimmory_client):
     assert book["audiobookProgress"]["percentage"] == 50.0
 
 
+def test_qualified_primary_download_works_with_legacy_endpoint(grimmory_client):
+    grimmory_client._process_book_detail({
+        "id": 10, "primaryFile": {"id": 41, "fileName": "primary.epub", "bookType": "EPUB"},
+    })
+    grimmory_client._get_fresh_token = MagicMock(return_value="fixture-token")
+    grimmory_client.session.get = MagicMock(side_effect=[
+        MagicMock(status_code=404), MagicMock(status_code=200, content=b"primary epub"),
+    ])
+
+    assert grimmory_client.download_book(10, file_id=41) == b"primary epub"
+    requested_urls = [call.args[0] for call in grimmory_client.session.get.call_args_list]
+    assert requested_urls[0].endswith("/api/v1/books/10/files/41/download")
+    assert requested_urls[1].endswith("/api/v1/books/10/download")
+
+
+def test_ebook_lookup_resolves_exact_editions_and_rejects_ambiguous_legacy_names(grimmory_client, tmp_path):
+    from types import SimpleNamespace
+
+    from src.services.ebook_lookup import find_in_grimmory, get_kosync_id_for_ebook
+
+    grimmory_client._process_book_detail({
+        "id": 10, "primaryFile": {"id": 41, "fileName": "same.epub", "bookType": "EPUB"},
+    })
+    grimmory_client._cache_timestamp = 9999999999
+    group = GrimmoryClientGroup([grimmory_client])
+    parser = MagicMock()
+    container = SimpleNamespace(
+        grimmory_client=lambda: grimmory_client,
+        grimmory_client_group=lambda: group,
+        ebook_parser=lambda: parser,
+    )
+    assert find_in_grimmory("same.epub", "same.epub", container=container)[0]["bookFileId"] == 41
+
+    grimmory_client._process_book_detail({
+        "id": 11, "primaryFile": {"id": 43, "fileName": "same.epub", "bookType": "EPUB"},
+    })
+    assert find_in_grimmory("same.epub", "same.epub", container=container) == (None, None)
+    assert find_in_grimmory("same.epub", "default:same.epub", container=container) == (None, None)
+    assert find_in_grimmory("same.epub", "default:10", container=container)[0]["bookFileId"] == 41
+    assert find_in_grimmory("wrong.epub", "default:11:43", container=container)[0]["bookFileId"] == 43
+
+    (tmp_path / "same.epub").write_bytes(b"unrelated local edition")
+    grimmory_client.download_book = MagicMock(return_value=None)
+    assert get_kosync_id_for_ebook(
+        "same.epub", 11, bl_client=grimmory_client, grimmory_file_id=43,
+        container=container, ebook_dir=tmp_path, epub_cache=tmp_path,
+    ) is None
+    grimmory_client.download_book.assert_called_once_with(11, file_id=43)
+    parser.get_kosync_id.assert_not_called()
+
+
 @pytest.mark.parametrize("audio_is_primary", [False, True])
 def test_processes_primary_and_alternative_formats_with_exact_file_identity(grimmory_client, audio_is_primary):
     ebook = {"id": 41, "fileName": "book.epub", "bookType": "EPUB"}
@@ -474,21 +506,53 @@ def test_refresh_prunes_removed_alternative_without_removing_primary_ebook(grimm
     assert [(book.remote_book_id, book.remote_file_id) for book in reconciled] == [("10", "41")]
 
 
+@pytest.mark.parametrize(
+    "book_type, read",
+    [
+        ("EPUB", lambda client: client.get_progress("book.file")[0]),
+        ("EPUB", lambda client: client.extract_progress(client.get_all_books()[0])[0]),
+        ("AUDIOBOOK", lambda client: client.get_audiobook_progress("default:10:41")[0]),
+    ],
+    ids=["ebook", "whole library", "audiobook"],
+)
+def test_progress_made_on_the_server_is_seen_within_minutes(grimmory_client, book_type, read):
+    progress_key = f"{book_type.lower()}Progress"
+    detail = {
+        "id": 10,
+        "primaryFile": {"id": 41, "fileName": "book.file", "bookType": book_type},
+        "metadata": {"title": "Book"},
+        progress_key: {"percentage": 10},
+    }
+    grimmory_client._reset_book_caches()
+    grimmory_client._process_book_detail(detail)
+    grimmory_client._cache_timestamp = time.time() - 120
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"content": [{**detail, progress_key: {"percentage": 60}}]}
+    grimmory_client._make_request = MagicMock(return_value=response)
+
+    assert read(grimmory_client) == pytest.approx(0.6)
+
+
+def test_position_rounded_by_the_server_is_not_a_change(grimmory_client):
+    sync_client = GrimmorySyncClient(grimmory_client, None)
+    library = {"book.epub": {"epubProgress": {"percentage": 7.8}}}
+
+    state = sync_client.get_service_state(Book(ebook_filename="book.epub"), State(percentage=0.078401), "", library)
+
+    assert state.delta == 0
+
+
 def test_reload_retains_duplicate_filenames_by_remote_identity(mock_db):
     rows = [
         GrimmoryBook(
             filename="shared.m4b",
-            raw_metadata=json.dumps(
-                {"id": 10, "bookFileId": 41, "fileName": "shared.m4b", "bookType": "AUDIOBOOK"}
-            ),
+            raw_metadata=json.dumps({"id": 10, "bookFileId": 41, "fileName": "shared.m4b", "bookType": "AUDIOBOOK"}),
             remote_book_id=10,
             remote_file_id=41,
         ),
         GrimmoryBook(
             filename="shared.m4b",
-            raw_metadata=json.dumps(
-                {"id": 20, "bookFileId": 42, "fileName": "shared.m4b", "bookType": "AUDIOBOOK"}
-            ),
+            raw_metadata=json.dumps({"id": 20, "bookFileId": 42, "fileName": "shared.m4b", "bookType": "AUDIOBOOK"}),
             remote_book_id=20,
             remote_file_id=42,
         ),

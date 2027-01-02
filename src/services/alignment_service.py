@@ -7,6 +7,8 @@ cross-format position normalization, and storing results in the database.
 import json
 import logging
 import re
+from bisect import bisect_left
+from contextlib import nullcontext
 from datetime import UTC, datetime
 
 from src.db.models import Book, BookAlignment, Job
@@ -154,6 +156,24 @@ def normalize_for_cross_format_comparison(book, config, sync_clients, ebook_pars
     return None
 
 
+def _longest_in_order(anchors: list[dict]) -> list[dict]:
+    """Longest run of anchors where text and time both move forward, so a stray match cannot displace true ones."""
+    ends, tails, previous, last = [], [], {}, None
+    anchors = sorted(anchors, key=lambda a: a["char"])
+    for i, anchor in enumerate(anchors):
+        length = bisect_left(ends, anchor["ts"])
+        previous[i] = tails[length - 1] if length else None
+        if length == len(ends):  # first to get this far wins a tie, so a quote after the epilogue cannot replace it
+            last = i
+        ends[length : length + 1] = [anchor["ts"]]
+        tails[length : length + 1] = [i]
+    run, i = [], last
+    while i is not None:
+        run.append(anchors[i])
+        i = previous[i]
+    return run[::-1]
+
+
 class AlignmentService:
     def __init__(self, database_service, polisher: Polisher):
         self.database_service = database_service
@@ -170,6 +190,7 @@ class AlignmentService:
         ebook_text: str,
         spine_chapters: list[dict] = None,
         source: str = None,
+        commit_guard=nullcontext,
     ):
         """
         Main entry point for "Unified Alignment".
@@ -213,12 +234,13 @@ class AlignmentService:
             return False
 
         # 4. Store to Database
-        self._save_alignment(book_id, alignment_map, source=source)
+        with commit_guard() as session:
+            self._save_alignment(book_id, alignment_map, source=source, session=session)
         return True
 
     @time_execution
-    def align_storyteller_and_store(self, book_id: int, storyteller_chapters: list[dict], ebook_text: str) -> bool:
-        """Align using Storyteller's native word-level timing data.
+    def build_storyteller_alignment(self, book_id: int, storyteller_chapters: list[dict], ebook_text: str) -> list[dict] | None:
+        """Build an alignment map from Storyteller's native word-level timing data.
 
         Converts wordTimeline entries into segments compatible with the existing
         alignment pipeline, then runs the standard N-gram anchoring algorithm.
@@ -275,7 +297,7 @@ class AlignmentService:
 
         if not segments:
             logger.error(f"AlignmentService: No segments produced from wordTimeline for book {book_id}")
-            return False
+            return None
 
         logger.info(f"   Built {len(segments)} segments from wordTimeline data")
 
@@ -292,8 +314,7 @@ class AlignmentService:
             ]
             logger.warning(f"   N-gram anchoring failed, using linear fallback for book {book_id}")
 
-        self._save_alignment(book_id, alignment_map, source="storyteller")
-        return True
+        return alignment_map
 
     def get_time_for_text(self, book_id: int, char_offset_hint: int = None) -> float | None:
         """Look up a timestamp from the alignment map using a character offset."""
@@ -504,16 +525,7 @@ class AlignmentService:
         # 3. PASS 1: Global Search (N=12)
         anchors = _find_anchors(transcript_words, book_words, n_size=12)
 
-        # Sort by character position
-        anchors.sort(key=lambda x: x["char"])
-
-        # Filter Monotonic (Global)
-        valid_anchors = []
-        if anchors:
-            valid_anchors.append(anchors[0])
-            for a in anchors[1:]:
-                if a["ts"] > valid_anchors[-1]["ts"]:
-                    valid_anchors.append(a)
+        valid_anchors = _longest_in_order(anchors)
 
         # 4. PASS 2: Backfill Start (N=6) "Work Backwards"
         # If the first anchor is significantly into the book, try to recover the intro.
@@ -532,14 +544,7 @@ class AlignmentService:
                 # Lower N is risky globally, but safe in this small constrained window
                 early_anchors = _find_anchors(t_slice, b_slice, n_size=6)
 
-                # Filter Early Anchors (Must be monotonic with themselves)
-                early_anchors.sort(key=lambda x: x["char"])
-                valid_early = []
-                if early_anchors:
-                    valid_early.append(early_anchors[0])
-                    for a in early_anchors[1:]:
-                        if a["ts"] > valid_early[-1]["ts"]:
-                            valid_early.append(a)
+                valid_early = _longest_in_order(early_anchors)
 
                 if valid_early:
                     logger.info(f"   Backfill success: Recovered {len(valid_early)} early anchors.")
@@ -621,13 +626,13 @@ class AlignmentService:
                 book.status = "pending"
             logger.info(f"Re-alignment queued for book {book_id}")
 
-    def _save_alignment(self, book_id: int, alignment_map: list[dict], source: str = None):
-        """Upsert alignment to SQLite."""
+    def _save_alignment(self, book_id: int, alignment_map: list[dict], source: str = None, session=None):
+        """Upsert alignment to SQLite, inside the caller's transaction when one is given."""
         if not alignment_map:
             logger.warning(f"Refusing to save empty alignment map for book {book_id}")
             return
 
-        with self.database_service.get_session() as session:
+        with nullcontext(session) if session is not None else self.database_service.get_session() as session:
             json_blob = json.dumps(alignment_map)
 
             # Check exist

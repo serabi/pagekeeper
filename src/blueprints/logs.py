@@ -8,11 +8,18 @@ from pathlib import Path
 from flask import Blueprint, jsonify, redirect, render_template, request, url_for
 
 from src.blueprints.helpers import get_database_service
-from src.utils.logging_utils import LOG_PATH, memory_log_handler
+from src.blueprints.settings_bp import dashboard_admin_allowed
+from src.utils.logging_utils import LOG_PATH, memory_log_handler, redact_log_secrets
 
 logger = logging.getLogger(__name__)
 
 logs_bp = Blueprint("logs_page", __name__)
+
+
+@logs_bp.before_request
+def require_dashboard_admin():
+    if not dashboard_admin_allowed():
+        return jsonify({"error": "Dashboard administrator access required"}), 403
 
 
 @logs_bp.route("/logs")
@@ -53,7 +60,7 @@ def api_logs():
 
         parsed_logs = []
         for line in all_lines:
-            line = line.strip()
+            line = redact_log_secrets(line.strip())
             if not line:
                 continue
 
@@ -194,9 +201,9 @@ def api_logs_hardcover():
             detail_parsed = None
             if entry.detail:
                 try:
-                    detail_parsed = json.loads(entry.detail)
+                    detail_parsed = json.loads(redact_log_secrets(entry.detail))
                 except (json.JSONDecodeError, TypeError):
-                    detail_parsed = entry.detail
+                    detail_parsed = redact_log_secrets(entry.detail)
 
             logs.append(
                 {
@@ -207,7 +214,7 @@ def api_logs_hardcover():
                     "action": entry.action,
                     "detail": detail_parsed,
                     "success": entry.success,
-                    "error_message": entry.error_message,
+                    "error_message": redact_log_secrets(entry.error_message) if entry.error_message else None,
                     "created_at": entry.created_at.isoformat() if entry.created_at else None,
                 }
             )

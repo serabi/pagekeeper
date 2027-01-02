@@ -4,9 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <title>{{ title_prefix }}Settings - PageKeeper</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="icon" type="image/png" href="/static/icon.png">
-    <link rel="apple-touch-icon" href="/static/icon.png">
+    {% include 'partials/app_head.html' %}
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/variables.css">
     <link rel="stylesheet" href="/static/css/base.css">
@@ -98,11 +96,6 @@
                     KOSync
                         </button>
 
-                        <button type="button" class="sidebar-tab" role="tab" id="tab-cwa" aria-selected="false" aria-controls="panel-cwa" onclick="switchTab('cwa')" data-tab="cwa">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 7h10M7 12h10M7 17h6"/></svg>
-                    CWA
-                        </button>
-
                         <button type="button" class="sidebar-tab" role="tab" id="tab-bookfusion" aria-selected="false" aria-controls="panel-bookfusion" onclick="switchTab('bookfusion')" data-tab="bookfusion">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 10l2 2 4-4"/></svg>
                     BookFusion
@@ -121,11 +114,6 @@
 
                     <div class="settings-nav-group">
                         <span class="sidebar-label">Utilities</span>
-
-                        <button type="button" class="sidebar-tab" role="tab" id="tab-telegram" aria-selected="false" aria-controls="panel-telegram" onclick="switchTab('telegram')" data-tab="telegram">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21.2 3.1L1.4 10.7c-.8.3-.8 1.1 0 1.4l4.5 1.7 1.7 5.4c.2.6.9.8 1.4.4l2.5-2 4.8 3.5c.5.4 1.3.1 1.4-.5L21.2 3.1z"/><path d="M7.6 13.8l9.5-7.6"/></svg>
-                    Telegram
-                        </button>
 
                         <button type="button" class="sidebar-tab" role="tab" id="tab-tools" aria-selected="false" aria-controls="panel-tools" onclick="switchTab('tools')" data-tab="tools">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
@@ -563,33 +551,6 @@
                     </div>
                 </div>
 
-                <!-- ─── CWA ─── -->
-                {% set cwa_configured = get_val('CWA_SERVER') != '' %}
-                {% set cwa_enabled = get_bool('CWA_ENABLED') %}
-                <div class="tab-panel" id="panel-cwa" role="tabpanel" aria-labelledby="tab-cwa" aria-hidden="true" hidden>
-                    <div class="panel-header">
-                        <h2>Calibre-Web Automated</h2>
-                        <p>CWA ebook library connection.</p>
-                    </div>
-
-                    <div class="sub-section">
-                        {{ service_header('accent-dot-cwa', 'Calibre-Web Automated', 'CWA_ENABLED', cwa_enabled, 'cwa_body', 'cwa') }}
-                        <div id="cwa_body" class="sub-section-body {% if not cwa_enabled %}collapsed{% endif %}">
-                            <div class="form-group full-width">
-                                <label>Server URL</label>
-                                <input type="text" name="CWA_SERVER" value="{{ get_val('CWA_SERVER') }}">
-                                <div class="help-text">URL to your Calibre-Web Automated instance (e.g. http://192.168.1.100:8083)</div>
-                            </div>
-                            {{ service_urls('CWA', get_val('CWA_SERVER')) }}
-                            <div class="form-group">
-                                <label>Username</label>
-                                <input type="text" name="CWA_USERNAME" value="{{ get_val('CWA_USERNAME') }}">
-                            </div>
-                            {{ secret_field('Password', 'CWA_PASSWORD', get_val('CWA_PASSWORD')) }}
-                        </div>
-                    </div>
-                </div>
-
                 <!-- ─── BookFusion ─── -->
                 <div class="tab-panel" id="panel-bookfusion" role="tabpanel" aria-labelledby="tab-bookfusion" aria-hidden="true" hidden>
                     <div class="panel-header">
@@ -666,55 +627,6 @@
                                 images for ebook-only books without other cover sources.
                             </div>
 
-                        </div>
-                    </div>
-                </div>
-
-                <!-- ─── Telegram ─── -->
-                <div class="tab-panel" id="panel-telegram" role="tabpanel" aria-labelledby="tab-telegram" aria-hidden="true" hidden>
-                    <div class="panel-header">
-                        <h2>Telegram</h2>
-                        <p>Send log notifications to a Telegram chat.</p>
-                    </div>
-
-                    {% set telegram_configured = get_val('TELEGRAM_BOT_TOKEN') != '' %}
-                    {% set telegram_enabled = get_bool('TELEGRAM_ENABLED') or (telegram_configured and get_val('TELEGRAM_ENABLED') == '') %}
-                    <div class="sub-section">
-                        <div class="sub-section-header">
-                            <h3><span class="accent-dot accent-dot-telegram"></span> Telegram</h3>
-                            <div class="toggle-switch-wrapper">
-                                <button type="button" class="btn btn-sm" onclick="testConnection('telegram', this)">Test</button>
-                                <span class="toggle-label">Enable</span>
-                                <label class="toggle-switch">
-                                    <input type="checkbox" id="toggle_telegram" name="TELEGRAM_ENABLED"
-                                        onchange="toggleSection('telegram_body', this.checked)" {% if telegram_enabled %}checked{% endif %}>
-                                    <span class="slider"></span>
-                                </label>
-                            </div>
-                        </div>
-                        <div id="telegram_body" class="sub-section-body {% if not telegram_enabled %}collapsed{% endif %}">
-                            <div class="form-group full-width">
-                                <label>Bot Token</label>
-                                <input type="password" name="TELEGRAM_BOT_TOKEN" placeholder="{{ '(unchanged)' if get_val('TELEGRAM_BOT_TOKEN') else '' }}">
-                            </div>
-                            <div class="form-group">
-                                <label>Chat ID</label>
-                                <input type="text" name="TELEGRAM_CHAT_ID" value="{{ get_val('TELEGRAM_CHAT_ID') }}">
-                            </div>
-                            <div class="form-group">
-                                <label>Min Log Level</label>
-                                <select name="TELEGRAM_LOG_LEVEL">
-                                    {% for level in ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'] %}
-                                    <option value="{{ level }}" {% if get_val('TELEGRAM_LOG_LEVEL', 'ERROR')==level %}selected{% endif %}>{{ level }}</option>
-                                    {% endfor %}
-                                </select>
-                            </div>
-                            <div class="help-text full-width settings-help-block">
-                                Telegram sends log notifications only at or above the selected minimum level, which defaults to <code>ERROR</code>.
-                                Create a bot with <code>@BotFather</code>, then open a chat with that bot and send <code>/start</code> before testing here.
-                                To get your chat ID, open <code>https://api.telegram.org/bot&lt;YOUR_BOT_TOKEN&gt;/getUpdates</code> in a browser after messaging the bot, then copy the <code>chat.id</code> value from the response.
-                                The Test button sends a real test message to the configured chat, so it verifies both the bot token and chat ID.
-                            </div>
                         </div>
                     </div>
                 </div>
@@ -931,86 +843,40 @@
                     <!-- Transcription -->
                     <div class="sub-section">
                         <div class="sub-section-header">
-                            <h3>Transcription Engine</h3>
+                            <h3>Transcription</h3>
                         </div>
                         <div class="sub-section-body">
-                            <div class="form-group">
-                                <label>Transcription Provider</label>
-                                <select name="TRANSCRIPTION_PROVIDER">
-                                    <option value="local" {% if get_val('TRANSCRIPTION_PROVIDER')=='local' %}selected{% endif %}>
-                                        Local Whisper
-                                    </option>
-                                    <option value="deepgram" {% if get_val('TRANSCRIPTION_PROVIDER')=='deepgram' %}selected{% endif %}>
-                                        Deepgram (Cloud)
-                                    </option>
-                                    <option value="whispercpp" {% if get_val('TRANSCRIPTION_PROVIDER')=='whispercpp' %}selected{% endif %}>
-                                        Whisper.cpp (Server)
-                                    </option>
-                                </select>
-                                <div class="help-text">
-                                    Local = faster-whisper. Deepgram = cloud. Whisper.cpp = external HTTP server.
-                                </div>
+                            <div class="help-text full-width settings-help-block">
+                                PageKeeper listens to your audiobooks with Whisper on this server to match them to the ebook text. The model may download the first time it runs.
                             </div>
 
-                            <!-- Whisper.cpp -->
-                            <div id="group_whispercpp" class="dynamic-group full-width">
-                                <div class="form-group full-width">
-                                    <label>Whisper.cpp Server URL</label>
-                                    <input type="text" name="WHISPER_CPP_URL" value="{{ get_val('WHISPER_CPP_URL', '') }}"
-                                        placeholder="http://192.168.178.132:11080/audio/transcriptions">
-                                    <div class="help-text">Example: http://HOST:11080/audio/transcriptions</div>
-                                </div>
+                            <div class="form-group full-width">
+                                <div><button type="button" class="btn" onclick="testTranscription(this)">Test with audio sample</button></div>
+                                <p id="transcription_test_result" role="status"></p>
                             </div>
-
-                            <!-- Deepgram -->
-                            <div id="group_deepgram" class="dynamic-group full-width">
+                            <details class="full-width">
+                                <summary>Advanced transcription settings</summary>
                                 <div class="form-group">
-                                    <label>Deepgram API Key</label>
-                                    <input type="password" name="DEEPGRAM_API_KEY"
-                                        placeholder="{{ '(unchanged)' if get_val('DEEPGRAM_API_KEY') else 'dg_...' }}">
-                                    <div class="help-text">Get your key at <a href="https://console.deepgram.com"
-                                            target="_blank" rel="noopener noreferrer">console.deepgram.com</a></div>
-                                </div>
-                                <div class="form-group">
-                                    <label for="deepgram_model">Deepgram Model</label>
-                                    <select name="DEEPGRAM_MODEL" id="deepgram_model">
-                                        <option value="nova-2" {% if get_val('DEEPGRAM_MODEL')=='nova-2' %}selected{% endif %}>Nova-2 (Best accuracy)</option>
-                                        <option value="nova-3" {% if get_val('DEEPGRAM_MODEL')=='nova-3' %}selected{% endif %}>Nova-3 (Latest)</option>
-                                        <option value="base" {% if get_val('DEEPGRAM_MODEL')=='base' %}selected{% endif %}>Base (Fastest)</option>
-                                        <option value="enhanced" {% if get_val('DEEPGRAM_MODEL')=='enhanced' %}selected{% endif %}>Enhanced</option>
-                                    </select>
-                                    <div class="help-text">Nova-2 recommended. See <a
-                                            href="https://developers.deepgram.com/docs/models" target="_blank"
-                                            rel="noopener noreferrer">Deepgram Models</a></div>
-                                </div>
-                            </div>
-
-                            <!-- Whisper Model (shared) -->
-                            <div id="group_whisper_model" class="dynamic-group full-width">
-                                <div class="form-group">
-                                    <label>Whisper Model</label>
-                                    <select name="WHISPER_MODEL">
+                                    <label for="whisper_model">Whisper model</label>
+                                    <select id="whisper_model" name="WHISPER_MODEL">
                                         {% for model in ['tiny', 'base', 'small', 'medium', 'large-v2', 'large-v3'] %}
                                         <option value="{{ model }}" {% if get_val('WHISPER_MODEL')==model %}selected{% endif %}>{{ model }}</option>
                                         {% endfor %}
                                     </select>
-                                    <div class="help-text">Model size for Local Whisper and Whisper.cpp Server. Larger = better accuracy but slower.</div>
+                                    <div class="help-text">Larger models are more accurate but slower.</div>
                                 </div>
-                            </div>
-
-                            <!-- Local Whisper -->
-                            <div id="group_local" class="dynamic-group full-width">
                                 <div class="form-group">
-                                    <label>Whisper Device</label>
-                                    <select name="WHISPER_DEVICE">
+                                    <label for="whisper_device">Whisper device</label>
+                                    <select id="whisper_device" name="WHISPER_DEVICE">
+                                        <option value="auto" {% if get_val('WHISPER_DEVICE', 'auto')=='auto' %}selected{% endif %}>Auto</option>
                                         <option value="cpu" {% if get_val('WHISPER_DEVICE')=='cpu' %}selected{% endif %}>CPU</option>
                                         <option value="cuda" {% if get_val('WHISPER_DEVICE')=='cuda' %}selected{% endif %}>GPU (NVIDIA)</option>
                                     </select>
-                                    <div class="help-text">Use CUDA for NVIDIA GPU. Default is CPU.</div>
+                                    <div class="help-text">Auto uses CUDA when available.</div>
                                 </div>
                                 <div class="form-group">
-                                    <label>Whisper Compute Type</label>
-                                    <select name="WHISPER_COMPUTE_TYPE">
+                                    <label for="whisper_compute">Whisper compute type</label>
+                                    <select id="whisper_compute" name="WHISPER_COMPUTE_TYPE">
                                         <option value="auto" {% if get_val('WHISPER_COMPUTE_TYPE')=='auto' %}selected{% endif %}>Auto (int8 CPU / float16 GPU)</option>
                                         <option value="int8" {% if get_val('WHISPER_COMPUTE_TYPE')=='int8' %}selected{% endif %}>int8 (Fast, CPU-optimized)</option>
                                         <option value="float16" {% if get_val('WHISPER_COMPUTE_TYPE')=='float16' %}selected{% endif %}>float16 (Fast, GPU-optimized)</option>
@@ -1018,7 +884,7 @@
                                     </select>
                                     <div class="help-text">Use int8 for CPU, float16 for GPU.</div>
                                 </div>
-                            </div>
+                            </details>
                         </div>
                     </div>
                 </div>

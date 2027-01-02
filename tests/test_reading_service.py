@@ -204,7 +204,11 @@ class TestReadingServiceSetProgress:
 
         svc = ReadingService(db)
         svc.status_machine = Mock()
-        svc.status_machine.transition.return_value = {"success": True, "status": "active", "previous_status": "not_started"}
+        svc.status_machine.transition.return_value = {
+            "success": True,
+            "status": "active",
+            "previous_status": "not_started",
+        }
 
         result = svc.set_progress(1, 0.5, container)
 
@@ -251,6 +255,20 @@ class TestReadingServiceMarkComplete:
         svc.status_machine.transition.assert_called_once_with(book, "completed", "completion_sync", container=container)
         db.add_reading_journal.assert_not_called()
         db.update_book_reading_fields.assert_not_called()
+
+    def test_mark_complete_delete_goes_through_job_guard(self):
+        book = _make_mock_book(id=1, status="completed")
+        db = Mock()
+        db.get_book_by_ref.return_value = book
+        container = Mock()
+        container.sync_clients.return_value = {}
+
+        with patch("src.services.reading_service.cleanup_mapping_resources"):
+            result = ReadingService(db).mark_complete_with_sync(1, container, perform_delete=True)
+
+        assert result["success"] is True
+        container.sync_manager().background_job_service.stop_job.assert_called_once_with(1, deleting=True)
+        db.delete_book.assert_not_called()
 
     def test_mark_complete_keeps_external_state_sync(self):
         book = _make_mock_book(id=1, status="active")

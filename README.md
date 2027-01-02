@@ -86,6 +86,16 @@ docker compose up -d
 
 4. Open the dashboard at `http://localhost:4477` and configure your integrations in **Settings**.
 
+### Re-aligning a book
+
+After a successful local Whisper alignment, PageKeeper keeps a compressed transcript in `/data/audio_cache`. The newest transcripts share a 256 MiB limit. These files contain text from your audiobooks, so keep the data directory and backups private.
+
+**Re-align Book** downloads the audio again to check its contents. Unchanged parts can skip transcription when the Whisper model and timing settings still match. Select **Delete the saved transcript** to remove that copy. PageKeeper checks for Storyteller or embedded timing data before transcribing again. Deleting a book mapping also removes its saved transcript.
+
+### Dashboard access through a reverse proxy
+
+Settings changes, connection tests, and logs are available from a direct local or private network connection. If your reverse proxy authenticates dashboard administrators, set `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true` in the PageKeeper environment to enable these controls through it. Keep the PageKeeper listener private, preserve the dashboard host, and have the proxy set `X-Forwarded-Proto` for HTTPS requests.
+
 ### Securing API secrets at rest
 
 PageKeeper encrypts API keys, tokens, and passwords (e.g. `HARDCOVER_TOKEN`,
@@ -172,11 +182,7 @@ Available tags are listed on the [packages page](https://github.com/serabi/pagek
 
 The core app — sync, dashboard, reading tracker, database — runs on ARM64 (including Raspberry Pi 4/5) with no changes. Expect **~80–150 MB RAM** for normal use.
 
-The one caveat is **audio↔text alignment via local transcription**. PageKeeper bundles `faster-whisper` for speech-to-text, which depends on `ctranslate2` — a library that can be difficult to build on ARM. If you run into build failures on ARM, you have three alternatives:
-
-- **Storyteller native alignment** — If your audiobooks are in [Storyteller](https://storyteller-platform.gitlab.io/storyteller/), PageKeeper can read its pre-computed word-level timelines directly. No local transcription needed.
-- **Whisper.cpp server** — Run a [whisper.cpp](https://github.com/ggerganov/whisper.cpp) HTTP server on a more capable machine on your network, then point PageKeeper at it in Settings → Transcription Provider.
-- **Deepgram** — Use [Deepgram](https://deepgram.com/) as a cloud transcription provider (configured in Settings). This offloads the work to an API and avoids the ARM build issue entirely.
+The one caveat is **audio↔text alignment via local transcription**. PageKeeper bundles `faster-whisper` for speech-to-text, which depends on `ctranslate2` — a library that can be difficult to build on ARM. If you run into build failures on ARM, use **Storyteller native alignment** instead: if your audiobooks are in [Storyteller](https://storyteller-platform.gitlab.io/storyteller/), PageKeeper can read its pre-computed word-level timelines directly. No local transcription needed.
 
 If you do manage to get `faster-whisper` running on ARM, note that local Whisper transcription is memory-intensive: the `base` model needs **~1 GB RAM**, while `large-v3` can require **4–8 GB**.
 

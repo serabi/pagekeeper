@@ -213,12 +213,17 @@ class ReadingJournal(Base):
 
     __tablename__ = "reading_journals"
 
+    __table_args__ = (
+        sa.Index("uq_reading_journal_book_bookfusion_highlight", "book_id", "bookfusion_highlight_id", unique=True),
+    )
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     abs_id = Column(String(255), nullable=False)
     book_id = Column(Integer, ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True)
     event = Column(String(20), nullable=False)  # started|progress|finished|note|paused|resumed|dnf
     entry = Column(Text, nullable=True)  # freeform text note
     percentage = Column(Float, nullable=True)  # progress at time of entry
+    bookfusion_highlight_id = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     book = relationship("Book", back_populates="reading_journals", foreign_keys=[book_id])
@@ -476,6 +481,7 @@ class Job(Base):
     retry_count = Column(Integer, default=0)
     last_error = Column(Text)
     progress = Column(Float, default=0.0)
+    phase = Column(String(255))
 
     # Relationship
     book = relationship("Book", back_populates="jobs", foreign_keys=[book_id])
@@ -488,7 +494,9 @@ class Job(Base):
         last_error: str = None,
         progress: float = 0.0,
         book_id: int = None,
+        phase: str = None,
     ):
+        self.phase = phase
         self.abs_id = abs_id or ""
         self.book_id = book_id
         self.last_attempt = last_attempt
@@ -580,6 +588,8 @@ class DetectedBook(Base):
     device = Column(String(128), nullable=True)
     ebook_filename = Column(String(500), nullable=True)
     media_format = Column(String(20), default="ebook", nullable=False)
+    # Book created by automatic linking; 0 once that book is deleted, so it is never linked again on its own.
+    auto_linked_book_id = Column(Integer, nullable=True)
 
     def __init__(
         self,
@@ -934,6 +944,7 @@ class DatabaseManager:
 
         @event.listens_for(self.engine, "connect")
         def set_sqlite_pragma(dbapi_connection, connection_record):
+            dbapi_connection.create_function("unicode_lower", 1, lambda value: value.lower() if value is not None else None, deterministic=True)
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")

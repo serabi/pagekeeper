@@ -4,9 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <title>{{ title_prefix }}{{ book.title }} - PageKeeper</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="icon" type="image/png" href="/static/icon.png">
-    <link rel="apple-touch-icon" href="/static/icon.png">
+    {% include 'partials/app_head.html' %}
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -136,11 +134,18 @@
                         {% else %}
                           {% set state = 'empty' %}
                         {% endif %}
-                        <button class="r-star-btn r-star-{{ state }}" data-index="{{ i }}" type="button" title="{{ i }}/5">&#9733;</button>
+                        <span aria-hidden="true" class="r-star-btn r-star-{{ state }}" data-index="{{ i }}">&#9733;</span>
                         {% endfor %}
-                        <span class="r-rating-label" id="rating-label">{% if book.rating %}{{ book.rating }}/5{% else %}Rate{% endif %}</span>
+                        <label class="r-rating-label" for="rating-choice">Rating</label>
+                        <select id="rating-choice" class="r-sort-select">
+                            <option value="" {% if not rating %}selected{% endif %}>Unrated</option>
+                            {% for step in range(1, 11) %}
+                            {% set value = step / 2 %}
+                            <option value="{{ value }}" {% if rating == value %}selected{% endif %}>{{ '%g'|format(value) }} / 5</option>
+                            {% endfor %}
+                        </select>
                     </div>
-                    <div class="r-rating-sync" id="rating-sync-status" {% if not hardcover_rating_sync_available %}hidden{% endif %}></div>
+                    <div class="r-rating-sync" id="rating-sync-status" role="status" {% if not hardcover_rating_sync_available %}hidden{% endif %}></div>
 
                     {# Action buttons #}
                     <div class="r-hero-actions">
@@ -496,6 +501,7 @@
                             <button type="button" class="btn btn-secondary btn-sm r-journal-cancel hidden" id="journal-cancel">Cancel</button>
                             <button type="submit" class="btn btn-primary btn-sm r-journal-submit" id="journal-submit">Add Note</button>
                         </div>
+                    <p id="journal-save-status" role="status"></p>
                     </form>
                 </div>
 
@@ -657,7 +663,7 @@
                 {% if book.status not in ('pending', 'processing') %}
                 <div class="r-align-actions">
                     <button class="btn btn-warning btn-sm" type="button"
-                            onclick="showRdConfirm('Re-align', 'This will delete existing alignment data and re-process the book. This may take several minutes depending on your transcription method.', 'realign')">
+                            onclick="showRdConfirm('Re-align', 'This replaces the current alignment. {% if has_saved_transcript %}Keeping the transcript lets PageKeeper skip transcription if the audio is unchanged.{% else %}It may take several minutes.{% endif %}', 'realign')">
                         Re-align Book
                     </button>
                 </div>
@@ -755,6 +761,11 @@
             <div class="confirm-modal-icon confirm-icon-warning">&#9888;</div>
             <h3 class="confirm-modal-title" id="rd-confirm-title"></h3>
             <p class="confirm-modal-message" id="rd-confirm-msg"></p>
+            {% if has_saved_transcript %}
+            <p class="confirm-modal-message" id="rd-fresh-option" hidden>
+                <label><input type="checkbox" id="rd-fresh-transcript"> Delete the saved transcript</label>
+            </p>
+            {% endif %}
             <div class="confirm-modal-actions">
                 <button class="btn btn-secondary" onclick="closeRdConfirm()">Cancel</button>
                 <button class="btn btn-danger" id="rd-confirm-btn" onclick="rdConfirmExec()">Confirm</button>
@@ -1148,6 +1159,11 @@
 
         function showRdConfirm(title, msg, action) {
             _rdPendingAction = action;
+            var option = document.getElementById('rd-fresh-option');
+            if (option) {
+                option.hidden = action !== 'realign';
+                document.getElementById('rd-fresh-transcript').checked = false;
+            }
             document.getElementById('rd-confirm-title').textContent = title;
             document.getElementById('rd-confirm-msg').textContent = msg;
             document.getElementById('rd-confirm-btn').textContent = title;
@@ -1188,7 +1204,9 @@
                 document.body.appendChild(form);
                 form.submit();
             } else if (action === 'realign') {
-                fetch('/api/realign/' + encodeURIComponent(_rdAbsId), { method: 'POST', headers: {'Content-Type': 'application/json'} })
+                var fresh = document.getElementById('rd-fresh-transcript');
+                var query = fresh && fresh.checked ? '?fresh=1' : '';
+                fetch('/api/realign/' + encodeURIComponent(_rdAbsId) + query, { method: 'POST', headers: {'Content-Type': 'application/json'} })
                 .then(function(r) {
                     if (!r.ok) throw new Error('Request failed');
                     return r.json();

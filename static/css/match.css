@@ -57,6 +57,17 @@
   margin-top: 4px;
 }
 
+.match-companion-solo {
+  align-items: center;
+  border-top: 1px dashed var(--color-border);
+  color: var(--color-text-muted, var(--color-muted, inherit));
+  display: flex;
+  font-size: 0.9rem;
+  gap: 12px;
+  justify-content: space-between;
+  padding-top: 12px;
+}
+
 /* Override container width for match pages */
 .container {
   max-width: 1600px;
@@ -340,26 +351,6 @@ input[type="radio"] {
   font-size: 13px;
   color: var(--color-text-muted);
   margin: -12px 0 0 44px;
-}
-
-/* Scrollable content */
-.scrollable-content {
-  max-height: 600px;
-  overflow-y: auto;
-  padding-right: 8px;
-}
-
-.scrollable-content::-webkit-scrollbar {
-  width: 6px;
-}
-
-.scrollable-content::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.scrollable-content::-webkit-scrollbar-thumb {
-  background: var(--color-primary-border);
-  border-radius: 3px;
 }
 
 /* Batch Match */
@@ -1049,10 +1040,6 @@ button.batch-select-card {
   .resource-grid {
     grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
     gap: 16px;
-  }
-
-  .mt-16 {
-    margin-top: 16px !important;
   }
 
   .batch-selection-workspace,

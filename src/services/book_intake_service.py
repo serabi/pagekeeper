@@ -103,22 +103,25 @@ class BookIntakeService:
         ebook_display_name="",
         storyteller_uuid=None,
         storyteller_title="",
+        kosync_doc_id=None,
     ) -> IntakeResult:
-        if not ebook_filename and not storyteller_uuid:
+        if not ebook_filename and not storyteller_uuid and not kosync_doc_id:
             return IntakeResult(error="An ebook or Storyteller selection is required", status_code=400)
 
-        kosync_doc_id = None
         if ebook_filename:
             bl_book, bl_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
             if ebook_source_id and not bl_book:
                 return IntakeResult(error="Selected Grimmory book was not found", status_code=404)
-            kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_book, bl_client)
+            ebook_filename = (bl_book or {}).get("fileName") or ebook_filename
+            kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_book, bl_client, ebook_source_id)
             if not kosync_doc_id:
                 return IntakeResult(error="Could not compute KOSync ID for ebook", status_code=404)
             title = ebook_display_name or (bl_book.get("title") if bl_book else None) or Path(ebook_filename).stem
-        else:
+        elif storyteller_uuid:
             title = storyteller_title or ebook_display_name or "Storyteller Book"
             ebook_filename = None
+        else:
+            title = ebook_display_name or "Ebook"
 
         book = Book(
             abs_id=None,
@@ -129,8 +132,13 @@ class BookIntakeService:
             sync_mode="ebook_only",
             storyteller_uuid=storyteller_uuid,
         )
-        self.database_service.save_book(book, is_new=True)
-        ensure_kosync_document(book, self.database_service)
+        if kosync_doc_id:
+            try:
+                book = self.database_service.save_book_with_kosync_ownership(book)
+            except (IntegrityError, KoSyncOwnershipConflict):
+                return IntakeResult(error="That ebook was linked by another request", status_code=409)
+        else:
+            self.database_service.save_book(book, is_new=True)
         self._record_grimmory_source(kosync_doc_id, ebook_source_id)
         if kosync_doc_id:
             self.database_service.resolve_suggestion(kosync_doc_id, source="kosync")
@@ -153,7 +161,8 @@ class BookIntakeService:
         bl_book, bl_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
         if ebook_source_id and not bl_book:
             return IntakeResult(error="Selected Grimmory book was not found", status_code=404)
-        kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_book, bl_client)
+        ebook_filename = (bl_book or {}).get("fileName") or ebook_filename
+        kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_book, bl_client, ebook_source_id)
         if not kosync_doc_id:
             return IntakeResult(error="Could not compute KOSync ID for ebook", status_code=404)
 
@@ -177,27 +186,13 @@ class BookIntakeService:
         if not book:
             return IntakeResult(error="Book not found", status_code=404)
 
-        new_book = Book(
-            abs_id=abs_id,
-            title=title,
-            ebook_filename=book.ebook_filename,
-            kosync_doc_id=book.kosync_doc_id,
-            status=book.status or "not_started",
-            duration=duration,
-            sync_mode="audiobook",
-            author=author,
-            subtitle=subtitle,
-            **self._copy_book_merge_metadata(
-                book,
-                {
-                    "storyteller_uuid": book.storyteller_uuid,
-                    "original_ebook_filename": book.original_ebook_filename,
-                },
-            ),
-        )
-        self.database_service.save_book(new_book)
-        ensure_kosync_document(new_book, self.database_service)
-        self._migrate_source_identity(book.abs_id or source_book_id, abs_id)
+        overrides = {"duration": duration, "sync_mode": "audiobook"}
+        overrides.update({key: value for key, value in {
+            "title": title, "author": author, "subtitle": subtitle,
+        }.items() if value is not None})
+        new_book = self.database_service.attach_audiobook_to_book(book.id, book.abs_id, abs_id, overrides)
+        if new_book is None:
+            return IntakeResult(error="The source book changed. Reload it and try again.", status_code=409)
         self.abs_service.add_to_collection(abs_id, self.collection_name)
         self.attempt_hardcover_automatch(self.container, new_book)
         self.database_service.resolve_suggestion(abs_id)
@@ -231,14 +226,14 @@ class BookIntakeService:
 
         processing_token = None
         if detected_source and detected_source_id:
-            processing_token = self.database_service.claim_detected_book(
-                detected_source_id, source=detected_source
-            )
+            processing_token = self.database_service.claim_detected_book(detected_source_id, source=detected_source)
             if not processing_token:
                 detected = self.database_service.get_detected_book(detected_source_id, source=detected_source)
                 if getattr(detected, "status", None) == "resolved" and self._mapping_matches(prepared):
                     return IntakeResult(book=prepared.current_book)
-                return IntakeResult(error="This pairing is already being processed or is no longer active", status_code=409)
+                return IntakeResult(
+                    error="This pairing is already being processed or is no longer active", status_code=409
+                )
 
         confirmed_merge_id = None
         try:
@@ -281,7 +276,6 @@ class BookIntakeService:
                 storyteller_submit=storyteller_submit,
                 author=author,
                 subtitle=subtitle,
-                resolve_detected=not processing_token,
                 renew_claim=renew_claim,
                 complete_claim=complete_claim,
             )
@@ -359,7 +353,9 @@ class BookIntakeService:
             audio_info = audio_group.find_audiobook_by_source_id(audio_source_id)
             if not audio_info:
                 restore_claim()
-                return IntakeResult(error="The selected Grimmory audiobook changed. Review the match again.", status_code=409)
+                return IntakeResult(
+                    error="The selected Grimmory audiobook changed. Review the match again.", status_code=409
+                )
 
             prepared = self._prepare_mapping(
                 None,
@@ -434,7 +430,9 @@ class BookIntakeService:
     def _grimmory_audio_target(self, audio_source_id, ebook_book, kosync_doc_id):
         audio_book = self.database_service.get_book_by_grimmory_audio_source_id(audio_source_id)
         if audio_book and ebook_book and audio_book.id != ebook_book.id:
-            return None, IntakeResult(error="The audiobook and ebook already belong to different books", status_code=409)
+            return None, IntakeResult(
+                error="The audiobook and ebook already belong to different books", status_code=409
+            )
 
         target = audio_book or ebook_book
         if target and getattr(target, "grimmory_audio_source_id", None) not in (None, audio_source_id):
@@ -462,7 +460,8 @@ class BookIntakeService:
         bl_match, bl_match_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
         if ebook_source_id and not bl_match:
             return IntakeResult(error="Selected Grimmory book was not found", status_code=404)
-        kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_match, bl_match_client)
+        ebook_filename = (bl_match or {}).get("fileName") or ebook_filename
+        kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_match, bl_match_client, ebook_source_id)
         if not kosync_doc_id:
             logger.warning("Cannot compute KOSync ID for '%s'", sanitize_log_data(ebook_filename))
             return IntakeResult(error="Could not compute KOSync ID for ebook", status_code=404)
@@ -473,7 +472,11 @@ class BookIntakeService:
         existing_book = self.database_service.get_book_by_kosync_id(kosync_doc_id)
         if not isinstance(getattr(existing_book, "id", None), int):
             existing_book = None
-        merge_book = existing_book if existing_book and getattr(existing_book, "id", None) != getattr(current_book, "id", None) else None
+        merge_book = (
+            existing_book
+            if existing_book and getattr(existing_book, "id", None) != getattr(current_book, "id", None)
+            else None
+        )
         return _PreparedMapping(
             abs_id=abs_id,
             ebook_filename=ebook_filename,
@@ -514,7 +517,6 @@ class BookIntakeService:
         storyteller_submit,
         author,
         subtitle,
-        resolve_detected,
         renew_claim,
         complete_claim,
     ):
@@ -614,7 +616,6 @@ class BookIntakeService:
                 prepared.kosync_doc_id,
                 prepared.ebook_filename,
                 prepared.ebook_source_id,
-                resolve_detected=resolve_detected,
             )
         except Exception as exc:
             logger.warning("Pairing committed but local follow-up failed: %s", exc)
@@ -706,14 +707,6 @@ class BookIntakeService:
         except Exception as e:
             logger.debug("Failed to mark Storyteller submission as failed: %s", e)
 
-    def _migrate_source_identity(self, source_id, target_abs_id):
-        try:
-            self.database_service.migrate_book_data(source_id, target_abs_id)
-            logger.info("Successfully merged %s into %s", source_id, target_abs_id)
-        except Exception as e:
-            logger.error("Failed to merge book data: %s", e)
-            raise
-
     def _add_to_grimmory_shelf(self, bl_client, ebook_filename):
         if not bl_client:
             return
@@ -728,22 +721,18 @@ class BookIntakeService:
         kosync_doc_id,
         ebook_filename,
         ebook_source_id=None,
-        *,
-        resolve_detected=True,
     ):
         self.database_service.resolve_suggestion(abs_id)
         self.database_service.resolve_suggestion(kosync_doc_id)
-        if resolve_detected:
-            self.database_service.resolve_detected_book(abs_id, source="abs")
-            if kosync_doc_id:
-                self.database_service.resolve_detected_book(kosync_doc_id, source="kosync")
-            self._resolve_grimmory_detection(ebook_filename, ebook_source_id)
+        self.database_service.resolve_detected_book(abs_id, source="abs")
+        if kosync_doc_id:
+            self.database_service.resolve_detected_book(kosync_doc_id, source="kosync")
+        self._resolve_grimmory_detection(ebook_filename, ebook_source_id)
         try:
             device_doc = self.database_service.get_kosync_doc_by_filename(ebook_filename)
             if device_doc and device_doc.document_hash != kosync_doc_id:
                 self.database_service.resolve_suggestion(device_doc.document_hash)
-                if resolve_detected:
-                    self.database_service.resolve_detected_book(device_doc.document_hash, source="kosync")
+                self.database_service.resolve_detected_book(device_doc.document_hash, source="kosync")
         except Exception as e:
             logger.warning("Failed to check/resolve device hash: %s", e)
 
@@ -752,11 +741,13 @@ class BookIntakeService:
             return self.find_in_grimmory(ebook_filename, ebook_source_id)
         return self.find_in_grimmory(ebook_filename)
 
-    def _get_kosync_id_for_mapping(self, ebook_filename, grimmory_book, grimmory_client):
+    def _get_kosync_id_for_mapping(self, ebook_filename, grimmory_book, grimmory_client, ebook_source_id):
         book_id = grimmory_book.get("id") if grimmory_book else None
         kwargs = {"bl_client": grimmory_client}
-        if grimmory_book and grimmory_book.get("isPrimary") is False:
-            kwargs["grimmory_file_id"] = grimmory_book.get("bookFileId")
+        if grimmory_book and (ebook_source_id or grimmory_book.get("isPrimary") is False):
+            file_id = grimmory_book.get("bookFileId")
+            if file_id is not None:
+                kwargs["grimmory_file_id"] = file_id
         return self.get_kosync_id_for_ebook(ebook_filename, book_id, **kwargs)
 
     def _record_grimmory_source(self, kosync_doc_id, ebook_source_id):
@@ -774,10 +765,19 @@ class BookIntakeService:
         if not ebook_source_id or ":" not in str(ebook_source_id):
             self.database_service.resolve_suggestion(ebook_filename, source="grimmory")
             return
-        instance_id = str(ebook_source_id).split(":", 1)[0]
-        detected_source_id = f"{instance_id}:{ebook_filename}"
-        self.database_service.resolve_suggestion(detected_source_id, source="grimmory")
-        self.database_service.resolve_detected_book(detected_source_id, source="grimmory")
+        source_id = str(ebook_source_id)
+        self.database_service.resolve_suggestion(source_id, source="grimmory")
+        self.database_service.resolve_detected_book(source_id, source="grimmory")
+
+        instance_id = source_id.split(":", 1)[0]
+        legacy_id = f"{instance_id}:{ebook_filename}"
+        if legacy_id != source_id:
+            legacy_book, _ = self.find_in_grimmory(ebook_filename, legacy_id)
+            if legacy_book and (not legacy_book.get("bookFileId") or source_id.endswith(
+                f":{legacy_book.get('id')}:{legacy_book['bookFileId']}"
+            )):
+                self.database_service.resolve_suggestion(legacy_id, source="grimmory")
+                self.database_service.resolve_detected_book(legacy_id, source="grimmory")
 
     @staticmethod
     def _copy_book_merge_metadata(existing_book, overrides=None):

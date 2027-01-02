@@ -437,10 +437,8 @@ class ABSClient:
         try:
             r = self.session.get(url, timeout=self.timeout)
             if r.status_code == 200:
-                data = r.json()
-                items = data if isinstance(data, list) else data.get("libraryItemsInProgress", [])
-                mapped_items = {item.get("libraryItemId"): item for item in items if item.get("libraryItemId")}
-                return mapped_items
+                items = r.json()["mediaProgress"]
+                return {item.get("libraryItemId"): item for item in items if item.get("libraryItemId")}
             elif r.status_code == 404:
                 # Fallback to /api/me (normal for older ABS versions)
                 url_fallback = f"{self.base_url}/api/me"
@@ -463,54 +461,6 @@ class ABSClient:
         except Exception as e:
             logger.error(f"Error fetching all ABS progress: {e}")
             return {}
-
-    def get_in_progress(self, min_progress=0.01):
-        """Fetch in-progress items, optimized to avoid redundant detail fetches if possible."""
-        self._update_session_headers()
-        url = f"{self.base_url}/api/me/progress"
-        try:
-            r = self.session.get(url, timeout=self.timeout)
-            if r.status_code != 200:
-                return []
-            data = r.json()
-            items = data if isinstance(data, list) else data.get("libraryItemsInProgress", [])
-            active_items = []
-            for item in items:
-                # Filter for audiobooks only
-                if item.get("mediaType") and item.get("mediaType") != "audiobook":
-                    continue
-
-                duration = item.get("duration", 0)
-                current_time = item.get("currentTime", 0)
-                if duration == 0 or item.get("isFinished"):
-                    continue
-
-                pct = current_time / duration
-                if pct >= min_progress:
-                    lib_item_id = item.get("libraryItemId") or item.get("itemId")
-                    if not lib_item_id:
-                        continue
-
-                    # Return basic info without recursive detail fetch if possible
-                    # but if we need title/author we might still need it unless we have it in the list
-                    title = item.get("metadata", {}).get("title") or "Unknown"
-                    author = item.get("metadata", {}).get("authorName")
-
-                    active_items.append(
-                        {
-                            "id": lib_item_id,
-                            "title": title,
-                            "author": author,
-                            "progress": pct,
-                            "duration": duration,
-                            "source": "ABS",
-                            "currentTime": current_time,
-                        }
-                    )
-            return active_items
-        except Exception as e:
-            logger.error(f"Error fetching ABS in-progress: {e}")
-            return []
 
     def create_session(self, abs_id):
         """Create a new ABS session for the given abs_id (item id). Returns session_id or None."""
@@ -564,33 +514,26 @@ class ABSClient:
                 return False
 
             collections = r.json().get("collections", [])
-            target_collection = next((c for c in collections if c.get("name") == collection_name), None)
-
-            if not target_collection:
-                lib_url = f"{self.base_url}/api/libraries"
-                r_lib = self.session.get(lib_url, timeout=self.timeout)
-                if r_lib.status_code == 200:
-                    libraries = r_lib.json().get("libraries", [])
-                    if libraries:
-                        r_create = self.session.post(
-                            collections_url,
-                            json={"libraryId": libraries[0]["id"], "name": collection_name},
-                            timeout=self.timeout,
-                        )
-                        if r_create.status_code in [200, 201]:
-                            target_collection = r_create.json()
-
-            if not target_collection:
+            details = self.get_item_details(item_id)
+            library_id = details.get("libraryId") if details else None
+            if not library_id:
                 return False
 
-            add_url = f"{self.base_url}/api/collections/{target_collection['id']}/book"
-            r_add = self.session.post(add_url, json={"id": item_id}, timeout=self.timeout)
+            target_collection = next(
+                (c for c in collections if c.get("name") == collection_name and c.get("libraryId") == library_id), None
+            )
+            if target_collection:
+                add_url = f"{collections_url}/{target_collection['id']}/book"
+                r_add = self.session.post(add_url, json={"id": item_id}, timeout=self.timeout)
+            else:
+                # Audiobookshelf rejects empty collections, so create it with the book
+                r_add = self.session.post(
+                    collections_url,
+                    json={"libraryId": library_id, "name": collection_name, "books": [item_id]},
+                    timeout=self.timeout,
+                )
             if r_add.status_code in [200, 201, 204]:
-                try:
-                    details = self.get_item_details(item_id)
-                    title = details.get("media", {}).get("metadata", {}).get("title") if details else None
-                except Exception:
-                    title = None
+                title = details.get("media", {}).get("metadata", {}).get("title")
                 logger.info(f"Added '{sanitize_log_data(title or str(item_id))}' to ABS Collection: {collection_name}")
                 return True
             return False
@@ -612,7 +555,14 @@ class ABSClient:
                 return False
 
             collections = r.json().get("collections", [])
-            target_collection = next((c for c in collections if c.get("name") == collection_name), None)
+            target_collection = next(
+                (
+                    c
+                    for c in collections
+                    if c.get("name") == collection_name and any(b.get("id") == item_id for b in c.get("books", []))
+                ),
+                None,
+            )
 
             if not target_collection:
                 logger.warning(f"Collection '{collection_name}' not found, cannot remove item '{item_id}'")

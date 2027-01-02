@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 class HardcoverSyncClient(SyncClient):
     """Push-only SyncClient for Hardcover — receives progress, never sources it."""
 
+    accepts_unaligned_progress = True
+
     def __init__(
         self,
         hardcover_client: HardcoverClient,
@@ -189,7 +191,9 @@ class HardcoverSyncClient(SyncClient):
         edition_id = self.select_edition_id(book, hardcover_details)
 
         if is_audiobook and audio_seconds > 0:
-            return self._update_audiobook_progress(book, hardcover_details, ub, percentage, audio_seconds, edition_id)
+            return self._update_audiobook_progress(
+                book, hardcover_details, ub, percentage, audio_seconds, edition_id
+            )
 
         if is_audiobook:
             logger.info(
@@ -246,7 +250,6 @@ class HardcoverSyncClient(SyncClient):
                 current_percentage=percentage,
                 started_at=book.started_at,
                 finished_at=book.finished_at,
-                cached_read_id=hardcover_details.hardcover_user_book_read_id,
             )
 
             if not result or not result.get("success"):
@@ -278,6 +281,7 @@ class HardcoverSyncClient(SyncClient):
 
     def _update_audiobook_progress(self, book, hardcover_details, ub, percentage, audio_seconds, edition_id=None):
         """Update Hardcover progress using progress_seconds for audiobook editions."""
+        edition_id = edition_id or hardcover_details.hardcover_edition_id
         is_finished = percentage > PROGRESS_COMPLETE_THRESHOLD
         current_status = ub.get("status_id") or hardcover_details.hardcover_status_id or HC_WANT_TO_READ
 
@@ -290,13 +294,12 @@ class HardcoverSyncClient(SyncClient):
             result = self.hardcover_client.update_progress(
                 ub["id"],
                 0,
-                edition_id=edition_id or hardcover_details.hardcover_edition_id,
+                edition_id=edition_id,
                 is_finished=is_finished,
                 current_percentage=percentage,
                 audio_seconds=audio_seconds,
                 started_at=book.started_at,
                 finished_at=book.finished_at,
-                cached_read_id=hardcover_details.hardcover_user_book_read_id,
             )
 
             if not result or not result.get("success"):

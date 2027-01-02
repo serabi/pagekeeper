@@ -1,14 +1,27 @@
 """Repository for reading tracker: journals, goals, and reading fields."""
 
 import re
+from datetime import date, datetime
+
+from sqlalchemy import case, delete, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .base_repository import BaseRepository
-from .models import Book, BookfusionHighlight, ReadingGoal, ReadingJournal
+from .models import Book, ReadingGoal, ReadingJournal, State
 
 VALID_JOURNAL_EVENTS = {"started", "progress", "finished", "paused", "dnf", "resumed", "note", "highlight"}
-BOOKFUSION_IMPORT_PREFIX = "\U0001f4d6 "
 BOOKFUSION_ENTRY_SPLIT = "\n\u2014 "
 BOOKFUSION_CHAPTER_PREFIX = re.compile(r"^#{1,6}\s*")
+
+
+def bookfusion_entry_key(entry):
+    text = (entry or "").removeprefix("\U0001f4d6").lstrip()
+    quote, _, chapter = text.rpartition(BOOKFUSION_ENTRY_SPLIT)
+    return (quote.strip(), normalize_bookfusion_chapter(chapter)) if quote else (text.strip(), "")
+
+
+def normalize_bookfusion_chapter(chapter):
+    return BOOKFUSION_CHAPTER_PREFIX.sub("", (chapter or "").strip()).strip("*").strip()
 
 
 class ReadingRepository(BaseRepository):
@@ -28,6 +41,23 @@ class ReadingRepository(BaseRepository):
             session.expunge(obj)
             return obj
 
+    def reset_book_reading_progress(self, book_id, zero_states=(), *, reprocess=False):
+        with self.get_session() as session:
+            cleared = session.execute(delete(State).where(State.book_id == book_id)).rowcount
+            session.add_all(zero_states)
+            session.execute(
+                update(Book).where(Book.id == book_id).values(
+                    started_at=None,
+                    finished_at=None,
+                    status="pending" if reprocess else case(
+                        (Book.status.in_(("pending", "processing")), Book.status),
+                        else_="not_started",
+                    ),
+                )
+            )
+
+            return cleared
+
     def update_book_reading_fields(self, book_id, **kwargs):
         """Update reading-specific fields on a book (started_at, finished_at, rating, read_count)."""
         allowed = {"started_at", "finished_at", "rating", "read_count"}
@@ -44,6 +74,33 @@ class ReadingRepository(BaseRepository):
                     setattr(book, key, value)
 
         return self._mutate_and_detach(Book, Book.id == book_id, mutate=_apply)
+
+    def update_book_reading_dates(self, book_id, **updates):
+        """Update book dates and the corresponding current timeline entries together."""
+        events = {"started_at": "started", "finished_at": "finished"}
+        with self.get_session() as session:
+            book = session.get(Book, book_id)
+            if book is None:
+                return None
+            started = updates.get("started_at", book.started_at)
+            finished = updates.get("finished_at", book.finished_at)
+            if started and finished and started > finished:
+                raise ValueError("started_at cannot be after finished_at")
+            for field, event in events.items():
+                if field not in updates:
+                    continue
+                value = updates[field]
+                setattr(book, field, value)
+                if value:
+                    timestamp = datetime.combine(date.fromisoformat(value), datetime.min.time())
+                    journal = session.query(ReadingJournal).filter_by(book_id=book_id, event=event).order_by(
+                        ReadingJournal.id.desc()
+                    ).first()
+                    if journal and journal.created_at.date() != timestamp.date():
+                        journal.created_at = timestamp
+            session.flush()
+            session.expunge(book)
+            return book
 
     def get_reading_journals(self, book_id):
         return self._get_all(
@@ -103,90 +160,49 @@ class ReadingRepository(BaseRepository):
             )
             return self._query_and_expunge(session, query, one=True)
 
-    def cleanup_bookfusion_import_notes(self, book_id=None):
-        """Strip the legacy emoji prefix and backfill timestamps when a cached highlight matches."""
-
-        def _normalize_entry(entry):
-            if not entry:
-                return ("", "")
-            text = entry
-            if text.startswith(BOOKFUSION_IMPORT_PREFIX):
-                text = text[len(BOOKFUSION_IMPORT_PREFIX) :]
-            elif text.startswith("\U0001f4d6"):
-                text = text[1:].lstrip()
-
-            quote, chapter = text, ""
-            if BOOKFUSION_ENTRY_SPLIT in text:
-                quote, chapter = text.split(BOOKFUSION_ENTRY_SPLIT, 1)
-            return (quote.strip(), chapter.strip())
-
-        def _normalize_highlight(quote, chapter):
-            return (
-                (quote or "").strip(),
-                BOOKFUSION_CHAPTER_PREFIX.sub("", (chapter or "").strip()),
-            )
-
+    def save_bookfusion_journal_highlight(self, book_id, abs_id, source_id, entry, created_at, *, adopt_legacy):
+        """Import one remote highlight or claim a matching legacy entry."""
         with self.get_session() as session:
-            journal_query = session.query(ReadingJournal).filter(
-                ReadingJournal.event.in_(("note", "highlight")),
-                ReadingJournal.entry.is_not(None),
-                (
-                    ReadingJournal.entry.startswith(BOOKFUSION_IMPORT_PREFIX)
-                    | ReadingJournal.entry.startswith("\U0001f4d6")
-                ),
+            insert = sqlite_insert(ReadingJournal).values(
+                book_id=book_id, abs_id=abs_id or "", event="highlight",
+                entry=entry, bookfusion_highlight_id=source_id,
             )
-            if book_id:
-                journal_query = journal_query.filter(ReadingJournal.book_id == book_id)
-            journals = journal_query.order_by(ReadingJournal.id.asc()).all()
-            if not journals:
-                return {"entries_cleaned": 0, "timestamps_backfilled": 0}
+            if created_at is not None:
+                insert = insert.values(created_at=created_at)
+            # Acquire the write lock through the idempotent insert before checking legacy rows.
+            journal_id = session.execute(insert.on_conflict_do_nothing(
+                index_elements=[ReadingJournal.book_id, ReadingJournal.bookfusion_highlight_id]
+            ).returning(ReadingJournal.id)).scalar_one_or_none()
+            if journal_id is None:
+                return False
 
-            highlight_query = session.query(BookfusionHighlight).filter(
-                BookfusionHighlight.matched_book_id.is_not(None)
-            )
-            if book_id:
-                highlight_query = highlight_query.filter(BookfusionHighlight.matched_book_id == book_id)
-            highlights = highlight_query.all()
-
-            highlight_map = {}
-            for hl in highlights:
-                key = (
-                    hl.matched_book_id,
-                    *_normalize_highlight(hl.quote_text or hl.content, hl.chapter_heading),
-                )
-                if not key[1]:
-                    continue
-                if hl.highlighted_at is not None:
-                    highlight_map.setdefault(key, []).append(hl.highlighted_at)
-
-            for dates in highlight_map.values():
-                dates.sort(reverse=True)
-
-            entries_cleaned = 0
-            timestamps_backfilled = 0
-            for journal in journals:
-                quote, chapter = _normalize_entry(journal.entry)
-                cleaned_entry = quote
-                if chapter:
-                    cleaned_entry += f"{BOOKFUSION_ENTRY_SPLIT}{chapter}"
-
-                if journal.entry != cleaned_entry:
-                    journal.entry = cleaned_entry
-                    entries_cleaned += 1
-
-                key = (journal.book_id, quote, chapter)
-                if quote and key in highlight_map and highlight_map[key]:
-                    highlighted_at = highlight_map[key].pop(0)
-                    if journal.event != "highlight":
-                        journal.event = "highlight"
-                    if highlighted_at and journal.created_at != highlighted_at:
-                        journal.created_at = highlighted_at
-                        timestamps_backfilled += 1
-
-            return {
-                "entries_cleaned": entries_cleaned,
-                "timestamps_backfilled": timestamps_backfilled,
-            }
+            if adopt_legacy:
+                key = bookfusion_entry_key(entry)
+                legacy = [
+                    journal for journal in session.query(ReadingJournal).filter(
+                        ReadingJournal.book_id == book_id,
+                        ReadingJournal.bookfusion_highlight_id.is_(None),
+                        ReadingJournal.event.in_(("highlight", "note")),
+                    )
+                    if (
+                        journal.event == "highlight" or (
+                            (journal.entry or "").startswith("\U0001f4d6")
+                            and created_at is not None
+                            and journal.created_at.replace(tzinfo=None) == created_at.replace(tzinfo=None)
+                        )
+                    ) and bookfusion_entry_key(journal.entry) == key
+                ]
+                if len(legacy) == 1:
+                    session.execute(delete(ReadingJournal).where(ReadingJournal.id == journal_id))
+                    journal = legacy[0]
+                    journal.event = "highlight"
+                    journal.bookfusion_highlight_id = source_id
+                    if (journal.entry or "").startswith("\U0001f4d6"):
+                        journal.entry = journal.entry[1:].lstrip()
+                    if created_at:
+                        journal.created_at = created_at
+                    return False
+            return True
 
     def delete_reading_journal(self, journal_id):
         return self._delete_one(ReadingJournal, ReadingJournal.id == journal_id)

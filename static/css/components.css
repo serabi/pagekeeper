@@ -18,6 +18,7 @@
   text-decoration: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
 }
 
@@ -28,7 +29,7 @@
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--color-success) 0%, #0F766E 100%);
+  background: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
   color: white;
   border: none;
 }
@@ -39,7 +40,7 @@
 }
 
 .btn-success {
-  background: linear-gradient(135deg, var(--color-success) 0%, #0F766E 100%);
+  background: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
   color: white;
   border: none;
 }
@@ -77,10 +78,6 @@
 }
 
 /* Size variants */
-.btn-xs {
-  padding: 4px 10px;
-  font-size: 0.8rem;
-}
 
 .btn-md {
   padding: 0.6rem 1.25rem;
@@ -106,16 +103,6 @@
   box-shadow: none;
 }
 
-.btn-ghost {
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--color-text);
-  border: none;
-}
-
-.btn-ghost:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-
 .btn-purple {
   background: #8B5CF6;
   color: #fff;
@@ -126,23 +113,13 @@
   background: #6D28D9;
 }
 
-.btn-warning-solid {
-  background: #F59E0B;
-  color: #fff;
-  border: none;
-}
-
-.btn-warning-solid:hover {
-  background: #D97706;
-}
-
-
 /* ═══════════════════════════════════════════
    FORMS
    ═══════════════════════════════════════════ */
 
 .search-box,
 input[type="text"],
+input[type="search"],
 input[type="url"],
 input[type="password"],
 input[type="number"],
@@ -159,6 +136,7 @@ textarea {
 
 .search-box:focus,
 input[type="text"]:focus,
+input[type="search"]:focus,
 input[type="url"]:focus,
 input[type="password"]:focus,
 input[type="number"]:focus,
@@ -252,12 +230,6 @@ select:focus {
   background: var(--color-surface);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-light);
-}
-
-.controls-divider {
-  width: 1px;
-  align-self: stretch;
-  background: var(--color-border);
 }
 
 /* ═══════════════════════════════════════════
@@ -404,7 +376,6 @@ select:focus {
 }
 
 /* Result cards (used in match/batch/forge) */
-.result-card,
 .resource-card {
   cursor: pointer;
   border: 2px solid var(--color-border-light);
@@ -415,20 +386,17 @@ select:focus {
   position: relative;
 }
 
-.result-card:hover,
 .resource-card:hover {
   border-color: var(--color-primary-border);
   transform: translateY(-4px);
   box-shadow: 0 8px 24px rgba(124, 58, 237, 0.2);
 }
 
-.result-card.selected,
 .resource-card.selected {
   border: 3px solid var(--color-primary-hover) !important;
   background: var(--color-primary-light);
 }
 
-.result-card.selected::after,
 .resource-card.selected::after {
   content: '\2713';
   position: absolute;
@@ -537,21 +505,7 @@ select:focus {
 
 .source-badge.abs { background: rgba(124, 58, 237, 0.2); color: #A78BFA; }
 .source-badge.grimmory { background: rgba(13, 148, 136, 0.2); color: #5EEAD4; }
-.source-badge.cwa { background: rgba(251, 146, 60, 0.2); color: var(--color-cwa); }
-.source-badge.localfile { background: rgba(192, 132, 252, 0.2); color: var(--color-localfile); }
 .source-badge.inlibrary { background: rgba(76, 175, 80, 0.15); color: #81c784; }
-
-/* Count badge */
-.queue-count,
-.count-badge {
-  background: var(--gradient-primary);
-  color: white;
-  padding: 4px 12px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 700;
-  box-shadow: 0 2px 8px var(--color-primary-glow);
-}
 
 /* ═══════════════════════════════════════════
    PROGRESS
@@ -670,12 +624,6 @@ select:focus {
   margin-bottom: 6px;
 }
 
-.storyteller-waiting-text {
-  font-size: 11px;
-  color: var(--color-warning, #e0a030);
-  margin-bottom: 6px;
-}
-
 /* Storyteller submission status */
 .storyteller-status-text {
   display: flex;
@@ -742,13 +690,6 @@ select:focus {
 }
 
 /* Service progress list */
-.service-progress {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1px;
-  margin-bottom: 6px;
-  overflow: hidden;
-}
 
 .service-item {
   display: flex;
@@ -779,13 +720,6 @@ select:focus {
   height: 14px;
   flex-shrink: 0;
   opacity: 0.85;
-}
-
-.service-icon-emoji {
-  font-size: 13px;
-  width: 14px;
-  flex-shrink: 0;
-  opacity: 0.7;
 }
 
 .service-name {
@@ -1008,6 +942,19 @@ select:focus {
   justify-content: center;
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
+}
+
+dialog.modal-backdrop {
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+}
+
+dialog.modal-backdrop:not([open]) {
+  display: none;
 }
 
 .modal-content {
@@ -1316,6 +1263,7 @@ select:focus {
 @media (max-width: 600px) {
   .search-box,
   input[type="text"],
+  input[type="search"],
   input[type="url"],
   input[type="password"],
   input[type="number"],
@@ -1334,11 +1282,6 @@ select:focus {
     flex-direction: column;
     align-items: stretch;
     gap: 12px;
-  }
-
-  .controls-divider {
-    width: auto;
-    height: 1px;
   }
 
   .empty-state {
