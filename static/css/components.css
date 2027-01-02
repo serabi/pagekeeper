@@ -23,31 +23,21 @@
 }
 
 .btn:hover {
-  background: rgba(124, 58, 237, 0.25);
-  border-color: rgba(124, 58, 237, 0.5);
+  background: var(--color-primary-light);
+  border-color: var(--color-primary-border);
   transform: translateY(-2px);
 }
 
-.btn-primary {
-  background: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
-  color: white;
-  border: none;
-}
-
-.btn-primary:hover {
-  background: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
-  box-shadow: 0 8px 24px rgba(13, 148, 136, 0.4);
-}
-
+.btn-primary,
 .btn-success {
-  background: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
-  color: white;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
   border: none;
 }
 
+.btn-primary:hover,
 .btn-success:hover {
-  background: linear-gradient(135deg, #0F766E 0%, #115E59 100%);
-  box-shadow: 0 8px 24px rgba(13, 148, 136, 0.4);
+  background: var(--color-primary-hover);
 }
 
 .btn-sm {
@@ -86,14 +76,14 @@
 
 /* Color variants */
 .btn-accent {
-  background: var(--gradient-primary);
-  color: #fff;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
   border: none;
   box-shadow: 0 2px 12px var(--color-primary-glow);
 }
 
 .btn-accent:hover:not(:disabled) {
-  box-shadow: 0 4px 20px rgba(124, 58, 237, 0.45);
+  box-shadow: 0 4px 20px var(--color-primary-glow);
   transform: translateY(-1px);
 }
 
@@ -143,7 +133,7 @@ input[type="number"]:focus,
 textarea:focus {
   outline: none;
   border-color: var(--color-primary-hover);
-  background: rgba(53, 47, 80, 0.8);
+  background: var(--color-bg-input);
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.1);
 }
 
@@ -164,7 +154,7 @@ textarea::placeholder {
 
 .modal-search-input:focus {
   outline: none;
-  border-color: rgba(124, 58, 237, 0.5);
+  border-color: var(--color-primary-border);
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.1);
 }
 
@@ -187,14 +177,14 @@ select option {
 }
 
 select:hover {
-  background: rgba(53, 47, 80, 0.8);
+  background: var(--color-bg-input);
   border-color: var(--color-primary-border);
 }
 
 select:focus {
   outline: none;
   border-color: var(--color-primary-hover);
-  background: rgba(53, 47, 80, 0.8);
+  background: var(--color-bg-input);
 }
 
 /* Input size variants */
@@ -271,7 +261,7 @@ select:focus {
   width: 28px;
   height: 28px;
   background: var(--color-primary-hover);
-  color: white;
+  color: var(--color-on-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -405,7 +395,7 @@ select:focus {
   width: 28px;
   height: 28px;
   background: var(--color-primary-hover);
-  color: white;
+  color: var(--color-on-primary);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -665,7 +655,7 @@ select:focus {
   padding: 6px 10px;
   margin-bottom: 6px;
   background: rgba(124, 58, 237, 0.12);
-  border: 1px solid rgba(124, 58, 237, 0.25);
+  border: 1px solid var(--color-primary-light);
   border-radius: var(--radius-sm);
   font-size: 11px;
   color: var(--color-primary-hover);
@@ -686,7 +676,7 @@ select:focus {
 }
 
 .activity-notification button:hover {
-  background: rgba(124, 58, 237, 0.25);
+  background: var(--color-primary-light);
 }
 
 /* Service progress list */
