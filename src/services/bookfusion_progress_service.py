@@ -8,18 +8,22 @@ from src.api.bookfusion_reader import ReaderError
 from src.db.models import State
 from src.services.status_machine import StatusMachine
 from src.services.write_tracker import record_write
-from src.utils.bookfusion_position import reading_offset, reading_position, verified_epub
+from src.utils.bookfusion_position import has_page_position, reading_offset, reading_position, verified_epub
 from src.utils.runtime_config import get_float
 
 logger = logging.getLogger(__name__)
 
 
-def _same_passage(previous, position, index, text, spine):
+def _same_passage(previous, position, percentage, index, text, spine):
     # BookFusion may recalculate percentages when a reader reopens the same text.
     cfi = position.get("cfi")
-    if cfi and previous.cfi:
+    if previous.cfi and (cfi or has_page_position(position)):
         return cfi == previous.cfi or reading_offset({"cfi": previous.cfi}, text, spine) == index
-    return cfi == previous.cfi and previous.percentage == float(position["percentage"]) / 100
+    return cfi == previous.cfi and previous.percentage == percentage
+
+
+def _aligned_progress(book, timestamp, index, text):
+    return min(1.0, timestamp / book.duration) if book.duration else index / len(text)
 
 
 class BookFusionProgressService:
@@ -87,7 +91,9 @@ class BookFusionProgressService:
             if not book:
                 return
             previous = self.db.get_state(book.id, "bookfusion")
-            if previous and (previous.percentage > percentage or _same_passage(previous, position, index, text, spine)):
+            if previous and (
+                previous.percentage > percentage or _same_passage(previous, position, percentage, index, text, spine)
+            ):
                 return
             verified_epub(self.parser, book, link.ebook_sha256)
             if book.status == "not_started":
@@ -130,13 +136,18 @@ class BookFusionProgressService:
         current_time = self._audio_position(book)
         if ebook_time is None or book.duration and max(current_time, ebook_time) > book.duration + 1:
             raise ReaderError("This position is outside the available audio alignment.")
+        # Completion and the dashboard must use the passage that drove the handoff.
+        if position.get("cfi") or has_page_position(position):
+            percentage = _aligned_progress(book, ebook_time, index, text)
+        else:
+            percentage = float(position["percentage"]) / 100
         previous = self.db.get_state(book.id, "bookfusion")
         if (
             previous
             and previous.timestamp is not None
             and abs(previous.timestamp - current_time) <= 1
             and book.status == "active"
-            and _same_passage(previous, position, index, text, spine)
+            and _same_passage(previous, position, percentage, index, text, spine)
         ):
             return None
 
@@ -144,7 +155,6 @@ class BookFusionProgressService:
         target_time = round(ebook_time + offset, 2)
         to_audio = index > 0 and ebook_time > current_time + 1 and target_time > current_time + 1
         outgoing = None
-        aligned_time, aligned_index = ebook_time, index
         if current_time > ebook_time + 1:
             target = self.alignment.get_char_for_time(book.id, current_time)
             if target is None or target < index:
@@ -154,14 +164,7 @@ class BookFusionProgressService:
                 resolved = reading_offset(candidate, text, spine)
                 if resolved > index:
                     outgoing = candidate
-                    aligned_time, aligned_index = current_time, resolved
-
-        # The dashboard and completion jobs use this fraction. A reader's estimate
-        # must not override the passage we actually aligned with the audiobook.
-        if outgoing or position.get("cfi"):
-            percentage = min(1.0, aligned_time / book.duration) if book.duration else aligned_index / len(text)
-        else:
-            percentage = float(position["percentage"]) / 100
+                    percentage = _aligned_progress(book, current_time, resolved, text)
 
         with self.reader.lock:
             book = self._active_book(link)

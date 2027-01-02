@@ -69,15 +69,22 @@ def test_ebook_reopen_with_recalculated_percentage_preserves_activity(ebook_only
     assert ebook_only.db.get_bookfusion_progress_link(book_id).last_error is None
 
 
-def test_stale_percentage_cannot_complete_audio_midway_through_the_book(linked, services):
+@pytest.mark.parametrize(
+    "location, seconds",
+    [({"cfi": "epubcfi(/6/4!/4/2/3:4)"}, 405), ({"chapter_index": 1, "page_position_in_book": 0.70}, 399.6)],
+)
+def test_stale_percentage_cannot_complete_audio_midway_through_the_book(linked, services, location, seconds):
     book_id = linked.book.id
-    services.position = {"percentage": 99.1, "cfi": "epubcfi(/6/4!/4/2/3:4)"}
+    services.position = {"percentage": 99.1, **location}
     linked.manager.sync_cycle(book_id)
-    assert services.audio_updates == [405]
+    assert services.audio_updates == [seconds]
     container = linked.container
     assert container.reading_date_service().auto_complete_finished_books(container) == {"completed": 0, "errors": 0}
-    assert ReadingService.max_progress(linked.db.get_states_for_book(book_id)) == pytest.approx(0.405)
+    assert ReadingService.max_progress(linked.db.get_states_for_book(book_id)) == pytest.approx(seconds / 1000)
     assert not any(method == "PATCH" for method, _, _ in services.requests)
+    previous = linked.db.get_state(book_id, "bookfusion")
+    linked.manager.sync_cycle(book_id)
+    assert linked.db.get_state(book_id, "bookfusion").last_updated == previous.last_updated
 
 
 def test_pairing_a_device_preserves_the_confirmed_bookfusion_edition(ebook_only, services):
