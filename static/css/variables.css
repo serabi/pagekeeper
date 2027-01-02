@@ -136,8 +136,73 @@ html[data-theme="vici"] {
   --radius-lg: 8px;
 }
 
-html[data-font="kinky"] {
+#appearance-font option[value="default"] {
+  --font-body: var(--font-default);
+}
+
+html[data-font="outfit"],
+#appearance-font option[value="outfit"] {
+  --font-body: "Outfit", sans-serif;
+}
+
+html[data-font="atkinson-hyperlegible"],
+#appearance-font option[value="atkinson-hyperlegible"] {
+  --font-body: "Atkinson Hyperlegible", sans-serif;
+}
+
+html[data-font="nunito"],
+#appearance-font option[value="nunito"] {
+  --font-body: "Nunito", sans-serif;
+}
+
+html[data-font="space-grotesk"],
+#appearance-font option[value="space-grotesk"] {
+  --font-body: "Space Grotesk", sans-serif;
+}
+
+html[data-font="quicksand"],
+#appearance-font option[value="quicksand"] {
+  --font-body: "Quicksand", sans-serif;
+}
+
+html[data-font="source-sans-3"],
+#appearance-font option[value="source-sans-3"] {
+  --font-body: "Source Sans 3", sans-serif;
+}
+
+html[data-font="literata"],
+#appearance-font option[value="literata"] {
+  --font-body: "Literata", serif;
+}
+
+html[data-font="lora"],
+#appearance-font option[value="lora"] {
+  --font-body: "Lora", serif;
+}
+
+html[data-font="georgia"],
+#appearance-font option[value="georgia"] {
+  --font-body: Georgia, serif;
+}
+
+html[data-font="jetbrains-mono"],
+#appearance-font option[value="jetbrains-mono"] {
+  --font-body: "JetBrains Mono", monospace;
+}
+
+html[data-font="kinky"],
+#appearance-font option[value="kinky"] {
   --font-body: Kinky, monospace;
+}
+
+html[data-font="opendyslexic"],
+#appearance-font option[value="opendyslexic"] {
+  --font-body: "OpenDyslexic", sans-serif;
+}
+
+html[data-font="system"],
+#appearance-font option[value="system"] {
+  --font-body: system-ui, sans-serif;
 }
 
 html:is([data-theme="latte"], [data-theme$="-light"]) {
@@ -197,7 +262,8 @@ html:is([data-theme="latte"], [data-theme$="-light"]) {
 
   /* Typography */
   --font-heading: "Outfit", -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-body: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  --font-body: var(--font-default);
+  --font-default: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
 
   /* Spacing */
   --radius: 8px;
