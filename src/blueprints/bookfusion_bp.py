@@ -113,7 +113,7 @@ def upload_book():
     if not safe_epub_filename(ebook_filename):
         return jsonify({"error": "Invalid ebook filename"}), 400
 
-    file_bytes = paired_epub(container, ebook_filename)
+    file_bytes = paired_epub(container, book, ebook_filename)
     result, already_linked = upload_paired_book(container, book, book.calibre_filename or ebook_filename, file_bytes)
     return jsonify({"success": True, "already_linked": already_linked, "result": result})
 

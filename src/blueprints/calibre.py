@@ -231,7 +231,7 @@ def retry_send(book_id):
         raise LibraryError("Your saved edition changed. Open the book to review it.", 409)
     if not container.bookfusion_client().upload_api_key:
         raise LibraryError("Enable BookFusion and save an upload key first.", 409)
-    return _result(book, paired_epub(container, book.ebook_filename))
+    return _result(book, paired_epub(container, book, book.ebook_filename))
 
 
 def _result(book, content=None, *, checked=False):
