@@ -37,6 +37,8 @@ TEMPLATE_DEFAULTS = {
     "SUGGESTIONS_ENABLED": "false",
     "BOOKFUSION_ENABLED": "false",
     "REPROCESS_ON_CLEAR_IF_NO_ALIGNMENT": "true",
+    "READING_GOALS_ENABLED": "true",
+    "READING_STATS_ENABLED": "true",
 }
 
 _PAIRING_COUNT_CACHE = {"value": None, "expires": 0}

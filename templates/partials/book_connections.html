@@ -23,6 +23,14 @@
     {% call row('audiobookshelf.png', 'Audiobookshelf') %}<a class="bp-link" href="/match?search={{ book.title|urlencode }}&amp;link_to={{ book.id }}">Link</a>{% endcall %}
     {% endif %}
 
+    {% if book.book_type == 'audio-only' %}
+    <div class="bp-conn bp-conn-row">
+        <svg class="bp-conn-icon nav-item-icon" aria-hidden="true"><use href="#nav-icon-library"></use></svg>
+        <div class="bp-conn-text">Ebook<small>None yet</small></div>
+        <a class="bp-link" href="/match?search={{ book.title|urlencode }}&amp;attach_to={{ book.id }}" aria-label="Add an ebook">Add</a>
+    </div>
+    {% endif %}
+
     {% if calibre_filename %}
     <div class="bp-conn bp-conn-row">
         <svg class="bp-conn-icon" aria-hidden="true"><use href="#nav-icon-library"></use></svg>
@@ -36,7 +44,10 @@
     {% endif %}
 
     {% if integrations.kosync %}
-    {% call row('koreader-logo.svg', 'KoSync') %}{{ percent(service_states.get('kosync')) }}{% endcall %}
+    {% call row('koreader-logo.svg', 'KoSync', note=book.kosync_doc_id) %}
+    {{ percent(service_states.get('kosync')) }}
+    <button type="button" class="bp-link" data-open="hash-dialog" aria-label="Change KoSync hash">Change</button>
+    {% endcall %}
     {% endif %}
 
     {% if services_enabled.storyteller %}
@@ -101,3 +112,20 @@
     {% endif %}
     <p class="bp-feedback" id="connections-status" role="status"></p>
 </dialog>
+
+{% if integrations.kosync %}
+<dialog class="bp-dialog" id="hash-dialog" aria-labelledby="hash-title">
+    <div class="bp-dialog-head">
+        <div><h2 id="hash-title">KoSync hash</h2><p>KOReader uses this to recognize the ebook.</p></div>
+        {{ close_button() }}
+    </div>
+    <form method="post" action="/update-hash/{{ book.id }}">
+        <label class="bp-field">New hash <input type="text" name="new_hash" value="{{ book.kosync_doc_id }}" autocomplete="off" spellcheck="false" placeholder="Recalculate from the ebook file"></label>
+        <p class="bp-facts">Leave it empty to recalculate from the ebook file.</p>
+        <div class="bp-actions">
+            <button type="submit" class="bp-main">Save</button>
+            <button type="button" class="bp-quiet" data-close>Cancel</button>
+        </div>
+    </form>
+</dialog>
+{% endif %}

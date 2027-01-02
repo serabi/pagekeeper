@@ -4,8 +4,6 @@
 <head>
     <meta charset="UTF-8">
 
-    {% from 'partials/book_card.html' import render_book_card %}
-
     <title>{{ title_prefix }}PageKeeper</title>
     {% include 'partials/app_head.html' %}
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -35,248 +33,255 @@
         {% endif %}
         {% endwith %}
 
-        {% if detected_books %}
-        <aside class="currently-reading-preview" aria-label="Untracked books in progress">
-            <div>
-                <strong>Untracked books in progress</strong>
-                <p>{% for d in detected_books[:3] %}{{ d.title }}{% if not loop.last %}, {% endif %}{% endfor %}{% if detected_books|length > 3 %} and {{ suggestion_count - 3 }} more{% endif %}</p>
+        {% macro cover(url, title) %}
+        <span class="dash-cover">
+            {% if url %}<img src="{{ url }}" alt="" loading="lazy" onerror="this.hidden=true">{% endif %}
+            <span class="cover-fallback" aria-hidden="true">{{ title }}</span>
+        </span>
+        {% endmacro %}
+
+        {% macro attention_row(book) %}
+        {% set awaiting_storyteller = book.storyteller_submission_status in ['queued', 'processing'] %}
+        {% set failed = book.status in ['failed_retry_later', 'failed_permanent'] %}
+        {# dashboard.js polls .book-card rows and reloads when one is no longer processing. #}
+        <li{% if book.status not in ['paused', 'dnf'] %} class="book-card" data-book-id="{{ book.id }}" data-status="{{ book.status }}"{% endif %}>
+            <div class="dash-row-text">
+                <a class="book-title" href="/reading/book/{{ book.id }}?from=dashboard">{{ book.title }}</a>
+                {% if book.status == 'processing' %}
+                <progress max="100" {% if book.job_progress is not none and book.job_progress is defined %}value="{{ book.job_progress }}"{% endif %}
+                    aria-label="Processing {{ book.title }}"></progress>
+                <span class="dash-muted" data-job-phase role="status">{{ book.job_phase or 'Processing book' }}</span>
+                {% elif book.status == 'pending' %}
+                <span class="dash-muted">Queued to match audio and ebook</span>
+                {% elif failed and awaiting_storyteller %}
+                <span class="dash-muted">Awaiting Storyteller processing</span>
+                {% elif failed %}
+                <span class="dash-muted">{{ book.job_error or 'Processing was interrupted. Check the sources and retry.' }}</span>
+                {% elif book.status == 'transcription_cancelled' %}
+                <span class="dash-muted">Transcription canceled. Start again to match this book.</span>
+                {% else %}
+                <span class="dash-muted">Activity detected</span>
+                {% endif %}
+                {% if book.storyteller_submission_status == 'failed' %}
+                <span class="dash-muted">Storyteller submission failed</span>
+                {% endif %}
+                <p class="dash-muted" data-job-action-status role="status"></p>
             </div>
-            <a href="/suggestions" class="btn btn-secondary">Open Reading Activity</a>
-        </aside>
+            <div class="dash-row-actions">
+                {% if book.status in ['paused', 'dnf'] %}
+                <button type="button" class="btn btn-secondary" onclick="resumeBook({{ book.id }}, this)">Resume</button>
+                {% else %}
+                {% if failed or book.status == 'transcription_cancelled' %}
+                <button type="button" class="btn btn-secondary" onclick="retryTranscription({{ book.id }}, this)">Retry Processing</button>
+                {% else %}
+                <button type="button" class="btn btn-secondary" onclick="cancelTranscription({{ book.id }}, this)">Cancel transcription</button>
+                {% endif %}
+                <button type="button" class="btn btn-secondary" aria-label="Delete {{ book.title }}"
+                    onclick="showConfirmModal('Delete Book', 'Permanently delete this book mapping and all cached data?', '/delete/{{ book.id }}', 'danger')">Delete</button>
+                {% endif %}
+            </div>
+        </li>
+        {% endmacro %}
+
+        {% if attention_books or out_of_sync_books or unlinked_reading %}
+        {% set in_progress = namespace(only=not (out_of_sync_books or unlinked_reading)) %}
+        {% for book in attention_books if book.status not in ['pending', 'processing'] and book.storyteller_submission_status not in ['queued', 'processing'] %}
+        {% set in_progress.only = false %}
+        {% endfor %}
+        <section class="dash-attention{% if not in_progress.only %} dash-attention--warning{% endif %}" id="processing-section" aria-labelledby="attention-heading">
+            <h2 id="attention-heading">{{ 'Processing' if in_progress.only else 'Needs attention' }}</h2>
+            <ul>
+                {% for book in attention_books %}
+                {{ attention_row(book) }}
+                {% endfor %}
+                {% for book in out_of_sync_books %}
+                <li>
+                    <div class="dash-row-text">
+                        <a class="book-title" href="/reading/book/{{ book.id }}?from=dashboard">{{ book.title }}</a>
+                        <span class="dash-muted">{{ book.sync_gap }}</span>
+                    </div>
+                    <div class="dash-row-actions">
+                        <button type="button" class="btn btn-secondary" aria-label="Sync {{ book.title }} now" onclick="syncNow({{ book.id }}, this)">Sync now</button>
+                    </div>
+                </li>
+                {% endfor %}
+                {% if unlinked_reading %}
+                <li>
+                    <div class="dash-row-text">
+                        {% if unlinked_reading|length == 1 %}
+                        <span class="book-title">Unknown KOReader book</span>
+                        <span class="dash-muted">{{ '%.0f'|format(unlinked_reading[0] * 100) }}% read, not matched to a book yet</span>
+                        {% else %}
+                        <span class="book-title">{{ unlinked_reading|length }} KOReader books</span>
+                        <span class="dash-muted">Not matched to a book yet</span>
+                        {% endif %}
+                    </div>
+                    <div class="dash-row-actions"><a class="btn btn-secondary" href="/kosync-documents">Match</a></div>
+                </li>
+                {% endif %}
+            </ul>
+        </section>
         {% endif %}
 
+        {% if has_books %}
         <div class="shelf-toolbar">
             <svg class="shelf-brand" viewBox="-5 -2 80 88" aria-hidden="true"><use href="#pagekeeper-book"/></svg>
-            <h2>{{ 'Continue reading' if recent_books else 'Library' }}</h2>
-            <form class="dashboard-controls" method="get" action="{{ url_for('dashboard.index') }}">
-                <label class="visually-hidden" for="dashboard-search">Search books</label>
-                <input type="search" id="dashboard-search" name="q" value="{{ dashboard_args.q }}" placeholder="Search books">
-                <details class="dashboard-filters">
-                    <summary class="btn btn-secondary">Filters</summary>
-                    <div class="filter-options">
-                        <div class="control-group">
-                            <label for="filter-select">Show</label>
-                            <select id="filter-select" name="show">
-                                {% for value, label in dashboard_filters.items() %}
-                                <option value="{{ value }}"{% if value == dashboard_args.show %} selected{% endif %}>{{ label }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <div class="control-group">
-                            <label for="sort-select">Sort by</label>
-                            <select id="sort-select" name="sort">
-                                {% for value, label in dashboard_sorts.items() %}
-                                <option value="{{ value }}"{% if value == dashboard_args.sort %} selected{% endif %}>{{ label }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <div class="control-group">
-                            <label for="sort-direction">Order</label>
-                            <select id="sort-direction" name="direction">
-                                <option value="asc"{% if dashboard_args.direction == 'asc' %} selected{% endif %}>Ascending</option>
-                                <option value="desc"{% if dashboard_args.direction == 'desc' %} selected{% endif %}>Descending</option>
-                            </select>
-                        </div>
-                        <button class="btn btn-secondary" type="submit">Apply</button>
-                        <a href="{{ url_for('dashboard.index') }}">Reset</a>
-                    </div>
-                </details>
+            <h2>Continue reading</h2>
+            <form class="dashboard-controls" method="get" action="/reading">
+                <label class="visually-hidden" for="dashboard-search">Search all books</label>
+                <input type="search" id="dashboard-search" name="q" placeholder="Search all books">
+                <a class="btn btn-secondary" href="/reading">All books</a>
             </form>
         </div>
-
-        {% if recent_books %}
-        <div class="continue-shelf">
-            {% for book in recent_books %}
-            <a class="continue-book" href="/reading/book/{{ book.id }}?from=dashboard" data-recent-id="{{ book.id }}">
-                <div class="continue-cover">
-                    {% if book.cover_url %}
-                    <img src="{{ book.cover_url }}" alt="" onerror="this.hidden=true">
-                    {% endif %}
-                    <span class="cover-fallback" aria-hidden="true">{{ book.title }}</span>
-                </div>
-                <strong class="book-title">{{ book.title }}</strong>
-                <span class="book-author">{{ book.abs_author or book.calibre_filename or book.ebook_filename or '—' }}</span>
-                <span class="book-progress">
-                    <span class="progress-bar"><span class="progress-bar-fill" style="width: {{ book.unified_progress }}%"></span></span>
-                    <span class="progress-percent">{{ '%.0f' | format(book.unified_progress) }}%</span>
-                </span>
-            </a>
-            {% endfor %}
-        </div>
-        {% endif %}
-
-        {% set processing_books = mappings|selectattr('status', 'in', ['pending', 'processing', 'failed_retry_later', 'failed_permanent', 'transcription_cancelled'])|list %}
-        {% if processing_books %}
-        <div class="book-section" id="processing-section">
-        <div class="section-header">
-            <h2>Processing</h2>
-        </div>
-        <div class="book-grid" id="processing-grid">
-            {% for mapping in processing_books %}
-            {{ render_book_card(mapping, integrations) }}
-            {% endfor %}
-        </div>
-        </div>
-        {% endif %}
-
-        {% if unlinked_reading %}
-        <div class="book-section" id="pending-id-section">
-            <div class="section-header">
-                <h2>Pending Identification</h2>
-            </div>
-            <p class="pending-id-help">Books being read on KOReader that haven't been matched to your library yet.</p>
-            <div class="pending-id-grid">
-                {% for doc in unlinked_reading %}
-                <div class="pending-id-card">
-                    <div class="pending-id-info">
-                        <span class="kosync-hash">{{ doc.document_hash[:12] }}&hellip;</span>
-                        <span class="pending-id-pct">{{ '%.1f'|format(doc.percentage * 100) }}%</span>
-                        {% if doc.device %}<span class="pending-id-device">{{ doc.device }}</span>{% endif %}
+        {% if reading_books %}
+        <div class="dash-now" id="continue-reading">
+            {% for book in reading_books %}
+            <article class="dash-now-card" data-recent-id="{{ book.id }}">
+                <a href="/reading/book/{{ book.id }}?from=dashboard" tabindex="-1" aria-hidden="true">{{ cover(book.cover_url, book.title) }}</a>
+                <div class="dash-now-info">
+                    <a class="book-title" href="/reading/book/{{ book.id }}?from=dashboard">{{ book.title }}</a>
+                    <span class="dash-muted">{{ book.abs_author or book.calibre_filename or book.ebook_filename or '—' }}</span>
+                    <span class="book-progress">
+                        <span class="progress-bar"><span class="progress-bar-fill" style="width: {{ book.unified_progress }}%"></span></span>
+                        <span class="progress-percent">{{ '%.0f' | format(book.unified_progress) }}%</span>
+                    </span>
+                    <div class="dash-apps">
+                        {% for app in book.apps %}
+                        {% set tag = 'a' if app.url else 'span' %}
+                        <{{ tag }} class="service-item"{% if app.url %} href="{{ app.url }}" target="_blank" rel="noopener"{% endif %} title="{{ app.name }}{% if app.progress %}: {{ app.progress }}{% endif %}"><img src="/static/{{ app.icon }}" alt=""><span class="visually-hidden"><span class="service-name">{{ app.name }}</span>{% if app.progress %} <span class="service-value">{{ app.progress }}</span>{% endif %}</span></{{ tag }}>
+                        {% endfor %}
+                        <span class="dash-muted">{{ book.last_sync }}</span>
                     </div>
-                    <a href="/kosync-documents" class="btn btn-secondary pending-id-btn">Manage</a>
+                    <button type="button" class="btn btn-secondary" aria-label="Sync {{ book.title }} now" onclick="syncNow({{ book.id }}, this)">Sync now</button>
                 </div>
-                {% endfor %}
-            </div>
+            </article>
+            {% endfor %}
         </div>
+        {% else %}
+        <p class="dash-muted">Nothing in progress. Books appear here once you start reading or listening.</p>
         {% endif %}
-
-        {% set shelf_books = mappings|rejectattr('status', 'in', ['pending', 'processing', 'failed_retry_later', 'failed_permanent', 'transcription_cancelled'])|list %}
-        {% if shelf_books %}
-        <section class="book-section" aria-labelledby="dashboard-shelf-heading">
-            <div class="{{ 'section-header' if recent_books or dashboard_args.show != 'all' or dashboard_args.q else 'visually-hidden' }}">
-                <h2 id="dashboard-shelf-heading">{{ 'Search results' if dashboard_args.q else 'Library' if dashboard_args.show == 'all' else dashboard_filters[dashboard_args.show] }}</h2>
-            </div>
-            <div class="book-grid" id="all-books-grid">
-                {% for mapping in shelf_books %}
-                {{ render_book_card(mapping, integrations) }}
-                {% endfor %}
-            </div>
-        </section>
-        {% elif not mappings %}
+        {% else %}
         <div class="empty-state">
-            {% if dashboard_args.q or dashboard_args.show != 'all' %}
-            <h2>No matching books</h2>
-            {% else %}
             <h2>No books syncing yet</h2>
             <a href="/match" class="btn btn-primary">Add Your First Book</a>
+        </div>
+        {% endif %}
+
+        {% if detected_books or up_next %}
+        <div class="dash-columns">
+            {% if detected_books %}
+            <section aria-labelledby="found-heading">
+                <header>
+                    <h2 id="found-heading">Found in your apps</h2>
+                    <a href="/suggestions">See all {{ detected_count }}</a>
+                </header>
+                <ul class="dash-found">
+                    {% for book in detected_books %}
+                    <li>
+                        {{ cover(book.cover_url, book.title) }}
+                        <div class="dash-row-text">
+                            <span class="book-title">{{ book.title }}</span>
+                            <span class="dash-muted">{{ book.author }} · {% if book.progress is not none %}{{ book.progress }}% in {% endif %}{{ book.source_label }}</span>
+                            <div class="dash-links">
+                                {% if book.top_match %}
+                                <a href="{{ book.review_url }}" aria-label="Review match for {{ book.title }}">Review match</a>
+                                {% endif %}
+                                {% if not (book.source == 'grimmory' and book.media_format == 'audiobook') %}
+                                <form method="POST" action="/match">
+                                    <input type="hidden" name="action" value="track_solo">
+                                    <input type="hidden" name="detected_id" value="{{ book.id }}">
+                                    <input type="hidden" name="detected_source" value="{{ book.source }}">
+                                    <input type="hidden" name="detected_source_id" value="{{ book.source_id }}">
+                                    <button type="submit" aria-label="Track {{ book.title }} as {{ book.format|lower }} only">Track {{ book.format|lower }} only</button>
+                                </form>
+                                {% endif %}
+                                {% if not book.top_match %}
+                                <a href="{{ book.find_companion_url }}" aria-label="Find {{ book.companion_format }} for {{ book.title }}">Find {{ book.companion_format }}</a>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </section>
+            {% endif %}
+            {% if up_next %}
+            <section aria-labelledby="next-heading">
+                <header>
+                    <h2 id="next-heading">Up next</h2>
+                    <a href="/reading/tbr">Want to Read ({{ tbr_count }})</a>
+                </header>
+                <div class="dash-next">
+                    {% for item in up_next %}
+                    <a href="{{ item.url }}">
+                        {{ cover(item.cover_url, item.title) }}
+                        <span class="book-title">{{ item.title }}</span>
+                        <span class="dash-muted">{{ item.note }}</span>
+                    </a>
+                    {% endfor %}
+                </div>
+            </section>
             {% endif %}
         </div>
         {% endif %}
-        {% if dashboard_pages > 1 %}
-        <nav class="controls-bar" aria-label="Book pages">
-            {% if dashboard_page > 1 %}
-            <a class="btn btn-secondary" rel="prev" href="{{ url_for('dashboard.index', page=dashboard_page-1, **dashboard_args) }}">Previous</a>
+
+        {% if year %}
+        {% set stats = year.stats %}
+        <section class="dash-year" aria-labelledby="year-heading">
+            <div>
+                <h2 id="year-heading">{{ stats.year }}</h2>
+                {% if year.show_goals and stats.goal_target %}
+                <p><strong>{{ stats.books_finished }}</strong> of {{ stats.goal_target }} books</p>
+                <div class="progress-bar" role="progressbar" aria-label="Reading goal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ stats.goal_percent }}">
+                    <div class="progress-bar-fill" style="width: {{ stats.goal_percent }}%"></div>
+                </div>
+                {% elif year.show_stats %}
+                <p><strong>{{ stats.books_finished }}</strong> finished so far</p>
+                {% endif %}
+                {% if year.show_goals %}
+                <a href="{{ '/reading/stats' if year.show_stats else '/reading' }}">{{ 'Change goal' if stats.goal_target else 'Set a goal' }}</a>
+                {% endif %}
+            </div>
+            {% if year.chart %}
+            <div class="dash-chart">
+                <h3>{{ year.chart.year }}: {{ year.chart.books_finished }} finished</h3>
+                {% set peak = year.chart.monthly_finished|max %}
+                <ol>
+                    {% for count in year.chart.monthly_finished %}
+                    {% set month = year.chart.monthly_labels[loop.index0] %}
+                    <li title="{{ month }}: {{ count }}">
+                        <span aria-hidden="true">{{ count or '' }}</span>
+                        <i style="height: {{ (count / peak * 44)|round if peak else 0 }}px"></i>
+                        <span aria-hidden="true">{{ month[0] }}</span>
+                        <span class="visually-hidden">{{ month }}: {{ count }}</span>
+                    </li>
+                    {% endfor %}
+                </ol>
+            </div>
             {% endif %}
-            <span>Page {{ dashboard_page }} of {{ dashboard_pages }}</span>
-            {% if dashboard_page < dashboard_pages %}
-            <a class="btn btn-secondary" rel="next" href="{{ url_for('dashboard.index', page=dashboard_page+1, **dashboard_args) }}">Next</a>
+            {% if year.show_stats and last_finished %}
+            <div class="dash-last">
+                <a href="/reading/book/{{ last_finished.id }}?from=dashboard" tabindex="-1" aria-hidden="true">{{ cover(last_finished.cover_url, last_finished.title) }}</a>
+                <div class="dash-row-text">
+                    <h3>Last finished</h3>
+                    <a class="book-title" href="/reading/book/{{ last_finished.id }}?from=dashboard">{{ last_finished.title }}</a>
+                    <span class="dash-muted">{{ last_finished.finished_at }}</span>
+                    {% if not last_finished.rating %}
+                    <a href="/reading/book/{{ last_finished.id }}?from=dashboard">Rate it</a>
+                    {% endif %}
+                </div>
+            </div>
             {% endif %}
-        </nav>
+        </section>
         {% endif %}
+    </div>
 
-        </div>
-
-        <!-- Hardcover Edition Picker Modal -->
-        {% include 'partials/hardcover_modal.html' %}
-        <script src="/static/js/reading-actions.js" defer></script>
-        <script src="/static/js/hardcover-modal.js" defer></script>
-        <!-- Grimmory Link Modal -->
-        <div id="bl-modal" class="hc-modal" style="display:none;">
-            <div class="hc-modal-backdrop" onclick="closeGrimmoryModal()"></div>
-            <div class="hc-modal-content">
-                <div class="hc-modal-header">
-                    <h3 id="bl-modal-title">Link to Grimmory</h3>
-                    <button class="hc-modal-close" onclick="closeGrimmoryModal()" aria-label="Close">
-                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor"
-                            stroke-width="2" stroke-linecap="round">
-                            <path d="M1 1l12 12M13 1L1 13" />
-                        </svg>
-                    </button>
-                </div>
-                <div class="hc-modal-body">
-                    <div class="st-search-bar">
-                        <input type="text" id="bl-search-input" placeholder="Search Grimmory..." class="modal-search-input">
-                        <button onclick="searchGrimmory()" class="btn btn-primary">Search</button>
-                    </div>
-                    <div id="bl-results" class="st-results"></div>
-                </div>
-            </div>
-        </div>
-        <script src="/static/js/grimmory-link-modal.js" defer></script>
-        <!-- Storyteller Link Modal -->
-        <div id="st-modal" class="hidden">
-            <div class="st-modal-content">
-                <div class="st-modal-header">
-                    <h3 id="st-modal-title">Link Storyteller</h3>
-                    <button class="modal-close" onclick="closeStorytellerModal()" aria-label="Close">✕</button>
-                </div>
-                <div class="st-modal-body">
-                    <div class="st-search-bar">
-                        <input type="text" id="st-search-input" placeholder="Search Storyteller..." class="modal-search-input">
-                        <button onclick="searchStoryteller()" class="btn btn-primary">Search</button>
-                    </div>
-                    <div id="st-results" class="st-results"></div>
-                </div>
-            </div>
-        </div>
-        <script src="/static/js/storyteller-modal.js" defer></script>
-
-        <!-- Shared Action Panel (card menu) -->
-        <div id="action-panel" style="display:none;">
-            <div class="action-panel-overlay"></div>
-            <div class="action-panel-sheet">
-                <div class="action-panel-handle"></div>
-                <div id="action-panel-body"></div>
-            </div>
-        </div>
-
-        {% include 'partials/confirm_modal.html' %}
-
-        <!-- Delete Mapping Confirmation Modal -->
-        <div id="delete-mapping-modal" class="hc-modal" style="display:none;">
-            <div class="hc-modal-backdrop" onclick="closeDeleteMappingModal()"></div>
-            <div class="hc-modal-content" style="max-width:420px;">
-                <div class="hc-modal-header">
-                    <h3>Delete Mapping?</h3>
-                    <button class="hc-modal-close" onclick="closeDeleteMappingModal()" aria-label="Close">
-                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor"
-                            stroke-width="2" stroke-linecap="round">
-                            <path d="M1 1l12 12M13 1L1 13" />
-                        </svg>
-                    </button>
-                </div>
-                <div class="hc-modal-body">
-                    <p class="confirm-modal-message">
-                        Do you also want to delete the mapping and all cached files for this book?
-                    </p>
-                </div>
-                <div class="hc-modal-footer">
-                    <button class="btn btn-md btn-secondary hc-btn-cancel" onclick="closeDeleteMappingModal()">Cancel</button>
-                    <button class="btn btn-md btn-accent hc-btn-link" onclick="_dmNoKeepMapping()">No, Keep Mapping</button>
-                    <button onclick="_dmYesDelete()" class="btn btn-danger">Yes, Delete</button>
-                </div>
-            </div>
-        </div>
-        <script src="/static/js/utils.js"></script>
-        <script src="/static/js/confirm-modal.js"></script>
-        <script src="/static/js/dashboard.js"></script>
-        <script>initDashboard();</script>
-        {% if kosync_unlinked_count and kosync_unlinked_count > 0 %}
-        <script>
-        setTimeout(function() {
-            var t = document.createElement('div');
-            t.className = 'r-tbr-toast';
-            var a = document.createElement('a');
-            a.href = '/kosync-documents';
-            a.style.cssText = 'color: inherit; text-decoration: underline;';
-            a.textContent = '{{ kosync_unlinked_count }} unmatched KoSync hash{{ "es" if kosync_unlinked_count != 1 else "" }}';
-            t.appendChild(a);
-            t.appendChild(document.createTextNode(' need attention'));
-            document.body.appendChild(t);
-            setTimeout(function(){ t.style.transition='opacity 0.3s'; t.style.opacity='0'; setTimeout(function(){ t.remove(); }, 300); }, 6000);
-        }, 2000);
-        </script>
-        {% endif %}
+    {% include 'partials/confirm_modal.html' %}
+    <script src="/static/js/reading-actions.js" defer></script>
+    <script src="/static/js/utils.js"></script>
+    <script src="/static/js/confirm-modal.js"></script>
+    <script src="/static/js/dashboard.js"></script>
+    <script>initDashboard();</script>
 </body>
 
 </html>

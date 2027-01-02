@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from src.db.models import Book
+from src.db.models import Book, State
 
 
 def _setup_dashboard_db_defaults(mock_db):
@@ -113,13 +113,14 @@ def test_index_shows_currently_reading_preview_with_no_mapped_books(client, mock
             matches=[],
             device="Kobo",
             ebook_filename=None,
+            media_format="ebook",
+            source_updated_at=None,
         )
     ]
 
     page = client.get("/").get_data(as_text=True)
 
-    assert "Untracked books in progress" in page
-    assert "Open Reading Activity" in page
+    assert "Found in your apps" in page
     assert "Unmapped Reader" in page
     assert "No books syncing yet" in page
 
@@ -131,7 +132,7 @@ def test_index_uses_metadata_overrides_over_source_enrichment(flask_app, mock_co
         title="default_source_title",
         author="Cached Author",
         ebook_filename="default_source_title.epub",
-        status="completed",
+        status="active",
         title_override="Override Title",
         author_override="Override Author",
     )
@@ -139,6 +140,7 @@ def test_index_uses_metadata_overrides_over_source_enrichment(flask_app, mock_co
     db = mock_container.mock_database_service
     _setup_dashboard_db_defaults(db)
     db.get_all_books.return_value = [book]
+    db.get_states_by_book.return_value = {1: [State(book_id=1, client_name="kosync", percentage=0.5)]}
     db.get_grimmory_by_filename.return_value = {
         "default_source_title.epub": [
             SimpleNamespace(
