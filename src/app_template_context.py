@@ -6,7 +6,7 @@ import time
 from flask import current_app, request
 
 from src.api.bookfusion_client import bookfusion_enabled
-from src.utils.grimmory_labels import GRIMMORY_SERVERS, grimmory_enabled, grimmory_label
+from src.utils.grimmory_labels import GRIMMORY_SERVERS, grimmory_custom_label, grimmory_enabled, grimmory_label
 
 TEMPLATE_DEFAULTS = {
     "TZ": "America/New_York",
@@ -107,6 +107,7 @@ def inject_global_vars():
         get_bool=_get_bool,
         get_header_service_url=_get_header_service_url,
         grimmory_servers=GRIMMORY_SERVERS,
+        get_grimmory_custom_label=grimmory_custom_label,
         get_grimmory_label=grimmory_label,
         is_active_path=_is_active_path,
         suggestion_count=suggestion_count,
