@@ -13,12 +13,12 @@
 }
 
 .pairings-inbox .btn-primary {
-  background: var(--color-primary-strong);
-  color: #fff;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
 }
 
 .pairings-inbox .btn-primary:hover {
-  background: #0b4f4a;
+  background: var(--color-primary-hover);
 }
 
 .pairings-header {
@@ -209,7 +209,7 @@
 
 .pairing-recommendation .pairing-eyebrow {
   margin-bottom: 7px;
-  color: #c7c3d8;
+  color: var(--color-text-muted);
   font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -345,7 +345,7 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-light);
   background:
-    linear-gradient(135deg, rgba(59, 130, 246, 0.12) 0%, rgba(33, 30, 49, 0.96) 35%, rgba(33, 30, 49, 0.96) 100%);
+    linear-gradient(135deg, rgba(59, 130, 246, 0.12) 0%, var(--color-bg-nav) 35%, var(--color-bg-nav) 100%);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
 }
