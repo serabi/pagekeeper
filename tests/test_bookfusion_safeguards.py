@@ -5,9 +5,11 @@ from zipfile import ZipFile
 
 import pytest
 from test_bookfusion_library import library
+from test_bookfusion_progress import ROOT, ebook_only, local_edition, reader, services
 
 from src.db.database_service import DatabaseService
 from src.db.models import Book, KosyncDocument
+from src.services.reading_service import ReadingService
 from src.utils.config_loader import ConfigLoader
 
 
@@ -26,6 +28,34 @@ def test_saved_anonymous_calibre_does_not_inherit_startup_credentials(tmp_path, 
         ]
     finally:
         db.db_manager.close()
+
+
+@pytest.mark.parametrize("action", ["unlink", "disconnect"])
+def test_detaching_ebook_keeps_only_local_reading_progress(ebook_only, services, action):
+    book_id = ebook_only.book.id
+    services.position = {"percentage": 45}
+    ebook_only.manager.sync_cycle(book_id)
+    path = ebook_only.url + "/unlink" if action == "unlink" else ROOT + "/disconnect"
+    assert ebook_only.web.post(path).status_code == 200
+    services.position = {"percentage": 75}
+    ebook_only.manager.sync_cycle(book_id)
+    assert ebook_only.db.get_bookfusion_progress_link(book_id) is None
+    assert ReadingService.max_progress(ebook_only.db.get_states_for_book(book_id)) == 0.45
+
+
+def test_adding_audio_cannot_finish_it_from_an_ebook_position(ebook_only, services, monkeypatch):
+    book_id = ebook_only.book.id
+    services.position = {"percentage": 100}
+    ebook_only.manager.sync_cycle(book_id)
+    monkeypatch.setenv("ABS_ENABLED", "true")
+    book = ebook_only.db.attach_audiobook_to_book(
+        book_id, None, "audio", {"sync_mode": "audiobook", "duration": 1000, "status": "active"}
+    )
+    container = ebook_only.container
+    assert container.reading_date_service().auto_complete_finished_books(container)["completed"] == 0
+    assert ebook_only.db.get_book_by_id(book.id).status == "active"
+    assert ebook_only.db.get_bookfusion_progress_link(book.id) is None
+    assert not any(method == "PATCH" for method, _, _ in services.requests)
 
 
 @pytest.mark.parametrize("namesake", ["local", "other-library", "both-available", "changed-file"])

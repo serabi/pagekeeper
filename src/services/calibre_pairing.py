@@ -8,8 +8,9 @@ from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError
 
 from src.db.book_repository import BookRepository
+from src.db.bookfusion_repository import remove_progress_links
 from src.db.kosync_repository import KoSyncRepository
-from src.db.models import Book, BookAlignment, BookFusionProgressLink, Job, KosyncDocument, State
+from src.db.models import Book, BookAlignment, Job, KosyncDocument, State
 from src.services.calibre_library import CalibreLibrary
 from src.services.library_browser import LibraryEdition, LibraryError, fetch_edition
 from src.utils.managed_epub import (
@@ -48,14 +49,12 @@ class EditionChange(LibraryError):
 
 
 def _invalidate_positions(session, book, *, replaced):
-    session.query(BookFusionProgressLink).filter_by(book_id=book.id).delete()
-    clients = ["bookfusion"]
+    remove_progress_links(session, [book.id])
     if replaced:
-        clients.append("kosync")
+        session.query(State).filter_by(book_id=book.id, client_name="kosync").delete()
         session.query(KosyncDocument).filter_by(linked_book_id=book.id, document_hash=book.kosync_doc_id).update(
             {"linked_book_id": None, "linked_abs_id": None}
         )
-    session.query(State).filter(State.book_id == book.id, State.client_name.in_(clients)).delete()
     session.query(BookAlignment).filter_by(book_id=book.id).delete()
     session.query(Job).filter_by(book_id=book.id).delete()
     book.transcript_file = None
