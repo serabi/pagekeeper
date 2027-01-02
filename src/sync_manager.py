@@ -233,7 +233,7 @@ class SyncManager:
                 client_name = futures[future]
                 try:
                     state = future.result()
-                    if state is None:
+                    if state is None or state.current.get("pct") is None:
                         continue
                     # A manual reset can be the only evidence that a reader left the previous finish.
                     if getattr(book, "current_read_start_id", None) and client_name.lower() not in prev_states_by_client:

@@ -77,7 +77,7 @@ class ABSSyncClient(SyncClient):
 
         # Get previous ABS state values
         prev_abs_ts = prev_state.timestamp if prev_state else 0
-        prev_abs_pct = prev_state.percentage if prev_state else 0
+        prev_abs_pct = (prev_state.percentage or 0) if prev_state else 0
 
         delta = abs(abs_ts - prev_abs_ts) if abs_ts and prev_abs_ts else abs(abs_ts - prev_abs_ts) if abs_ts else 0
 
