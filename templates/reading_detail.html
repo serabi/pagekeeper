@@ -663,7 +663,7 @@
                 {% if book.status not in ('pending', 'processing') %}
                 <div class="r-align-actions">
                     <button class="btn btn-warning btn-sm" type="button"
-                            onclick="showRdConfirm('Re-align', 'This replaces the current alignment. {% if has_saved_transcript %}PageKeeper reuses the saved transcript for unchanged audio to save time.{% else %}It may take several minutes.{% endif %}', 'realign')">
+                            onclick="showRdConfirm('Re-align', 'This replaces the current alignment. {% if has_saved_transcript %}Keeping the transcript lets PageKeeper skip transcription if the audio is unchanged.{% else %}It may take several minutes.{% endif %}', 'realign')">
                         Re-align Book
                     </button>
                 </div>
@@ -763,7 +763,7 @@
             <p class="confirm-modal-message" id="rd-confirm-msg"></p>
             {% if has_saved_transcript %}
             <p class="confirm-modal-message" id="rd-fresh-option" hidden>
-                <label><input type="checkbox" id="rd-fresh-transcript"> Transcribe the audiobook again</label>
+                <label><input type="checkbox" id="rd-fresh-transcript"> Delete the saved transcript</label>
             </p>
             {% endif %}
             <div class="confirm-modal-actions">

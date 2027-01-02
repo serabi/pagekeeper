@@ -90,7 +90,7 @@ docker compose up -d
 
 After a successful local Whisper alignment, PageKeeper keeps a compressed transcript in `/data/audio_cache`. The newest transcripts share a 256 MiB limit. These files contain text from your audiobooks, so keep the data directory and backups private.
 
-**Re-align Book** downloads the audio again to check its contents. Unchanged parts can skip transcription when the Whisper model and timing settings still match. Select **Transcribe the audiobook again** to discard it and start fresh. Deleting a book mapping also removes its saved transcript.
+**Re-align Book** downloads the audio again to check its contents. Unchanged parts can skip transcription when the Whisper model and timing settings still match. Select **Delete the saved transcript** to remove that copy. PageKeeper checks for Storyteller or embedded timing data before transcribing again. Deleting a book mapping also removes its saved transcript.
 
 ### Dashboard access through a reverse proxy
 
