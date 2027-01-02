@@ -682,7 +682,7 @@ class BookAlignment(Base):
 
 
 class BookFusionProgressLink(Base):
-    """A reader-library ID, valid only while the selected audio and EPUB remain paired."""
+    """A confirmed reader edition. A null audio ID authorizes local tracking only."""
 
     __tablename__ = "bookfusion_progress_links"
 
@@ -690,12 +690,25 @@ class BookFusionProgressLink(Base):
     user_book_id = Column(String(255), nullable=False, unique=True)
     last_error = Column(String(500))
     title = Column(String(500), nullable=False)
-    abs_id = Column(String(255), nullable=False)
+    abs_id = Column(String(255), nullable=True)
     ebook_filename = Column(String(500), nullable=False)
     ebook_sha256 = Column(String(64), nullable=False)
 
+    @staticmethod
+    def can_link(book):
+        if not book or not (book.ebook_filename or "").lower().endswith(".epub"):
+            return False
+        return book.sync_mode == "ebook_only" or (
+            book.sync_mode == "audiobook" and bool(book.abs_id) and not book.abs_id.startswith("bf-")
+        )
+
     def matches(self, book):
-        return self.book_id == book.id and self.abs_id == book.abs_id and self.ebook_filename == book.ebook_filename
+        return (
+            self.can_link(book)
+            and self.book_id == book.id
+            and self.abs_id == (None if book.sync_mode == "ebook_only" else book.abs_id)
+            and self.ebook_filename == book.ebook_filename
+        )
 
 
 class BookfusionHighlight(Base):

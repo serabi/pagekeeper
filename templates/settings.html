@@ -519,7 +519,7 @@
                 <div class="tab-panel" id="panel-bookfusion" role="tabpanel" aria-labelledby="tab-bookfusion" aria-hidden="true" hidden>
                     <div class="panel-header">
                         <h2>BookFusion</h2>
-                        <p>Sync reading positions with Audiobookshelf, upload EPUBs, and import highlights into your journal.</p>
+                        <p>Track ebook progress, sync with Audiobookshelf, send EPUBs, and import highlights.</p>
                     </div>
 
                     {% set bookfusion_enabled = get_bool('BOOKFUSION_ENABLED') %}
@@ -538,7 +538,7 @@
                         <div id="bookfusion_body" class="sub-section-body {% if not bookfusion_enabled %}collapsed{% endif %}">
                             <div class="form-group full-width" id="bf-progress-account">
                                 <label>Reading progress (experimental)</label>
-                                <div class="help-text">Connect through BookFusion’s KOReader device sign-in. Then link the same EPUB on each audiobook’s Overview tab.</div>
+                                <div class="help-text">Connect through BookFusion’s KOReader device sign-in. Then link the same EPUB on each book’s Overview tab.</div>
                                 {% if bookfusion_enabled %}
                                 <div class="input-row input-row-compact">
                                     <button type="button" class="btn btn-sm" id="bf-connect" {% if get_val('BOOKFUSION_ACCESS_TOKEN') %}hidden{% endif %}>Connect BookFusion</button>
