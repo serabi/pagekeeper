@@ -65,7 +65,7 @@ class ReadingDateService:
 
         return dates
 
-    def _date_target(self, book_id):
+    def _date_target(self, book_id, *, confirm_finish=False):
         if not self.hardcover_client.is_configured():
             raise ValueError("Hardcover is not configured")
         details = self.database_service.get_hardcover_details(book_id)
@@ -74,7 +74,7 @@ class ReadingDateService:
         book = self.database_service.get_book_by_id(book_id)
         if not book:
             raise ValueError("Book not found")
-        if details.read_conflict:
+        if details.read_conflict and not (confirm_finish and book.status == "completed" and details.hardcover_user_book_read_id):
             raise ValueError("Check the latest Hardcover read before syncing dates.")
         if details.reread_after_id is not None or details.pending_link or details.pending_completion:
             raise ValueError("Wait for the reading session to sync before changing dates.")
@@ -100,7 +100,7 @@ class ReadingDateService:
         """Fill empty dates by default. Only a confirmed manual push may remove dates."""
         with hardcover_lock(book_id):
             try:
-                book, details = self._date_target(book_id)
+                book, details = self._date_target(book_id, confirm_finish=force)
                 clear = force and clear_missing
                 if not clear and not book.started_at and not book.finished_at:
                     return False, "No local dates to sync"
@@ -115,8 +115,22 @@ class ReadingDateService:
                     return False, "Dates already match Hardcover"
                 if new_start and new_finish and new_start > new_finish:
                     return False, "The start date cannot be after the finish date."
-                if read:
-                    read_id = read["id"]
+                read_id = read.get("id")
+                if details.read_conflict:
+                    if finished or not new_finish:
+                        return False, "Check the latest Hardcover read before syncing dates."
+                    # Deliver the confirmed dates and final position together, before marking the book read.
+                    details.pending_completion = {"started_at": new_start, "finished_at": new_finish, "replace_start": True}
+                    details.pending_progress = 1.0
+                    details.read_conflict = False
+                    self.database_service.save_hardcover_details(details)
+                    HardcoverService(self.hardcover_client, self.database_service).retry_pending(book_id)
+                    details = self.database_service.get_hardcover_details(book_id)
+                    if details.read_conflict:
+                        return False, "The latest Hardcover read changed. Check the link before syncing dates."
+                    if details.has_pending_sync:
+                        return False, "Hardcover has not confirmed the finish. PageKeeper will retry."
+                elif read_id:
                     if not self.hardcover_client.update_read_dates(read_id, started_at=new_start, finished_at=new_finish):
                         return False, "Hardcover rejected the date update"
                 else:
@@ -126,8 +140,9 @@ class ReadingDateService:
                     )
                     if not read_id:
                         return False, "Failed to create reading session on Hardcover"
-                details.hardcover_user_book_read_id = read_id
-                self.database_service.save_hardcover_details(details)
+                if not details.hardcover_user_book_read_id:
+                    details.hardcover_user_book_read_id = read_id
+                    self.database_service.save_hardcover_details(details)
                 log_hardcover_action(
                     self.database_service, book_id=book.id, abs_id=book.abs_id, direction="push", action="date_push",
                     detail={"started_at": new_start, "finished_at": new_finish, "created_read": not read, "force": force},

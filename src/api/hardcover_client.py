@@ -764,6 +764,7 @@ class HardcoverClient(JsonHttpClientBase):
         finished_at: str = None,
         expected_read_id: int = None,
         before_complete=None,
+        replace_start: bool = False,
     ) -> dict | None:
         """
         Update reading progress. Returns {"success": bool, "read_id": int} or None.
@@ -797,10 +798,12 @@ class HardcoverClient(JsonHttpClientBase):
 
         today = self._get_today_date()
         finished = (finished_at or today) if is_finished else None
-        started = existing.get("started_at")
+        # A confirmed date correction may replace the start of this exact, still-open read.
+        replace_start = replace_start and is_finished and bool(expected_read_id)
+        started = started_at if replace_start else existing.get("started_at")
         if started and finished and started > finished:
-            return {"success": False, "protected": True, "read_id": existing["id"]}
-        if not started and current_percentage > 0.02:
+            return {"success": False, "protected": True, "date_conflict": True, "read_id": existing["id"]}
+        if not started and not replace_start and current_percentage > 0.02:
             candidate = started_at or today
             if not finished or candidate <= finished:
                 started = candidate

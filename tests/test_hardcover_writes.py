@@ -118,8 +118,8 @@ def test_cannot_advance_a_different_open_read(hardcover):
     read = {"id": 34, "started_at": "2026-12-10", "finished_at": None}
     hardcover.post_json_with_retries.return_value = response({"user_book_reads": [read]})
     result = hardcover.update_progress(10, 70, current_percentage=0.35, expected_read_id=33)
-    assert hardcover.post_json_with_retries.call_count == 1
     assert result["protected"]
+    assert hardcover.post_json_with_retries.call_count == 1
 
 
 @pytest.fixture
@@ -159,6 +159,45 @@ def test_historical_finish_keeps_an_unknown_start_local_and_on_hardcover(linked_
     sent = http.call_args_list[2].kwargs["json_body"]["variables"]
     assert sent["startedAt"] is None
     assert sent["finishedAt"] == "2024-02-06"
+
+
+@pytest.mark.parametrize("start", ["2024-02-01", None])
+def test_explicit_date_sync_can_resolve_a_backdated_finish_only_on_the_same_open_read(linked_book, hardcover, start):
+    service, book = linked_book
+    db = service.database_service
+    db.update_book_reading_dates(book.id, started_at=start, finished_at="2024-02-06")
+    dates = ReadingDateService(db, hardcover, None)
+    container = SimpleNamespace(
+        sync_clients=lambda: {"Hardcover": HardcoverSyncClient(service)},
+        reading_date_service=lambda: dates,
+    )
+    read = {"id": 31, "started_at": "2025-01-01", "finished_at": None}
+    http = hardcover.post_json_with_retries
+    http.side_effect = [response({"me": [{"id": 1}]}), response({"user_book_reads": [read]})]
+    result = ReadingService(db).mark_complete_with_sync(book.id, container)
+    assert result["hardcover_protected"]
+    assert http.call_count == 2
+
+    for unsafe in (dict(read, id=32), dict(read, finished_at="2025-02-01")):
+        before = http.call_count
+        http.side_effect = [response({"user_books": [{"id": 10, "user_book_reads": [unsafe]}]})]
+        assert not dates.push_dates_to_hardcover(book.id, force=True, clear_missing=start is None)[0]
+        assert db.get_hardcover_details(book.id).read_conflict
+        assert http.call_count == before + 1
+
+    http.side_effect = [
+        response({"user_books": [{"id": 10, "user_book_reads": [read]}]}),
+        response({"user_book_reads": [read]}),
+        response({"update_user_book_read": {"user_book_read": {"id": 31}}}),
+        response({"insert_user_book": {"user_book": {"id": 10, "status_id": 3}}}),
+    ]
+    success, message = dates.push_dates_to_hardcover(book.id, force=True, clear_missing=start is None)
+    assert success, message
+    sent = http.call_args_list[-2].kwargs["json_body"]["variables"]
+    assert (sent["id"], sent["startedAt"], sent["finishedAt"], sent["pages"]) == (31, start, "2024-02-06", 320)
+    details = db.get_hardcover_details(book.id)
+    assert not details.read_conflict and not details.has_pending_sync
+    assert details.hardcover_status_id == 3
 
 
 def test_completion_cannot_finish_before_an_existing_hardcover_start(hardcover):

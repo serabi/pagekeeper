@@ -300,7 +300,7 @@ class HardcoverService:
             def remember_completion(read_id, started_at, finished_at):
                 # Persist the effective dates before the mutation, including any live start or default finish.
                 details.hardcover_user_book_read_id = read_id
-                details.pending_completion = {"started_at": started_at, "finished_at": finished_at}
+                details.pending_completion = {**dates, "started_at": started_at, "finished_at": finished_at}
                 self.database_service.save_hardcover_details(details)
 
             dates = details.pending_completion or {"started_at": book.started_at, "finished_at": book.finished_at}
@@ -315,6 +315,8 @@ class HardcoverService:
                 **({"audio_seconds": units} if audio else {}),
             )
             if response and response.get("protected"):
+                if response.get("date_conflict"):
+                    details.hardcover_user_book_read_id = response["read_id"]
                 details.read_conflict = pct > 0
                 details.pending_progress = details.pending_completion = None
                 self.database_service.save_hardcover_details(details)
