@@ -1,16 +1,15 @@
 # BookFusion Integration
 
-Enable [BookFusion](https://www.bookfusion.com) in Settings to send selected EPUBs from Grimmory or Calibre Desktop. You can also sync reading highlights back to PageKeeper.
+PageKeeper can send EPUBs from Calibre Desktop or Grimmory to [BookFusion](https://www.bookfusion.com), track your reading position and import highlights. Each feature has its own connection.
 
 ## Send an EPUB from Calibre Desktop
 
-PageKeeper reads one named library through Calibre’s built-in Content server.
-You can use it without Grimmory, KOReader or an audiobook. PageKeeper only
-requests the catalog and the EPUB you choose. It never opens Calibre’s database
-or starts an automatic upload.
+Calibre stores your books. PageKeeper reads the catalog, cover thumbnails and
+selected EPUBs through Calibre’s built-in Content server. It leaves your Calibre
+library untouched. You can track or pair a book without enabling BookFusion.
 
 1. In Calibre Desktop, choose **Connect/share → Start Content server**.
-   Keep the computer awake and the server running while you browse or send.
+   Keep the computer awake while you browse or download a book.
 2. In PageKeeper, open **Settings → Calibre** and enable **Content server**.
    Enter the base URL reachable from PageKeeper, such as `http://desktop.local:8080`.
    Omit `/opds`. In Docker, `localhost` refers to the container.
@@ -23,16 +22,50 @@ or starts an automatic upload.
    `library_id` from its link in the server’s `/opds` catalog. For example,
    `/opds?library_id=Family+Books` means the ID is `Family Books`.
    Use **Display Label** to give the library a shorter name.
-5. Choose **Test connection**, then **Save Settings**. Enable BookFusion and
-   enter its upload key in **Settings → BookFusion**.
-6. Open **Library Browser**, select your library, and browse or
-   search with Calibre’s search syntax. Check the Calibre book number in the
-   filename to distinguish similar editions. Send only the EPUBs you want.
+5. Choose **Test connection**, then **Save Settings**. Open **Library Browser**
+   and select your library. You can use Calibre search syntax or look up a
+   specific book by number, such as `id:8`.
+6. To send books, enable BookFusion and save the **Upload API Key** in
+   **Settings → BookFusion**. Select the EPUBs and choose **Review & send**.
+   This sends the files without adding them to your PageKeeper reading log.
 
 PageKeeper checks the library, book number, UUID and available file metadata
 again before downloading. If a book changed, refresh and select the edition again.
-Only EPUBs up to 100 MiB can be sent. If an upload is interrupted, check
+The limit is 100 MiB per EPUB. If an upload is interrupted, check
 BookFusion before retrying.
+
+### Keep a Calibre book in PageKeeper
+
+In **Library Browser**, choose **Pair or track** beside the title. Check the
+cover and author, or open **EPUB details** to see the library and filename.
+You can also search for the EPUB in **Add Book**.
+
+- **Track ebook** saves a reading record without audio. To add audio later,
+  open the book’s **Overview** and choose **Link** beside Audiobookshelf.
+- **Pair with audiobook** queues alignment with the Audiobookshelf recording
+  you select. Check the narrator and duration when several versions match.
+- Select **Send a copy to BookFusion** to **Send and track** or **Send and pair**.
+  PageKeeper sends the same EPUB it saved. If sending fails, **Retry sending
+  to BookFusion** uses the saved copy and leaves the pairing in place.
+
+PageKeeper keeps the selected EPUB in `/data/epub_cache`. Calibre can be
+offline while you align the book, add audio or sync progress. Include this
+directory in your backups. To track your place in BookFusion, [link the reader
+edition](#track-an-ebook-or-switch-to-audio). Uploading alone leaves your
+reading position untouched.
+
+### Check for a revised EPUB
+
+In **Overview**, choose **Check edition** beside **Calibre EPUB**. PageKeeper
+downloads the current EPUB for comparison. This also restores a missing or
+damaged copy if Calibre still has the same file.
+
+If the file changed, choose **Keep saved EPUB** or **Replace saved EPUB**.
+Replacing it clears the old ebook positions in PageKeeper, unlinks BookFusion
+progress and queues fresh alignment if there is audio. Your listening position,
+reading history, notes and highlights stay with the book. Confirm the new
+edition in **BookFusion progress** before syncing. If the file changes again
+during review, PageKeeper asks you to review the new copy.
 
 ## Choose what to connect
 
