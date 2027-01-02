@@ -1,5 +1,6 @@
 """Exercise Hardcover's GraphQL boundary without writing to a real library."""
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -8,6 +9,9 @@ from src.api.hardcover_client import HardcoverClient
 from src.db.database_service import DatabaseService
 from src.db.models import Book, HardcoverDetails
 from src.services.hardcover_service import HardcoverService
+from src.services.reading_date_service import ReadingDateService
+from src.services.reading_service import ReadingService
+from src.sync_clients.hardcover_sync_client import HardcoverSyncClient
 
 
 @pytest.fixture
@@ -114,8 +118,8 @@ def test_cannot_advance_a_different_open_read(hardcover):
     read = {"id": 34, "started_at": "2026-12-10", "finished_at": None}
     hardcover.post_json_with_retries.return_value = response({"user_book_reads": [read]})
     result = hardcover.update_progress(10, 70, current_percentage=0.35, expected_read_id=33)
-    assert result["protected"]
     assert hardcover.post_json_with_retries.call_count == 1
+    assert result["protected"]
 
 
 @pytest.fixture
@@ -130,6 +134,41 @@ def linked_book(tmp_path, hardcover):
     db.save_hardcover_details(details)
     yield HardcoverService(hardcover, db), book
     db.db_manager.close()
+
+
+def test_historical_finish_keeps_an_unknown_start_local_and_on_hardcover(linked_book, hardcover):
+    service, book = linked_book
+    db = service.database_service
+    db.update_book_reading_dates(book.id, finished_at="2024-02-06")
+    container = SimpleNamespace(
+        sync_clients=lambda: {"Hardcover": HardcoverSyncClient(service)},
+        reading_date_service=lambda: ReadingDateService(db, hardcover, None),
+    )
+    http = hardcover.post_json_with_retries
+    http.side_effect = [
+        response({"me": [{"id": 1}]}),
+        response({"user_book_reads": []}),
+        response({"insert_user_book_read": {"user_book_read": {"id": 31}}}),
+        response({"insert_user_book": {"user_book": {"id": 10, "status_id": 3}}}),
+    ]
+
+    result = ReadingService(db).mark_complete_with_sync(book.id, container)
+
+    assert result["success"] and not result.get("hardcover_pending")
+    assert db.get_book_by_id(book.id).started_at is None
+    sent = http.call_args_list[2].kwargs["json_body"]["variables"]
+    assert sent["startedAt"] is None
+    assert sent["finishedAt"] == "2024-02-06"
+
+
+def test_completion_cannot_finish_before_an_existing_hardcover_start(hardcover):
+    read = {"id": 31, "started_at": "2025-01-01", "finished_at": None}
+    hardcover.post_json_with_retries.return_value = response({"user_book_reads": [read]})
+
+    result = hardcover.update_progress(10, 320, current_percentage=1, is_finished=True, finished_at="2024-02-06")
+
+    assert result["protected"]
+    assert hardcover.post_json_with_retries.call_count == 1
 
 
 def test_completion_retry_uses_the_dates_actually_sent(linked_book, hardcover):
