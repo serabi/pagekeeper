@@ -663,7 +663,7 @@
                 {% if book.status not in ('pending', 'processing') %}
                 <div class="r-align-actions">
                     <button class="btn btn-warning btn-sm" type="button"
-                            onclick="showRdConfirm('Re-align', 'This will delete existing alignment data and re-process the book. This may take several minutes depending on your transcription method.', 'realign')">
+                            onclick="showRdConfirm('Re-align', 'This replaces the current alignment. {% if has_saved_transcript %}Keeping the transcript lets PageKeeper skip transcription if the audio is unchanged.{% else %}It may take several minutes.{% endif %}', 'realign')">
                         Re-align Book
                     </button>
                 </div>
@@ -761,6 +761,11 @@
             <div class="confirm-modal-icon confirm-icon-warning">&#9888;</div>
             <h3 class="confirm-modal-title" id="rd-confirm-title"></h3>
             <p class="confirm-modal-message" id="rd-confirm-msg"></p>
+            {% if has_saved_transcript %}
+            <p class="confirm-modal-message" id="rd-fresh-option" hidden>
+                <label><input type="checkbox" id="rd-fresh-transcript"> Delete the saved transcript</label>
+            </p>
+            {% endif %}
             <div class="confirm-modal-actions">
                 <button class="btn btn-secondary" onclick="closeRdConfirm()">Cancel</button>
                 <button class="btn btn-danger" id="rd-confirm-btn" onclick="rdConfirmExec()">Confirm</button>
@@ -1154,6 +1159,11 @@
 
         function showRdConfirm(title, msg, action) {
             _rdPendingAction = action;
+            var option = document.getElementById('rd-fresh-option');
+            if (option) {
+                option.hidden = action !== 'realign';
+                document.getElementById('rd-fresh-transcript').checked = false;
+            }
             document.getElementById('rd-confirm-title').textContent = title;
             document.getElementById('rd-confirm-msg').textContent = msg;
             document.getElementById('rd-confirm-btn').textContent = title;
@@ -1194,7 +1204,9 @@
                 document.body.appendChild(form);
                 form.submit();
             } else if (action === 'realign') {
-                fetch('/api/realign/' + encodeURIComponent(_rdAbsId), { method: 'POST', headers: {'Content-Type': 'application/json'} })
+                var fresh = document.getElementById('rd-fresh-transcript');
+                var query = fresh && fresh.checked ? '?fresh=1' : '';
+                fetch('/api/realign/' + encodeURIComponent(_rdAbsId) + query, { method: 'POST', headers: {'Content-Type': 'application/json'} })
                 .then(function(r) {
                     if (!r.ok) throw new Error('Request failed');
                     return r.json();
