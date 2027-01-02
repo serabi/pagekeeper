@@ -383,53 +383,68 @@ class AudioTranscriber:
         def label(i):
             return part_label if len(chunks) == 1 else f"{part_label}, chunk {i + 1} of {len(chunks)}"
 
+        def loading():
+            report("Loading transcription backend (the local model may download on first use)")
+
         check_current()
-        report("Loading transcription backend (the local model may download on first use)")
         with self._chunk_errors(label(missing[0])):
             free = shutil.disk_usage(source.parent).free - self.MIN_FREE_BYTES
             wav_bytes = math.ceil(max(chunks[i]["duration"] for i in missing) * 32000) + 4096
             slots = max(1, min(len(missing), free // wav_bytes))
+            # Splitting the decoder threads slows down one full chunk with a short tail.
+            if len(missing) == 2 and chunks[missing[-1]]["duration"] < self.CHUNK_SECONDS / 2:
+                slots = 1
             prepare = getattr(provider, "prepare", None)
-            workers = prepare(slots) if prepare else 1
+            workers = prepare(slots, on_load=loading) if prepare else 1
 
-        stop = Event()
-        pending = {}
-        options = {"stop": stop} if workers > 1 else {}
-        if workers > 1:
+        def cut(i):
+            check_current()
+            output = Path(scratch) / f"chunk-{i}.wav"
+            with self._chunk_errors(label(i)):
+                self._prepare_chunk(source, output, i * self.CHUNK_SECONDS, chunks[i]["duration"], check_current)
+            return output
+
+        def transcribe(output, **options):
+            segments = provider.transcribe(output, **options)
+            if not isinstance(segments, list):
+                raise ValueError("Invalid transcription response")
+            return [{"start": float(s["start"]), "end": float(s["end"]), "text": s["text"]} for s in segments]
+
+        with TemporaryDirectory(dir=source.parent, prefix="chunks-") as scratch:
+            if workers == 1:
+                for i in missing:
+                    report(f"Preparing {label(i)}")
+                    output = cut(i)
+                    report(f"Transcribing {label(i)}")
+                    with self._chunk_errors(label(i)):
+                        result = transcribe(output)
+                    output.unlink(missing_ok=True)
+                    yield i, result
+                return
+
             report(f"Transcribing {part_label}")
-        with TemporaryDirectory(dir=source.parent, prefix="chunks-") as scratch, ThreadPoolExecutor(workers) as pool:
-            try:
-                while missing or pending:
-                    while missing and len(pending) < workers:
-                        check_current()
-                        i = missing.popleft()
-                        output = Path(scratch) / f"chunk-{i}.wav"
-                        if workers == 1:
-                            report(f"Preparing {label(i)}")
-                        with self._chunk_errors(label(i)):
-                            self._prepare_chunk(
-                                source, output, i * self.CHUNK_SECONDS, chunks[i]["duration"], check_current
-                            )
-                        if workers == 1:
-                            report(f"Transcribing {label(i)}")
-                        pending[pool.submit(provider.transcribe, output, **options)] = (i, output)
+            pending = {}
+            stop = Event()
+            with ThreadPoolExecutor(workers) as pool:
+                try:
+                    while missing or pending:
+                        while missing and len(pending) < workers:
+                            i = missing.popleft()
+                            output = cut(i)
+                            with self._chunk_errors(label(i)):
+                                pending[pool.submit(transcribe, output, stop=stop)] = (i, output)
 
-                    done, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
-                    check_current()
-                    for future in done:
-                        i, output = pending.pop(future)
-                        output.unlink(missing_ok=True)
-                        with self._chunk_errors(label(i)):
-                            segments = future.result()
-                            if not isinstance(segments, list):
-                                raise ValueError("Invalid transcription response")
-                            result = [
-                                {"start": float(s["start"]), "end": float(s["end"]), "text": s["text"]}
-                                for s in segments
-                            ]
-                        yield i, result
-            finally:
-                stop.set()
+                        done, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+                        check_current()
+                        # Save successes before surfacing a sibling failure from the same batch.
+                        for future in sorted(done, key=lambda f: f.exception() is not None):
+                            i, output = pending.pop(future)
+                            output.unlink(missing_ok=True)
+                            with self._chunk_errors(label(i)):
+                                result = future.result()
+                            yield i, result
+                finally:
+                    stop.set()
 
     @time_execution
     def process_audio(self, abs_id, audio_urls, full_book_text=None, progress_callback=None,
