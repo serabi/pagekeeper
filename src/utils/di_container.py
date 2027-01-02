@@ -128,14 +128,11 @@ class Container(containers.DeclarativeContainer):
     storyteller_client = providers.Singleton(StorytellerAPIClient)
 
     # Storyteller Submission Service
-    storyteller_import_dir = providers.Callable(lambda: os.environ.get("STORYTELLER_IMPORT_DIR", "").strip() or None)
-
     storyteller_submission_service = providers.Singleton(
         StorytellerSubmissionService,
         storyteller_client=storyteller_client,
         abs_client=abs_client,
         database_service=database_service,
-        import_dir=storyteller_import_dir,
     )
 
     # Transcriber

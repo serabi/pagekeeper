@@ -1,18 +1,22 @@
 """Book intake orchestration for matching and import flows."""
 
 import logging
+import os
 import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from sqlalchemy.exc import IntegrityError
 
+from src.api.storyteller_readium import available_formats
 from src.db.book_repository import KoSyncOwnershipConflict
 from src.db.models import Book, StorytellerSubmission
 from src.services.kosync_service import ensure_kosync_document
+from src.services.library_browser import MAX_EPUB_BYTES, LibraryError, validate_epub
 from src.utils.logging_utils import sanitize_log_data
-from src.utils.managed_epub import REVIEW_EPUB, is_calibre_book
+from src.utils.managed_epub import REVIEW_EPUB, cache_lock, is_calibre_book, managed_filename, save_managed_epub
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +81,7 @@ class BookIntakeService:
         self.get_kosync_id_for_ebook = get_kosync_id_for_ebook
         self.attempt_hardcover_automatch = attempt_hardcover_automatch
 
-    def import_audio_only(self, *, abs_id, title, duration, author=None, subtitle=None) -> Book:
+    def import_audio_only(self, *, abs_id, title, duration, author=None, subtitle=None, storyteller_uuid=None) -> Book:
         existing = self.database_service.get_book_by_abs_id(abs_id)
         if is_calibre_book(existing):
             return existing
@@ -89,6 +93,7 @@ class BookIntakeService:
             status="not_started",
             duration=duration,
             sync_mode="audiobook",
+            storyteller_uuid=storyteller_uuid,
             author=author,
             subtitle=subtitle,
         )
@@ -97,6 +102,9 @@ class BookIntakeService:
         self.attempt_hardcover_automatch(self.container, book)
         self.database_service.resolve_suggestion(abs_id)
         self.database_service.resolve_detected_book(abs_id, source="abs")
+        if storyteller_uuid:
+            self.database_service.resolve_suggestion(storyteller_uuid, source="storyteller")
+            self.database_service.resolve_detected_book(storyteller_uuid, source="storyteller")
         return book
 
     def import_ebook_only(
@@ -229,7 +237,42 @@ class BookIntakeService:
         confirm_combine=False,
         confirmed_merge_book_id=None,
     ) -> IntakeResult:
-        prepared = self._prepare_mapping(abs_id, ebook_filename, ebook_source_id, expected_ebook_kosync_id)
+        storyteller_epub = None
+        if storyteller_uuid and not ebook_filename:
+            client = self.container.storyteller_client()
+            details = client.get_book_details(storyteller_uuid) if client.is_configured() else None
+            if not details:
+                return IntakeResult(error="Could not load this Storyteller edition.", status_code=404)
+            formats = set(available_formats(details))
+            if "ebook" not in formats:
+                if detected_source or "audiobook" not in formats or not client.supports_v3():
+                    return IntakeResult(error="Choose an EPUB to pair with this Storyteller edition.")
+                if self.database_service.get_book_by_abs_id(abs_id):
+                    return IntakeResult(error="Link Storyteller from the existing audiobook entry.", status_code=409)
+                book = self.import_audio_only(
+                    abs_id=abs_id,
+                    title=title,
+                    duration=duration,
+                    author=author,
+                    subtitle=subtitle,
+                    storyteller_uuid=storyteller_uuid,
+                )
+                return IntakeResult(book=book)
+            try:
+                content = client.download_ebook(storyteller_uuid, MAX_EPUB_BYTES)
+                validate_epub(content, for_reading=True)
+            except LibraryError as exc:
+                return IntakeResult(error=str(exc), status_code=exc.status)
+            except Exception as exc:
+                logger.warning("Storyteller EPUB download failed (%s)", type(exc).__name__)
+                return IntakeResult(error="Could not download the original EPUB. Select a local copy.", status_code=502)
+            original = Path(details["ebook"]["filepath"]).name
+            storyteller_epub = (original, content)
+            ebook_filename = managed_filename(content, source="storyteller")
+
+        prepared = self._prepare_mapping(
+            abs_id, ebook_filename, ebook_source_id, expected_ebook_kosync_id, storyteller_epub=storyteller_epub
+        )
         if isinstance(prepared, IntakeResult):
             return prepared
 
@@ -277,17 +320,20 @@ class BookIntakeService:
         complete_claim = _complete_claim if processing_token else None
 
         try:
-            result = self._apply_mapping(
-                prepared,
-                title=title,
-                duration=duration,
-                storyteller_uuid=storyteller_uuid,
-                storyteller_submit=storyteller_submit,
-                author=author,
-                subtitle=subtitle,
-                renew_claim=renew_claim,
-                complete_claim=complete_claim,
-            )
+            with cache_lock if storyteller_epub else nullcontext():
+                if storyteller_epub:
+                    save_managed_epub(self.epub_cache_dir, storyteller_epub[1], source="storyteller")
+                result = self._apply_mapping(
+                    prepared,
+                    title=title,
+                    duration=duration,
+                    storyteller_uuid=storyteller_uuid,
+                    storyteller_submit=storyteller_submit,
+                    author=author,
+                    subtitle=subtitle,
+                    renew_claim=renew_claim,
+                    complete_claim=complete_claim,
+                )
             return result
         except _MergeIdentityChanged:
             if processing_token:
@@ -466,12 +512,18 @@ class BookIntakeService:
             return self._combine_conflict(prepared.merge_book)
         return IntakeResult(book=prepared.current_book)
 
-    def _prepare_mapping(self, abs_id, ebook_filename, ebook_source_id, expected_ebook_kosync_id):
-        bl_match, bl_match_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
-        if ebook_source_id and not bl_match:
-            return IntakeResult(error="Selected Grimmory book was not found", status_code=404)
-        ebook_filename = (bl_match or {}).get("fileName") or ebook_filename
-        kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_match, bl_match_client, ebook_source_id)
+    def _prepare_mapping(
+        self, abs_id, ebook_filename, ebook_source_id, expected_ebook_kosync_id, *, storyteller_epub=None
+    ):
+        if storyteller_epub:
+            bl_match, bl_match_client, ebook_source_id = None, None, None
+            kosync_doc_id = self.container.ebook_parser().get_kosync_id_from_bytes(*storyteller_epub)
+        else:
+            bl_match, bl_match_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
+            if ebook_source_id and not bl_match:
+                return IntakeResult(error="Selected Grimmory book was not found", status_code=404)
+            ebook_filename = (bl_match or {}).get("fileName") or ebook_filename
+            kosync_doc_id = self._get_kosync_id_for_mapping(ebook_filename, bl_match, bl_match_client, ebook_source_id)
         if not kosync_doc_id:
             logger.warning("Cannot compute KOSync ID for '%s'", sanitize_log_data(ebook_filename))
             return IntakeResult(error="Could not compute KOSync ID for ebook", status_code=404)
@@ -550,7 +602,7 @@ class BookIntakeService:
             )
         else:
             merge_metadata = {
-                "storyteller_uuid": storyteller_uuid,
+                "storyteller_uuid": storyteller_uuid or None,
                 "original_ebook_filename": None,
                 "abs_ebook_item_id": None,
                 "ebook_item_id": None,
@@ -618,11 +670,20 @@ class BookIntakeService:
                 logger.warning("Pairing committed after its processing lease expired")
                 return IntakeResult(book=book)
 
+        if storyteller_submit and os.getenv("STORYTELLER_ENABLED", "").lower() != "false":
+            try:
+                reservation = self._create_storyteller_reservation(prepared.abs_id)
+                if reservation and not reservation.storyteller_uuid:
+                    self._submit_to_storyteller_async(prepared.abs_id, title, prepared.ebook_filename, reservation.id)
+            except Exception as exc:
+                logger.warning("Pairing committed but Storyteller scheduling failed: %s", exc)
+
         try:
             ensure_kosync_document(book, self.database_service)
             self._record_grimmory_source(prepared.kosync_doc_id, prepared.ebook_source_id)
-            if storyteller_submit:
-                self._create_storyteller_reservation(prepared.abs_id)
+            if desired.storyteller_uuid:
+                self.database_service.resolve_suggestion(desired.storyteller_uuid, source="storyteller")
+                self.database_service.resolve_detected_book(desired.storyteller_uuid, source="storyteller")
             self._resolve_mapping_suggestions(
                 prepared.abs_id,
                 prepared.kosync_doc_id,
@@ -645,8 +706,6 @@ class BookIntakeService:
                 self._add_to_grimmory_shelf(
                     prepared.grimmory_client, original_ebook_filename or prepared.ebook_filename
                 )
-            if storyteller_submit:
-                self._submit_to_storyteller_async(prepared.abs_id, title, prepared.ebook_filename)
         except Exception as exc:
             logger.warning("Pairing committed but external follow-up failed: %s", exc)
 
@@ -672,7 +731,14 @@ class BookIntakeService:
         self.database_service.save_storyteller_submission(submission)
         return submission
 
-    def _submit_to_storyteller_async(self, abs_id, book_title, ebook_filename):
+    def _submit_to_storyteller_async(self, abs_id, book_title, ebook_filename, submission_id=None):
+        if submission_id is None:
+            book = self.database_service.get_book_by_abs_id(abs_id)
+            submission = self.database_service.get_active_storyteller_submission_by_book_id(book.id) if book else None
+            if not submission:
+                return
+            submission_id = submission.id
+
         def _do_submit():
             submission_succeeded = False
             try:
@@ -691,7 +757,9 @@ class BookIntakeService:
                 )
                 audio_files = self.container.abs_client().get_audio_files(abs_id)
                 if epub_path and audio_files:
-                    result = st_sub_svc.submit_book(abs_id, book_title, Path(epub_path), audio_files)
+                    result = st_sub_svc.submit_book(
+                        abs_id, book_title, Path(epub_path), audio_files, submission_id=submission_id
+                    )
                     submission_succeeded = result.success
                     if not submission_succeeded:
                         logger.warning("Storyteller submission failed for '%s': %s", book_title, result.error)
@@ -706,18 +774,16 @@ class BookIntakeService:
                 logger.warning("Storyteller submission error for '%s': %s", book_title, e)
             finally:
                 if not submission_succeeded:
-                    self._mark_storyteller_submission_failed(abs_id)
+                    try:
+                        self.database_service.update_storyteller_submission_status(submission_id, "failed")
+                    except Exception as exc:
+                        logger.debug("Failed to mark Storyteller submission as failed: %s", exc)
 
-        threading.Thread(target=_do_submit, daemon=True).start()
-
-    def _mark_storyteller_submission_failed(self, abs_id):
         try:
-            book = self.database_service.get_book_by_abs_id(abs_id)
-            submission = self.database_service.get_active_storyteller_submission_by_book_id(book.id) if book else None
-            if submission:
-                self.database_service.update_storyteller_submission_status(submission.id, "failed")
-        except Exception as e:
-            logger.debug("Failed to mark Storyteller submission as failed: %s", e)
+            threading.Thread(target=_do_submit, daemon=True).start()
+        except RuntimeError:
+            self.database_service.update_storyteller_submission_status(submission_id, "failed")
+            raise
 
     def _add_to_grimmory_shelf(self, bl_client, ebook_filename):
         if not bl_client:
