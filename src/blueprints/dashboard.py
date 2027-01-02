@@ -60,6 +60,7 @@ def index():
         direction = "asc" if sort in ("title", "status") else "desc"
     page = max(1, request.args.get("page", 1, type=int))
     page_size = 36
+    recent_limit = 10  # One row at the dashboard’s maximum width.
     books, total_books, page = database_service.get_dashboard_page(
         page=page, page_size=page_size, search=search, filter_name=filter_name, sort=sort, direction=direction,
     )
@@ -67,7 +68,7 @@ def index():
     library_size = len(books)
     if show_recent and total_books > page_size:
         recent, _, _ = database_service.get_dashboard_page(
-            page=1, page_size=5, search="", filter_name="currently_reading", sort="last_sync", direction="desc",
+            page=1, page_size=recent_limit, search="", filter_name="currently_reading", sort="last_sync", direction="desc",
         )
         page_ids = {book.id for book in books}
         books = books + [book for book in recent if book.id not in page_ids]
@@ -419,7 +420,7 @@ def index():
     return render_template(
         "index.html",
         mappings=mappings[:library_size],
-        recent_books=recent_books[:5],
+        recent_books=recent_books[:recent_limit],
         integrations=integrations,
         dashboard_filters=filters,
         dashboard_sorts=sorts,
