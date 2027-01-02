@@ -108,11 +108,7 @@ class StorytellerSyncClient(SyncClient):
                 text = self.ebook_parser.resolve_locator_id(epub, href, fragment)
                 if text:
                     return text
-        # A centered excerpt would locate its beginning, up to 400 characters before the reader.
-        path = self.ebook_parser.resolve_book_path(epub)
-        full_text, _ = self.ebook_parser.extract_text_and_map(path)
-        index = int(len(full_text) * pct)
-        return full_text[index : index + 400] or full_text[-400:]
+        return self.ebook_parser.get_text_at_position(epub, {"pct": pct})
 
     def get_locator_from_text(self, txt, epub_file_name, hint_percentage):
         if hint_percentage in (0, 1):

@@ -316,7 +316,7 @@ class TestKosyncDocument(unittest.TestCase):
 
 
 class _KosyncMockContainer:
-    """Lightweight mock container to avoid importing epubcfi (Docker-only)."""
+    """Lightweight mock container to avoid the full dependency graph."""
 
     def __init__(self):
         self.mock_sync_manager = Mock()
@@ -372,7 +372,7 @@ class TestKosyncEndpoints(unittest.TestCase):
 
         cls.database_service = DatabaseService(cls.db_path)
         cls.addClassCleanup(cls.database_service.db_manager.close)
-        # Use MockContainer to avoid epubcfi import chain
+        # Use MockContainer to avoid the full dependency graph
         cls.mock_container = _KosyncMockContainer()
         # create_app bootstraps settings into os.environ; snapshot and restore
         # so feature flags (e.g. GRIMMORY_ENABLED) do not leak into later tests.

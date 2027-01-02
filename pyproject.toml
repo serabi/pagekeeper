@@ -9,7 +9,6 @@ dependencies = [
     "faster-whisper==1.2.1",
     "av==18.1.1",
     "ebooklib==0.21",
-    "epubcfi==0.0.6",
     "beautifulsoup4==4.15.0",
     "soupsieve==4.1.6",
     "rapidfuzz==4.0.1",
@@ -27,7 +26,7 @@ dependencies = [
 ]
 
 [tool.pytest.ini_options]
-markers = ["docker: tests requiring Docker (epubcfi, ffmpeg)"]
+markers = ["docker: tests requiring Docker (ffmpeg)"]
 
 [tool.ruff]
 target-version = "py311"
