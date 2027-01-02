@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="static/grimmory-app.png" alt="PageKeeper" width="128">
+<img src="static/icon-180.png" alt="PageKeeper" width="128">
 
 **Track your reading history across every app and every book format!**
 
@@ -17,14 +17,11 @@
 
 ## What is PageKeeper?
 
-PageKeeper is a self-hosted reading companion that aligns your books across multiple self-hosted platforms, tracks what you read, and also acts as a reading journal for your notes. PageKeeper is a **reading tracker**: it knows which books you're reading, how far along you are in those books, when you started and finished, and keeps a journal of your progress. On top of that, PageKeeper can **sync your position** between audiobook and ebook platforms by building an alignment map between the audio and the text. Once that map is built, jumping between formats is seamless.
+PageKeeper tracks your reading across ebooks and audiobooks. See what you're reading, when you started and finished each book, and the notes you made along the way. You host it on your own server.
+
+When you pair an audiobook with an ebook, PageKeeper maps the narration to the text. Pause an audiobook on your commute and pick up at the same passage on your e-reader.
 
 Right now, PageKeeper is managed by one person. Contributions are welcome - you can read more about how to contribute [here](CONTRIBUTING.md).
-
-<div align="center">
-<img src="static/2026-03-05 - PageKeeper Preview.png" alt="PageKeeper dashboard preview" width="700">
-</div>
-
 
 ### Origin story
 
@@ -85,6 +82,14 @@ docker compose up -d
 ```
 
 4. Open the dashboard at `http://localhost:4477` and configure your integrations in **Settings**.
+
+### Choose a theme
+
+Open **Settings → General → Theme** to switch between nine themes. PageKeeper starts with Catppuccin Macchiato. You can also choose Mocha, Frappé, Latte, VICI Retro, or the light and dark versions of Lilac Dusk and Raspberry Sunrise.
+
+Your choice applies immediately and stays in this browser. You can use a different theme on each device.
+
+![General settings with Macchiato selected in the Theme menu](static/settings-macchiato.png)
 
 ### Local Whisper on CPU
 
@@ -177,7 +182,7 @@ docker compose up -d
 By default, `docker-compose.example.yml` uses the `latest` tag. To pin to a specific release:
 
 ```yaml
-image: ghcr.io/serabi/pagekeeper:0.1.3
+image: ghcr.io/serabi/pagekeeper:0.1.17
 ```
 
 Available tags are listed on the [packages page](https://github.com/serabi/pagekeeper/pkgs/container/pagekeeper).
