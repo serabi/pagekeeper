@@ -13,202 +13,173 @@
     <link rel="stylesheet" href="/static/css/layout.css">
     <link rel="stylesheet" href="/static/css/components.css">
     <link rel="stylesheet" href="/static/css/reading.css">
+    <link rel="stylesheet" href="/static/css/book-page.css">
 </head>
 
 <body>
     {% include 'partials/navbar.html' %}
+    {% from 'partials/book_page_macros.html' import back_link, chevron, dots, close_button %}
 
-    <div class="container r-detail-container" id="main" role="main">
-        <a href="/reading/tbr" class="r-back-link">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 12L6 8L10 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            Want to Read
-        </a>
+    <div class="container bp-page" id="main" role="main">
+        {{ back_link('/reading/tbr', 'Want to Read') }}
 
-        {# ── Hero Section ── #}
-        <div class="r-detail-hero">
-            {% if item.cover_url %}
-            <div class="r-hero-bg" style="background-image: url('{{ item.cover_url|e }}')"></div>
-            {% endif %}
-            <div class="r-hero-content">
-                <div class="r-hero-cover">
-                    {% if item.cover_url %}
-                    <img src="{{ item.cover_url|e }}" alt="" id="tbr-cover-img">
-                    <div class="r-cover-placeholder hidden"></div>
-                    {% else %}
-                    <div class="r-cover-placeholder"></div>
-                    {% endif %}
-                    <button type="button" class="r-change-cover-btn" id="change-cover-btn" title="Change cover">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                        Change Cover
-                    </button>
-                </div>
-                <div class="r-hero-info">
-                    <h1 class="r-detail-title">{{ item.title|e }}{% if item.subtitle %}: {{ item.subtitle|e }}{% endif %}</h1>
-                    {% if item.author %}
-                    <div class="r-detail-author">{{ item.author|e }}</div>
-                    {% endif %}
-
-                    <div class="r-detail-badges">
-                        {% set source_labels = {
-                            'manual': 'Manual',
-                            'open_library': 'Open Library',
-                            'hardcover_search': 'Hardcover',
-                            'hardcover_wtr': 'HC Want to Read',
-                            'hardcover_list': item.hardcover_list_name or 'HC List',
-                        } %}
-                        {% set source_colors = {
-                            'hardcover_search': 'hc',
-                            'hardcover_wtr': 'hc',
-                            'hardcover_list': 'hc',
-                            'open_library': 'ol',
-                        } %}
-                        <span class="tbr-source-badge tbr-source-badge--{{ source_colors.get(item.source, 'manual') }}">{{ source_labels.get(item.source, item.source) }}</span>
-                        {% if linked_book %}
-                        <span class="status-badge status-{{ linked_book.status }}">{{ linked_book.status|replace('_', ' ')|title }}</span>
-                        {% endif %}
-                    </div>
-
-                    {# Info row: rating, pages, year #}
-                    {% set info_parts = [] %}
-                    {% set has_rating = item.rating is not none %}
-                    {% if item.rating is not none %}
-                        {% set _ = info_parts.append('%.1f'|format(item.rating)) %}
-                    {% endif %}
-                    {% if item.page_count %}
-                        {% set _ = info_parts.append(item.page_count|string ~ 'p') %}
-                    {% endif %}
-                    {% if item.release_year %}
-                        {% set _ = info_parts.append(item.release_year|string) %}
-                    {% endif %}
-                    {% if info_parts %}
-                    <div class="r-tbr-card-info" style="font-size: 14px; margin-top: 8px;">
-                        {% for part in info_parts %}
-                        <span>{% if has_rating and loop.first %}<span class="r-tbr-card-info-star">&#9733;</span> {% endif %}{{ part }}</span>
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-
-                    {% if genres %}
-                    <div class="tbr-genre-pills">
-                        {% for genre in genres %}
-                        <span class="r-tbr-card-genre-pill">{{ genre }}</span>
-                        {% endfor %}
-                    </div>
-                    {% endif %}
-
-                    {# Action buttons #}
-                    <div class="r-hero-actions tbr-hero-actions">
-                        <button class="r-hero-action-btn{% if item.priority %} r-hero-action-btn--upnext-active{% endif %}"
-                                type="button" id="up-next-btn" data-priority="{{ item.priority or 0 }}">
-                            {% if item.priority %}★ Up Next{% else %}☆ Up Next{% endif %}
-                        </button>
-                        {% if linked_book %}
-                        <button class="r-hero-action-btn r-hero-action-btn--start" type="button" id="start-reading-btn"
-                                data-item-id="{{ item.id }}" data-book-id="{{ linked_book.id }}">
-                            Start Reading
-                        </button>
-                        {% else %}
-                        <button class="r-hero-action-btn r-hero-action-btn--start" type="button" id="start-reading-btn"
-                                data-item-id="{{ item.id }}" data-unlinked="true">
-                            Start Reading
-                        </button>
-                        {% endif %}
-                        <button class="r-hero-action-btn" type="button" id="edit-toggle-btn">Edit</button>
-                        <button class="r-hero-action-btn r-hero-action-btn--danger" type="button" id="remove-btn"
-                                data-item-id="{{ item.id }}"
-                                data-is-hc="{{ 'true' if item.source and item.source.startswith('hardcover') and item.hardcover_book_id else 'false' }}">
-                            Remove
-                        </button>
-                    </div>
-                </div>
+        <div class="bp-hero">
+            <div class="bp-cover">
+                {% if item.cover_url %}<img src="{{ item.cover_url }}" alt="">{% endif %}
+                <div class="bp-cover-placeholder{% if item.cover_url %} hidden{% endif %}"></div>
             </div>
+            <div>
+                <h1 class="bp-title">{{ item.title }}{% if item.subtitle %}: {{ item.subtitle }}{% endif %}</h1>
+                {% if item.author %}<p class="bp-author">{{ item.author }}</p>{% endif %}
+            </div>
+            <div class="bp-hero-rest">
+                <div class="bp-status">
+                    <span><span id="up-next" {% if not item.priority %}hidden{% endif %}>Up next · </span>Want to read{% if item.rating is not none %} · <span aria-hidden="true">★</span> <span class="visually-hidden">Average rating</span>{{ '%.1f'|format(item.rating) }}{% endif %}</span>
+                </div>
+                <button class="bp-main" type="button" id="start-reading">Start reading</button>
+                <p class="bp-feedback" id="bp-feedback" role="status"></p>
+            </div>
+            <button class="bp-more" id="book-more" type="button" aria-label="More actions" aria-haspopup="dialog" aria-expanded="false" data-open="book-menu">{{ dots() }}</button>
         </div>
 
-        {# ── About Section ── #}
         {% if item.description %}
-        <section class="r-detail-section">
-            <h3 class="r-section-title">About</h3>
-            <div class="tbr-description">{{ item.description | sanitize_html }}</div>
-        </section>
+        <div class="bp-desc" data-clamp="7">{{ item.description | sanitize_html }}</div>
+        {% endif %}
+        {% set facts = ['%s pages'|format(item.page_count) if item.page_count, item.release_year]|select|list %}
+        {% if facts or genres %}
+        <p class="bp-facts">
+            {{- facts|join(' · ') -}}
+            {%- if facts and genres %}<br>{% endif -%}
+            {{- genres|join(', ') if genres -}}
+        </p>
         {% endif %}
 
-        {# ── Notes Section ── #}
-        <section class="r-detail-section">
-            <h3 class="r-section-title">Notes</h3>
-            <div class="tbr-notes-field">
-                <textarea id="tbr-notes" rows="3" placeholder="Add personal notes..." class="r-tbr-detail-notes">{{ (item.notes or '')|e }}</textarea>
-                <button class="btn btn-secondary" id="save-notes-btn" type="button" style="align-self: flex-end; font-size: 12px; padding: 5px 14px;">Save</button>
-            </div>
-        </section>
+        <form class="bp-note" id="note-form">
+            <textarea id="tbr-notes" aria-label="Note" placeholder="Add a note" rows="1">{{ item.notes or '' }}</textarea>
+            <div class="bp-actions"><button type="submit" class="bp-main">Save note</button></div>
+            <p class="bp-feedback" id="note-status" role="status"></p>
+        </form>
 
-        {# ── Edit Section (hidden by default) ── #}
-        <section class="r-detail-section" id="edit-section" style="display: none;">
-            <h3 class="r-section-title">Edit Book</h3>
-            <div class="tbr-edit-form">
-                <input type="text" id="edit-title" class="search-box" placeholder="Title" value="{{ item.title|e }}">
-                <input type="text" id="edit-author" class="search-box" placeholder="Author" value="{{ item.author|default('', true)|e }}">
-                <input type="text" id="edit-subtitle" class="search-box" placeholder="Subtitle" value="{{ item.subtitle|default('', true)|e }}">
-                <textarea id="edit-description" class="search-box" rows="4" placeholder="Description">{{ item.description|default('', true)|e }}</textarea>
-                <textarea id="edit-notes" class="search-box" rows="2" placeholder="Notes">{{ item.notes|default('', true)|e }}</textarea>
-                <div class="tbr-edit-row">
-                    <input type="number" id="edit-pages" class="search-box" placeholder="Pages" value="{{ item.page_count or '' }}">
-                    <input type="number" id="edit-year" class="search-box" placeholder="Year" value="{{ item.release_year or '' }}">
-                </div>
-                <div class="tbr-edit-actions">
-                    <button class="btn btn-primary" id="save-edits-btn" type="button">Save Changes</button>
-                    <button class="btn btn-secondary" id="change-cover-edit-btn" type="button">Change Cover</button>
-                    {% if item.hardcover_book_id %}
-                    <button class="btn btn-secondary" id="change-hc-btn" type="button">Change HC Link</button>
-                    <button class="btn btn-secondary" id="unlink-hc-btn" type="button">Unlink Hardcover</button>
-                    {% elif hc_configured %}
-                    <button class="btn btn-secondary" id="link-hc-btn" type="button">Link to Hardcover</button>
-                    {% endif %}
-                </div>
-            </div>
-        </section>
-
-        {# ── Library Link Section ── #}
-        <section class="r-detail-section">
-            <h3 class="r-section-title">Library Link</h3>
-            {% if linked_book %}
-            <div class="tbr-library-linked">
-                <a href="/reading/book/{{ linked_book.id }}" class="tbr-linked-book-card">
-                    <div class="tbr-linked-book-info">
-                        <span class="tbr-linked-book-title">{{ linked_book.title|e }}</span>
-                        <span class="tbr-linked-book-status status-badge status-{{ linked_book.status }}">{{ linked_book.status|replace('_', ' ')|title }}</span>
-                    </div>
-                    <span class="tbr-linked-book-arrow">&#8594;</span>
-                </a>
-                <button class="btn btn-secondary" id="unlink-library-btn" type="button" style="font-size: 12px; margin-top: 8px;">Unlink</button>
-            </div>
-            {% else %}
-            <div class="tbr-library-search" id="library-search-section">
-                <p style="color: var(--color-text-muted); font-size: 13px; margin: 0 0 10px;">Link this TBR item to a book in your library to enable "Start Reading".</p>
-                <div class="tbr-library-search-row">
-                    <input type="text" id="library-search-input" class="search-box" placeholder="Search library by title..." autocomplete="off">
-                </div>
-                <div id="library-search-results" class="tbr-library-results"></div>
-            </div>
-            {% endif %}
-        </section>
-
-        {# ── Footer info ── #}
-        <div class="tbr-detail-footer-info">
-            {% if item.added_at %}
-            Added {{ item.added_at.strftime('%b %d, %Y') }}
-            {% endif %}
-            {% if item.hardcover_slug %}
-             &middot; <a href="{{ get_hardcover_book_url(item.hardcover_slug) }}" target="_blank" rel="noopener" style="color: var(--color-text-faint);">View on Hardcover &#8599;</a>
-            {% endif %}
+        {% if linked_book %}
+        <div class="bp-row">
+            <span>In your library <small>{{ linked_book.title }}</small></span>
+            <button type="button" class="bp-link bp-row-end" id="unlink-library">Unlink</button>
+            <a class="bp-link" href="/reading/book/{{ linked_book.id }}">View</a>
         </div>
+        {% else %}
+        <button type="button" class="bp-row" id="choose-library">
+            In your library <span class="bp-row-end">Choose a book</span> {{ chevron() }}
+        </button>
+        {% endif %}
+        {% if item.hardcover_slug %}
+        <a class="bp-row" href="{{ get_hardcover_book_url(item.hardcover_slug) }}" target="_blank" rel="noopener noreferrer">View on Hardcover <span class="bp-row-end" aria-hidden="true">↗</span></a>
+        {% endif %}
+        {% set source = {
+            'open_library': 'Open Library',
+            'hardcover_search': 'Hardcover',
+            'hardcover_wtr': 'Hardcover',
+            'hardcover_list': item.hardcover_list_name or 'a Hardcover list',
+        }.get(item.source) %}
+        {% if source or item.added_at %}<p class="bp-facts">Added{% if item.added_at %} {{ item.added_at|short_date }}{% endif %}{% if source %} from {{ source }}{% endif %}</p>{% endif %}
     </div>
 
-    <script>
-        var TBR_ITEM_ID = {{ item.id }};
-        var HC_CONFIGURED = {{ 'true' if hc_configured else 'false' }};
-    </script>
+    <dialog class="bp-dialog bp-menu" id="book-menu" data-anchor="book-more" aria-label="Book actions">
+        <div class="bp-dialog-head">
+            {% if item.cover_url %}<img src="{{ item.cover_url }}" alt="">{% endif %}
+            <div><h2>{{ item.title }}</h2>{% if item.author %}<p>{{ item.author }}</p>{% endif %}</div>
+            {{ close_button() }}
+        </div>
+        <button class="bp-menu-item" type="button" id="toggle-up-next" data-priority="{{ item.priority or 0 }}">{{ 'Remove from Up Next' if item.priority else 'Add to Up Next' }}</button>
+        <button class="bp-menu-item" type="button" data-open="edit-dialog">Edit details</button>
+        <button class="bp-menu-item" type="button" id="change-cover">Change cover</button>
+        {% if hc_configured or item.hardcover_book_id %}
+        <button class="bp-menu-item" type="button" data-open="hardcover-dialog">Hardcover link</button>
+        {% endif %}
+        <hr>
+        <button class="bp-menu-item bp-danger" type="button" data-open="remove-dialog">Remove</button>
+    </dialog>
+
+    <dialog class="bp-dialog" id="edit-dialog" aria-labelledby="edit-title-heading">
+        <div class="bp-dialog-head"><h2 id="edit-title-heading">Edit details</h2>{{ close_button() }}</div>
+        <form id="edit-form">
+            <label class="bp-field">Title <input type="text" name="title" required value="{{ item.title }}"></label>
+            <label class="bp-field">Subtitle <input type="text" name="subtitle" value="{{ item.subtitle or '' }}"></label>
+            <label class="bp-field">Author <input type="text" name="author" value="{{ item.author or '' }}"></label>
+            <label class="bp-field">Description <textarea name="description" rows="5">{{ item.description or '' }}</textarea></label>
+            <div class="bp-date-fields">
+                <label class="bp-field">Pages <input type="number" name="page_count" min="1" value="{{ item.page_count or '' }}"></label>
+                <label class="bp-field">Year <input type="number" name="release_year" value="{{ item.release_year or '' }}"></label>
+            </div>
+            <p class="bp-feedback" role="status"></p>
+            <div class="bp-actions">
+                <button type="submit" class="bp-main">Save</button>
+                <button type="button" class="bp-quiet" data-close>Cancel</button>
+            </div>
+        </form>
+    </dialog>
+
+    {% if not linked_book %}
+    <dialog class="bp-dialog" id="library-dialog" aria-labelledby="library-heading">
+        <div class="bp-dialog-head">
+            <div><h2 id="library-heading">Choose a book</h2><p id="library-hint"></p></div>
+            {{ close_button() }}
+        </div>
+        <form class="bp-search">
+            <input type="search" aria-label="Search your library" value="{{ item.title }}" required minlength="2">
+            <button type="submit" class="bp-quiet">Search</button>
+        </form>
+        <div data-results></div>
+        <p class="bp-feedback" role="status"></p>
+    </dialog>
+    {% endif %}
+
+    {% if hc_configured or item.hardcover_book_id %}
+    <dialog class="bp-dialog" id="hardcover-dialog" aria-labelledby="hardcover-heading">
+        <div class="bp-dialog-head">
+            <div><h2 id="hardcover-heading">Hardcover link</h2><p>{{ 'This book is linked.' if item.hardcover_book_id else 'Link this book to fill in its details and share its status.' }}</p></div>
+            {{ close_button() }}
+        </div>
+        {% if hc_configured %}
+        <form class="bp-search">
+            <input type="search" aria-label="Search Hardcover" value="{{ item.title }}" required minlength="2">
+            <button type="submit" class="bp-quiet">Search</button>
+        </form>
+        <div data-results></div>
+        {% endif %}
+        <p class="bp-feedback" role="status"></p>
+        {% if item.hardcover_book_id %}
+        <button type="button" class="bp-row" id="unlink-hardcover">Unlink from Hardcover</button>
+        {% endif %}
+    </dialog>
+    {% endif %}
+
+    {% set on_hardcover = item.source and item.source.startswith('hardcover') and item.hardcover_book_id %}
+    <dialog class="bp-dialog" id="remove-dialog" aria-labelledby="remove-heading">
+        <div class="bp-dialog-head">
+            <div><h2 id="remove-heading">Remove from Want to Read?</h2>{% if on_hardcover %}<p>This book came from Hardcover. You can remove it there too.</p>{% endif %}</div>
+            {{ close_button() }}
+        </div>
+        <button type="button" class="bp-row bp-danger" data-remove>{{ 'Remove from PageKeeper only' if on_hardcover else 'Remove' }}</button>
+        {% if on_hardcover %}
+        <button type="button" class="bp-row bp-danger" data-remove="hardcover">Remove from PageKeeper and Hardcover</button>
+        {% endif %}
+        <button type="button" class="bp-row" data-close>Cancel</button>
+        <p class="bp-feedback" role="status"></p>
+    </dialog>
+
+    {% include 'partials/cover_picker.html' %}
     {% include 'partials/confirm_modal.html' %}
+    <script>
+        window.TBR_ITEM = {
+            id: {{ item.id }},
+            title: {{ item.title | tojson }},
+            linkedBookId: {{ (linked_book.id if linked_book else none) | tojson }}
+        };
+    </script>
     <script src="/static/js/confirm-modal.js"></script>
-    <script src="/static/js/tbr-detail.js?v=2"></script>
+    <script src="/static/js/book-page.js"></script>
+    <script src="/static/js/cover-picker-modal.js"></script>
+    <script src="/static/js/tbr-detail.js"></script>
 </body>
+
 </html>
