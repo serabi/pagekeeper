@@ -43,7 +43,7 @@
 {% set grimmory2_url = get_header_service_url('GRIMMORY_2') %}
 {% set hardcover_url = get_header_service_url('HARDCOVER') %}
 {% set show_bookfusion_icon = get_bool('BOOKFUSION_ENABLED') %}
-{% set show_library_browser = show_bookfusion_icon or get_bool('CALIBRE_ENABLED') %}
+{% set show_library_browser = show_bookfusion_icon or get_bool('CALIBRE_ENABLED') or grimmory_url or grimmory2_url %}
 {% set has_any_link = abs_url or storyteller_url or grimmory_url or grimmory2_url or hardcover_url or show_bookfusion_icon %}
 {% set pairings_active = is_active_path('/suggestions') or is_active_path('/match') or is_active_path('/batch-match') %}
 

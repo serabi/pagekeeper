@@ -26,7 +26,8 @@ library untouched. You can track or pair a book without enabling BookFusion.
    and select your library. You can use Calibre search syntax or look up a
    specific book by number, such as `id:8`.
 6. To send books, enable BookFusion and save the **Upload API Key** in
-   **Settings → BookFusion**. Select the EPUBs and choose **Review & send**.
+   **Settings → BookFusion**. Tick the EPUBs and choose **Review & send**, or
+   select one book and choose **Send to BookFusion**.
    This sends the files without adding them to your PageKeeper reading log.
 
 PageKeeper checks the library, book number, UUID and available file metadata
@@ -36,7 +37,7 @@ BookFusion before retrying.
 
 ### Keep a Calibre book in PageKeeper
 
-In **Library Browser**, choose **Pair or track** beside the title. Check the
+In **Library Browser**, select a book and choose **Pair or track**. Check the
 cover and author, or open **EPUB details** to see the library and filename.
 You can also search for the EPUB in **Add Book**.
 
@@ -86,10 +87,15 @@ If these actions report that administrator access is required, check
 1. In **Settings → Grimmory**, connect your server. With two servers, the defaults are
    **Main Library** and **Additional Library**. Use **Display Label** to name each one.
 2. Save the BookFusion upload key. You do not need to install Calibre or KOReader.
-3. Open **Library Browser** and pick a library. Search by title, author or filename.
-   Select the EPUBs you want. You can keep selecting across pages and libraries.
+3. Open **Library Browser**. With more than one library connected, pick one.
+   Search by title, author or filename, or jump to a letter. Switch between
+   **Grid** and **List** at any time.
+   Tick the EPUBs you want. You can keep ticking across pages and libraries.
 4. Choose **Review & send**. Check each title, library and filename before confirming.
    PageKeeper retrieves the selected file from that server. The limit is 100 MiB per EPUB.
+
+To send one book, select it and choose **Send to BookFusion**. To add it to
+PageKeeper, choose **Pair or track**. This also works without BookFusion.
 
 An identical file shows **Already in BookFusion**. **Retry failed** retries only the
 unsuccessful transfers. If an edition has changed, refresh the library and select it

@@ -1,6 +1,7 @@
 """Select exact files from one configured Grimmory server."""
 
 import re
+import unicodedata
 
 from src.services.library_browser import (
     MAX_EPUB_BYTES,
@@ -14,6 +15,18 @@ from src.utils.grimmory_labels import grimmory_cover_proxy_prefix, grimmory_labe
 
 SOURCE_ID = re.compile(r"(default|2):[0-9]+:[0-9]+")
 PAGE_SIZE = 24
+
+
+def sort_title(title):
+    """Shelve "The Élan" under E."""
+    folded = unicodedata.normalize("NFKD", title).casefold()
+    folded = "".join(char for char in folded if not unicodedata.combining(char))
+    return re.sub(r"^[\W_]*(?:(?:a|an|the)\s+)?[\W_]*", "", folded) or folded
+
+
+def shelf_letter(title):
+    first = sort_title(title)[:1].upper()
+    return first if "A" <= first <= "Z" else "#" if first < "A" else ""
 
 
 def grimmory_sources(container):
@@ -54,14 +67,21 @@ class GrimmoryLibrary:
         if cursor is not None and not re.fullmatch(r"[0-9]{1,9}", cursor):
             raise LibraryError("This page is unavailable. Refresh the library.", 400)
         editions = self.editions(query, refresh=refresh)
-        editions.sort(key=lambda item: (item.title.casefold(), item.authors.casefold(), item.id))
+        editions.sort(key=lambda item: (sort_title(item.title), item.authors.casefold(), item.id))
         start = int(cursor or 0)
         end = start + PAGE_SIZE
+        letters = {}
+        if not query and len(editions) > PAGE_SIZE:
+            for index, edition in enumerate(editions):
+                if letter := shelf_letter(edition.title):
+                    letters.setdefault(letter, str(index))
         return LibraryPage(
             editions[start:end],
             next_cursor=str(end) if end < len(editions) else None,
             previous_cursor=str(max(0, start - PAGE_SIZE)) if start else None,
             total=len(editions),
+            letters=letters,
+            letter=shelf_letter(editions[start].title) if start < len(editions) else "",
         )
 
     def fetch_epub(self, edition_id):

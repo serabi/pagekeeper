@@ -2,7 +2,7 @@
 
 import io
 import posixpath
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import unquote, urlsplit
 from xml.etree.ElementTree import ParseError
@@ -49,6 +49,8 @@ class LibraryPage:
     next_cursor: str | None = None
     previous_cursor: str | None = None
     total: int | None = None
+    letters: dict[str, str] = field(default_factory=dict)
+    letter: str = ""
 
 
 class LibrarySource(Protocol):
