@@ -166,6 +166,7 @@ def index():
     jobs_by_book = database_service.get_latest_jobs_bulk(job_status_book_ids)
 
     mappings = []
+    recent_books = []
     source_metadata_updates = []
 
     for book in books:
@@ -377,6 +378,8 @@ def index():
         mapping["placeholder_logo"] = covers["placeholder_logo"]
 
         mappings.append(mapping)
+        if show_recent and book.status == "active" and 0 < ReadingService.max_progress(state_by_client.values()) < 1:
+            recent_books.append(mapping)
 
     for book_id, expected, changes in source_metadata_updates:
         database_service.update_source_metadata(book_id, expected=expected, changes=changes)
@@ -404,12 +407,7 @@ def index():
         except Exception:
             pass
 
-    recent_books = []
-    if show_recent:
-        in_progress = (
-            item for item in mappings if item["status"] == "active" and 0 < item["unified_progress"] < 100
-        )
-        recent_books = sorted(in_progress, key=lambda item: item["latest_activity_at"] or 0, reverse=True)[:5]
+    recent_books.sort(key=lambda item: item["latest_activity_at"] or 0, reverse=True)
 
     detected_books = []
     if show_recent and not total_books:
@@ -421,7 +419,7 @@ def index():
     return render_template(
         "index.html",
         mappings=mappings[:library_size],
-        recent_books=recent_books,
+        recent_books=recent_books[:5],
         integrations=integrations,
         dashboard_filters=filters,
         dashboard_sorts=sorts,
