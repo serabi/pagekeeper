@@ -173,11 +173,11 @@ class ProgressResetService:
         locator = LocatorResult(percentage=0.0)
         request = UpdateProgressRequest(locator_result=locator, txt="", previous_location=None)
         for client_name, client in progress_clients_for_book(book, self.sync_clients):
-            if reread and (client_name == "Hardcover" or not is_reader_mapped(book, client_name)):
-                continue
-            if client_name in ("ABS", "ABSEbook") and not is_reader_mapped(book, client_name):
+            if reread and client_name == "Hardcover":
                 continue
             try:
+                if (reread or client_name in ("ABS", "ABSEbook")) and not is_reader_mapped(book, client_name, client):
+                    continue
                 result = client.update_progress(book, request)
                 reset_results[client_name] = {
                     "success": result.success,

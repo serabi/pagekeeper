@@ -22,7 +22,7 @@ def max_reading_progress(states):
     return max((float(state.percentage) for state in sources), default=0.0)
 
 
-def is_reader_mapped(book, name):
+def is_reader_mapped(book, name, client):
     key = name.lower()
     if key == "abs":
         return bool(book.abs_id and not book.abs_id.startswith("bf-") and book.sync_mode != "ebook_only")
@@ -38,7 +38,8 @@ def is_reader_mapped(book, name):
         if key.endswith("audio"):
             source = (book.grimmory_audio_source_id or "").split(":")[0]
             return bool(source) and key == ("grimmoryaudio" if source == "default" else f"grimmory{source}audio")
-        return bool(book.original_ebook_filename or book.ebook_filename)
+        filename = book.original_ebook_filename or book.ebook_filename
+        return bool(filename and client.grimmory_client.find_book_by_filename(filename))
     return True
 
 
@@ -49,12 +50,12 @@ def push_reading_progress(database, book, container, percentage, *, completing=F
     failed = []
     for name, client in progress_clients_for_book(book, container.sync_clients()):
         key = name.lower()
-        if not is_reader_mapped(book, name):
-            continue
         if key == "hardcover" and not database.get_hardcover_details(book.id):
             continue
         try:
             if key != "hardcover" and not client.is_configured():
+                continue
+            if not is_reader_mapped(book, name, client):
                 continue
             if key in ("abs", "absebook") and percentage > 0:
                 # A manual percentage has neither an audio timestamp nor an EPUB location.
@@ -63,10 +64,6 @@ def push_reading_progress(database, book, container, percentage, *, completing=F
                 item_id = book.abs_id if key == "abs" else book.ebook_item_id or book.abs_ebook_item_id or book.abs_id
                 success = client.abs_client.mark_finished(item_id)
             else:
-                if key.startswith("grimmory") and not key.endswith("audio"):
-                    filename = book.original_ebook_filename or book.ebook_filename
-                    if not client.grimmory_client.find_book_by_filename(filename):
-                        continue
                 result = client.update_progress(book, request)
                 if key == "hardcover":
                     details = database.get_hardcover_details(book.id)
