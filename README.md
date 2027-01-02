@@ -128,7 +128,7 @@ After a successful local Whisper alignment, PageKeeper keeps a compressed transc
 
 ## Dashboard access through a reverse proxy
 
-Dashboard administrator access covers settings changes, connection tests, logs, Library Browser, Calibre pairing and BookFusion actions such as uploads, highlight sync and progress linking. A direct local or private network connection has this access.
+Dashboard administrator access covers settings changes, connection tests, logs, Library, Calibre pairing and BookFusion actions such as uploads, highlight sync and progress linking. A direct local or private network connection has this access.
 
 If your reverse proxy authenticates dashboard administrators, set `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true` in the PageKeeper environment to enable these controls through it. Keep the PageKeeper listener private, preserve the dashboard host, and have the proxy set `X-Forwarded-Proto` for HTTPS requests.
 
@@ -150,7 +150,7 @@ docker compose up -d
 By default, `docker-compose.example.yml` uses the `latest` tag. To pin to a specific release:
 
 ```yaml
-image: ghcr.io/serabi/pagekeeper:0.1.21
+image: ghcr.io/serabi/pagekeeper:0.1.22
 ```
 
 Available tags are listed on the [packages page](https://github.com/serabi/pagekeeper/pkgs/container/pagekeeper).

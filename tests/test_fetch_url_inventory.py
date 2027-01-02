@@ -28,9 +28,9 @@ import pytest
 JS_DIR = Path(__file__).parent.parent / "static" / "js"
 SNAPSHOT_PATH = Path(__file__).parent / "snapshots" / "fetch_url_inventory.json"
 
-# Capture literal endpoints passed to fetch or the reader integrations' request helpers.
+# Capture literal endpoints passed to fetch or the frontend's request helpers.
 _FETCH_RE = re.compile(
-    r"(?:fetch\(\s*|updateTranscriptionJob\(\s*)"
+    r"(?:fetch|bookApi|run|updateTranscriptionJob)\(\s*"
     r"""[`'"]([^`'"$]*)"""
 )
 

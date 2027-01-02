@@ -20,6 +20,7 @@ from src.blueprints.dashboard import dashboard_bp
 from src.blueprints.reading_bp import reading_bp
 from src.db.database_service import DatabaseService
 from src.db.models import Book, BookfusionBook, GrimmoryBook, KosyncDocument, State
+from src.services.grimmory_library import shelf_letter, sort_title
 from src.utils.di_container import Container
 from src.utils.markdown import render_markdown_markup, sanitize_html
 
@@ -173,6 +174,38 @@ def test_send_exact_grimmory_edition_without_a_pairing(library):
     assert db.get_all_books() == []
 
 
+def test_library_lists_books_to_pair_without_bookfusion(library, monkeypatch):
+    web, _, _ = library
+    monkeypatch.setenv("BOOKFUSION_ENABLED", "false")
+    html = BeautifulSoup(web.get("/bookfusion?source=grimmory-2").data, "html.parser")
+    [link] = html.select(".bf-pair")
+    assert link["href"] == "/match?search=Winter+two&ebook_filename=winter.epub&ebook_source_id=2%3A8%3A42"
+    assert html.select("input[name=edition], #bf-review, #bf-menu-send") == []
+
+
+def test_letter_jump_opens_the_page_where_that_letter_starts(library):
+    web, events, _ = library
+    events.more = True
+    html = BeautifulSoup(web.get("/bookfusion").data, "html.parser")
+    letters = {link.get_text(strip=True): link["href"] for link in html.select(".bf-letters a")}
+    assert list(letters) == ["V", "W"]
+    jumped = BeautifulSoup(web.get(letters["W"]).data, "html.parser")
+    assert [title.get_text() for title in jumped.select(".bf-pair strong")] == ["Winter one"]
+
+
+def test_shelf_order_ignores_articles_accents_and_punctuation():
+    titles = ["Zero", "The Absolute", "'Salem's Lot", "Ezra", "Émile", "1984", "A"]
+    assert [(shelf_letter(title), title) for title in sorted(titles, key=sort_title)] == [
+        ("#", "1984"),
+        ("A", "A"),
+        ("A", "The Absolute"),
+        ("E", "Émile"),
+        ("E", "Ezra"),
+        ("S", "'Salem's Lot"),
+        ("Z", "Zero"),
+    ]
+
+
 def test_unavailable_or_disabled_edition_never_uses_a_different_file(library, monkeypatch):
     web, events, _ = library
     selected = {"source": "grimmory-2", "edition_id": "2:8:42", "filename": "winter.epub"}
@@ -279,9 +312,9 @@ def test_dashboard_uses_the_matching_library_name_link_and_progress(library):
     assert item.select_one(".service-name").get_text(strip=True) == "Library two"
     assert item.select_one(".service-value").get_text(strip=True) == "48.0%"
     detail = BeautifulSoup(web.get(f"/reading/book/{book.id}").data, "html.parser")
-    link = detail.select_one('a.r-service-row-name[href$="/two/book/83?tab=view"]')
+    link = detail.select_one('.bp-conn a[href$="/two/book/83?tab=view"]')
     assert link.get_text(strip=True) == "Library two"
-    assert link.parent.select_one(".r-service-row-value").get_text(strip=True) == "48.0%"
+    assert link.find_parent(class_="bp-conn").select_one(".bp-conn-value").get_text(strip=True) == "48.0%"
 
 
 def test_library_pagination_search_and_refresh_stay_on_the_chosen_source(library):

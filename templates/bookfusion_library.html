@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>{{ title_prefix }}Library Browser - PageKeeper</title>
+    <title>{{ title_prefix }}Library - PageKeeper</title>
     {% include 'partials/app_head.html' %}
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     {% for sheet in ('variables', 'base', 'layout', 'components', 'bookfusion-library') %}
@@ -11,58 +11,80 @@
 </head>
 <body>
     {% include 'partials/navbar.html' %}
-    <main class="container bf-library" id="main">
-        <header class="page-header">
-            <h1>Library Browser</h1>
-            <p>{% if get_bool('CALIBRE_ENABLED') %}Track a Calibre EPUB or pair it with an audiobook.{% if can_send %} Select books to send to BookFusion.{% endif %}{% else %}Choose EPUBs to send to BookFusion.{% endif %}</p>
+    <main class="container bf-library" id="main" data-view="list">
+        <script>
+            try { if (localStorage.getItem('pk-library-view') === 'grid') document.getElementById('main').dataset.view = 'grid'; } catch (e) {}
+        </script>
+        <header class="page-header bf-result-heading">
+            <h1>Library</h1>
+            {% if page.total is not none %}<span>{{ page.total }} {% if query %}{{ 'match' if page.total == 1 else 'matches' }}{% else %}{{ 'book' if page.total == 1 else 'books' }}{% endif %}</span>{% endif %}
+            {% if selected %}<a href="{{ url_for('bookfusion.library', source=selected.key, q=query, refresh=1) }}">Refresh</a>{% endif %}
         </header>
-        {% if not enabled and not sources %}
-        <p><a href="/settings?tab=bookfusion">Enable BookFusion</a> to send books.</p>
-        {% elif not sources %}
+        {% if not sources %}
         <p><a href="/settings">Connect a library in Settings</a> to browse EPUBs.</p>
         {% else %}
         {% if enabled and not can_send %}
         <p class="bf-notice"><a href="/settings?tab=bookfusion&focus=bf_upload_key">Add a BookFusion upload key</a> to send books from this library.</p>
         {% endif %}
         <form action="/bookfusion" class="bf-search" role="search">
-            <label class="bf-source">Library
+            <label class="bf-source" {% if sources|length == 1 %}hidden{% endif %}>Library
                 <select name="source">
-                    {% if not selected %}<option value="" disabled selected>Choose a library</option>{% endif %}
+                    {% if not selected and sources|length > 1 %}<option value="" disabled selected>Choose a library</option>{% endif %}
                     {% for source in sources %}
                     <option value="{{ source.key }}" {% if source == selected %}selected{% endif %}>{{ source.label }}</option>
                     {% endfor %}
                 </select>
             </label>
-            <input type="search" name="q" value="{{ query }}" aria-label="Search library" maxlength="500" placeholder="Title, author, or filename">
-            <button class="btn" type="submit">Search</button>
+            <input type="search" name="q" value="{{ query }}" aria-label="Search library" maxlength="500" placeholder="Title, author, or filename" enterkeyhint="search">
+            <div class="bf-view" role="group" aria-label="View">
+                <button type="button" data-view="grid" aria-label="Grid" aria-pressed="false">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1"/><rect x="9" y="1" width="6" height="6" rx="1"/><rect x="1" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><span>Grid</span>
+                </button>
+                <button type="button" data-view="list" aria-label="List" aria-pressed="true">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="14" height="3" rx="1"/><rect x="1" y="6" width="14" height="3" rx="1"/><rect x="1" y="11" width="14" height="3" rx="1"/></svg><span>List</span>
+                </button>
+            </div>
         </form>
-        {% if can_send %}
-        <div class="bf-selection">
-            <span id="bf-count" role="status">0 selected</span>
-            <button id="bf-clear" class="btn" hidden>Clear</button>
-            <button id="bf-review" class="btn btn-primary" disabled>Review &amp; send</button>
-        </div>
-        {% endif %}
         <p role="status" id="bf-feedback"></p>
         <section id="bf-list" aria-label="Library EPUBs" tabindex="-1">
-            {% if selected %}
-            <div class="bf-result-heading">
-                <strong>
-                    {% if page.total is not none %}{{ page.total }} EPUB{{ '' if page.total == 1 else 's' }}{% else %}{{ selected.label }}{% endif %}
-                    {% if query %} matching “{{ query }}”{% endif %}
-                </strong>
-                <a href="{{ url_for('bookfusion.library', source=selected.key, q=query, refresh=1) }}">Refresh library</a>
-            </div>
-            {% endif %}
             {% if error %}
             <p class="bf-notice" role="alert">{{ error }}</p>
             {% elif not page.editions %}
             <p class="bf-notice">{% if query %}No matching EPUBs. <a href="{{ url_for('bookfusion.library', source=selected.key) }}">Show all books</a>{% else %}No EPUBs found in this library.{% endif %}</p>
             {% endif %}
+            {% if page.letters %}
+            <nav class="bf-letters" aria-label="Jump to a letter">
+                {% for letter in '#ABCDEFGHIJKLMNOPQRSTUVWXYZ' %}
+                {% if letter in page.letters %}
+                <a href="{{ url_for('bookfusion.library', source=selected.key, cursor=page.letters[letter]) }}" {% if letter == page.letter %}aria-current="true"{% endif %}>{{ letter }}</a>
+                {% elif letter != '#' %}
+                <span aria-hidden="true">{{ letter }}</span>
+                {% endif %}
+                {% endfor %}
+            </nav>
+            <label class="bf-jump">Jump to
+                {% set start = (page.next_cursor or page.total)|int - page.editions|length %}
+                {% set at_letter = page.letters.get(page.letter) == start|string %}
+                <select id="bf-jump">
+                    {% if not at_letter %}<option value="" disabled selected hidden>{{ page.letter }}</option>{% endif %}
+                    {% for letter, cursor in page.letters.items() %}
+                    <option value="{{ url_for('bookfusion.library', source=selected.key, cursor=cursor) }}" {% if at_letter and letter == page.letter %}selected{% endif %}>{{ letter }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            {% endif %}
+            {% set titles = page.editions|map(attribute='title')|list %}
             <div class="bf-shelf">
                 {% for edition in page.editions %}
+                {% set number = edition.id.split('-')[0] %}
+                {% set duplicate = ('#' ~ number if selected.key == 'calibre' else edition.filename) if titles.count(edition.title) > 1 %}
                 <div class="bf-edition">
-                    <label class="bf-choice">
+                    {% if selected.key == 'calibre' %}
+                    {% set pair_url = '/library/calibre/' ~ edition.id %}
+                    {% else %}
+                    {% set pair_url = '/match?' ~ {'search': edition.title.split(':')[0], 'ebook_filename': edition.filename, 'ebook_source_id': edition.id}|urlencode %}
+                    {% endif %}
+                    <a class="bf-pair" href="{{ pair_url }}" data-filename="{{ edition.filename }}" aria-haspopup="dialog">
                         {% if edition.cover_url and selected.key == 'calibre' %}
                         <span class="bf-cover" aria-hidden="true" data-thumbnail="{{ edition.cover_url }}">EPUB</span>
                         {% elif edition.cover_url %}
@@ -72,14 +94,15 @@
                         {% endif %}
                         <span class="bf-edition-data">
                             <strong>{{ edition.title }}</strong>
-                            {% if edition.authors %}<span>{{ edition.authors }}</span>{% endif %}
-                            <span class="bf-file">{% if selected.key == 'calibre' %}{{ selected.label }} #{{ edition.id.split('-')[0] }}{% else %}{{ selected.label }} · {{ edition.filename }}{% endif %}</span>
+                            {% if edition.authors %}<span class="bf-authors">{{ edition.authors }}</span>{% endif %}
+                            {% if duplicate %}<span class="bf-duplicate">{{ duplicate }}</span>{% endif %}
+                            <span class="bf-file" hidden>{% if selected.key == 'calibre' %}{{ selected.label }} #{{ number }}{% else %}{{ selected.label }} · {{ edition.filename }}{% endif %}</span>
                             <span class="bf-result"></span>
                         </span>
-                        {% if can_send or selected.key != 'calibre' %}<input type="checkbox" name="edition" value="{{ edition.id }}" data-source="{{ selected.key }}" data-filename="{{ edition.filename }}" {% if not can_send %}disabled{% endif %}>{% endif %}
-                    </label>
-                    {% if selected.key == 'calibre' %}
-                    <a class="bf-pair" href="/library/calibre/{{ edition.id }}" aria-label="Pair or track {{ edition.title }}, Calibre {{ edition.id.split('-')[0] }}">Pair or track</a>
+                        <svg class="bf-more" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-more"/></svg>
+                    </a>
+                    {% if can_send %}
+                    <label class="bf-pick" title="Select to send to BookFusion"><input type="checkbox" name="edition" value="{{ edition.id }}" data-source="{{ selected.key }}" data-filename="{{ edition.filename }}" aria-label="Select {{ edition.title }}{% if duplicate %}, {{ duplicate }}{% endif %}"></label>
                     {% endif %}
                 </div>
                 {% endfor %}
@@ -87,10 +110,42 @@
             {% if page.previous_cursor or page.next_cursor %}
             <nav class="bf-pages" aria-label="Library pages">
                 {% if page.previous_cursor %}<a class="btn" href="{{ url_for('bookfusion.library', source=selected.key, q=query, cursor=page.previous_cursor) }}">Previous</a>{% endif %}
+                {% if page.total is not none %}
+                {% set end = page.next_cursor|int if page.next_cursor else page.total %}
+                <span>{{ end - page.editions|length + 1 }}–{{ end }} of {{ page.total }}</span>
+                {% endif %}
                 {% if page.next_cursor %}<a class="btn" href="{{ url_for('bookfusion.library', source=selected.key, q=query, cursor=page.next_cursor) }}">Next</a>{% endif %}
             </nav>
             {% endif %}
         </section>
+        {% if can_send %}
+        <div class="bf-selection" hidden>
+            <span id="bf-count" role="status"></span>
+            <button id="bf-clear" type="button">Clear</button>
+            <button id="bf-review" class="btn btn-primary" type="button">Review &amp; send</button>
+        </div>
+        {% endif %}
+        <dialog id="bf-menu" aria-labelledby="bf-menu-title">
+            <div class="bf-menu-body">
+                <header>
+                    <span id="bf-menu-cover"></span>
+                    <div>
+                        <strong id="bf-menu-title"></strong>
+                        <small id="bf-menu-file"></small>
+                    </div>
+                </header>
+                <a id="bf-menu-pair" href="/match">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+                    Pair or track
+                </a>
+                {% if can_send %}
+                <button id="bf-menu-send" type="button">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4zM22 2 11 13"/></svg>
+                    <span>Send to BookFusion</span>
+                </button>
+                {% endif %}
+            </div>
+        </dialog>
         {% if can_send %}
         <dialog id="bf-transfer" aria-labelledby="bf-transfer-title">
             <h2 id="bf-transfer-title">Send to BookFusion</h2>

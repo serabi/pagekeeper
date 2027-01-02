@@ -82,6 +82,8 @@ var PKModal = (function () {
 
     function _open() {
         _opener = document.activeElement;
+        /* An open <dialog> covers the rest of the page, so show on top of it. */
+        (document.querySelector('dialog[open]') || document.body).appendChild(_modal);
         _modal.style.display = 'flex';
         setTimeout(function () {
             var focusable = _focusableElements();
