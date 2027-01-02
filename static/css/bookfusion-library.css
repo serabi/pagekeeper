@@ -1,0 +1,178 @@
+.bf-library {
+  max-width: 1280px;
+}
+
+.bf-library [hidden] { display: none; }
+#bf-count { flex: 1; }
+.bf-library h1,
+.bf-library h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-heading);
+}
+
+.bf-library h1 { font-size: clamp(26px, 4vw, 34px); }
+.bf-library a:not(.btn) { color: var(--color-primary-hover); }
+
+.bf-search,
+.bf-selection,
+.bf-result-heading,
+.bf-pages,
+.bf-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bf-source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 45%;
+  color: var(--color-text-muted);
+}
+
+.bf-source select {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
+.bf-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.bf-selection {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 14px 0;
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-border-light);
+  justify-content: space-between;
+}
+
+.bf-library button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.bf-notice,
+#bf-feedback:not(:empty) {
+  margin: 16px 0;
+  color: var(--color-text-muted);
+}
+
+#bf-list {
+  scroll-margin-top: 82px;
+  outline: none;
+}
+
+.bf-result-heading {
+  justify-content: space-between;
+  margin: 18px 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.bf-result-heading strong { overflow-wrap: anywhere; }
+.bf-result-heading a { flex-shrink: 0; }
+
+.bf-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(350px, 100%), 1fr));
+  gap: 12px;
+}
+
+.bf-edition {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.bf-edition:hover { background: var(--color-surface-hover); }
+.bf-edition:has(:checked) {
+  border-color: var(--color-primary-hover);
+  background: var(--color-primary-light);
+}
+
+.bf-edition:focus-within {
+  outline: 2px solid var(--color-primary-hover);
+  outline-offset: 2px;
+}
+
+.bf-edition img,
+.bf-cover {
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-input);
+  flex-shrink: 0;
+}
+
+.bf-cover {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 68px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  border-left: 3px solid var(--color-border);
+}
+
+.bf-edition-data {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+
+.bf-edition-data strong {
+  font-size: 16px;
+  color: var(--color-text);
+}
+
+.bf-file { font-size: 12px; }
+.bf-result:empty { display: none; }
+.bf-result { color: var(--color-primary-hover); }
+.bf-edition input { width: 20px; height: 20px; accent-color: var(--color-primary); }
+.bf-pages { margin: 24px 0; justify-content: center; font-size: 14px; }
+
+#bf-transfer {
+  margin: auto;
+  width: min(520px, calc(100% - 32px));
+  max-height: 85dvh;
+  padding: 22px;
+  color: var(--color-text);
+  background: var(--color-bg-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+}
+
+#bf-transfer::backdrop { background: rgba(9, 8, 17, 0.75); }
+#bf-summary { font-size: 14px; color: var(--color-text-muted); }
+#bf-queue { margin: 16px 0; padding: 0; list-style: none; max-height: 40dvh; overflow: auto; }
+#bf-queue li { padding: 10px 0; border-top: 1px solid var(--color-border); overflow-wrap: anywhere; }
+#bf-queue span { display: block; font-size: 13px; color: var(--color-text-muted); }
+#bf-queue .bf-error { color: var(--color-error); }
+.bf-actions { justify-content: flex-end; flex-wrap: wrap; }
+
+@media (max-width: 720px) {
+  .bf-search { flex-wrap: wrap; }
+  .bf-source { flex: 1 0 100%; max-width: 100%; }
+  .bf-source select { flex: 1; }
+}
+
+@media (max-width: 480px) {
+  .bf-selection { gap: 6px; font-size: 14px; }
+  .bf-selection .btn, .bf-pages .btn { padding-inline: 10px; font-size: 14px; }
+  .bf-pages { gap: 6px; }
+}

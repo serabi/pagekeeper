@@ -218,11 +218,15 @@ class BookFusionClient:
                 headers=_calibre_headers(self.upload_api_key),
                 timeout=15,
             )
-            if resp.status_code == 200:
-                return resp.json()
-            return None
-        except requests.RequestException:
-            return None
+            if resp.status_code == 404:
+                return None
+            resp.raise_for_status()
+            payload = resp.json()
+            if payload is None or isinstance(payload, dict) and payload.get("id"):
+                return payload
+            raise ValueError("Unrecognized BookFusion upload check")
+        except (requests.RequestException, ValueError):
+            raise ConnectionError("Could not check for an existing BookFusion upload.") from None
 
     def upload_book(self, filename: str, file_bytes: bytes, title: str, authors: str) -> dict | None:
         """Upload a book to BookFusion. Mirrors the Calibre plugin's 3-step flow."""
@@ -231,10 +235,14 @@ class BookFusionClient:
             return None
         digest = _calibre_digest(file_bytes)
 
-        existing = self.check_exists(digest)
+        try:
+            existing = self.check_exists(digest)
+        except ConnectionError as error:
+            logger.warning("%s", error)
+            return None
         if existing:
-            logger.info(f"Book already exists on BookFusion: {filename}")
-            return existing
+            logger.info("Book already exists on BookFusion")
+            return {**existing, "already_present": True}
 
         headers = _calibre_headers(self.upload_api_key)
 

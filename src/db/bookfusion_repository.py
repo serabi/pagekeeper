@@ -126,6 +126,16 @@ class BookFusionRepository(BaseRepository):
 
     # ── BookFusion Books (Library Catalog) ──
 
+    @staticmethod
+    def _catalog_entry(session, bookfusion_id):
+        key = str(bookfusion_id)
+        return (
+            session.query(BookfusionBook)
+            .filter(BookfusionBook.bookfusion_id.in_([key, _alternate_book_id(key)]))
+            .order_by((BookfusionBook.bookfusion_id == key).desc())
+            .first()
+        )
+
     def save_bookfusion_books(self, books):
         saved = 0
         with self.get_session() as session:
@@ -133,7 +143,7 @@ class BookFusionRepository(BaseRepository):
                 bookfusion_id = b.get("bookfusion_id")
                 if not bookfusion_id:
                     continue
-                existing = session.query(BookfusionBook).filter(BookfusionBook.bookfusion_id == bookfusion_id).first()
+                existing = self._catalog_entry(session, bookfusion_id)
                 title = b.get("title") or ""
                 if title.endswith(".md"):
                     title = title[:-3].strip()
@@ -188,8 +198,25 @@ class BookFusionRepository(BaseRepository):
             return self._query_and_expunge(session, query, one=False)
 
     def save_bookfusion_book(self, bookfusion_book):
-        """Save a single BookFusion catalog entry."""
-        return self._save_new(bookfusion_book)
+        """Attach an upload to the catalog without replacing an existing match or metadata."""
+        with self.get_session() as session:
+            entry = self._catalog_entry(session, bookfusion_book.bookfusion_id)
+            if not entry:
+                entry = bookfusion_book
+                session.add(entry)
+            elif bookfusion_book.matched_book_id is not None:
+                if entry.matched_book_id not in (None, bookfusion_book.matched_book_id):
+                    return None
+                entry.matched_book_id = bookfusion_book.matched_book_id
+            session.flush()
+            if entry.matched_book_id is not None:
+                key = str(entry.bookfusion_id)
+                session.query(BookfusionHighlight).filter(
+                    BookfusionHighlight.bookfusion_book_id.in_([key, _alternate_book_id(key)]),
+                    BookfusionHighlight.matched_book_id.is_(None),
+                ).update({BookfusionHighlight.matched_book_id: entry.matched_book_id}, synchronize_session=False)
+            session.expunge(entry)
+            return entry
 
     def unlink_bookfusion_by_book_id(self, book_id):
         with self.get_session() as session:
