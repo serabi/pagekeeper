@@ -241,7 +241,7 @@ Configure in **Settings > Grimmory**:
 | **Password** | Grimmory password |
 | **Library ID** | Target library ID in Grimmory |
 | **Shelf Name** | Shelf to use for tracking (default: `Kobo`) |
-| **Label** | Display name in PageKeeper UI (default: `Grimmory`) |
+| **Display Label** | Optional name for each connection. Two connections default to Main Library and Additional Library. |
 
 ### Hardcover
 
@@ -255,14 +255,17 @@ Configure in **Settings > Hardcover**:
 
 ### BookFusion
 
-An eBook reader with EPUB3 support. Limited integration — PageKeeper can import highlights and reading data. BookFusion does not support bidirectional sync. They are working to bring KoSync to BookFusion so hopefully this will change in the future. 
+Enable **Settings → BookFusion** and save. Each feature has its own connection.
 
-Configure in **Settings > BookFusion**:
-
-| Field | Description |
+| Feature | Setup |
 |---|---|
-| **Highlights API Key** | From BookFusion's [Obsidian plugin page](https://www.bookfusion.com/obsidian) — used to sync highlights |
-| **Upload API Key** | From BookFusion's [Calibre plugin page](https://www.bookfusion.com/calibre) — used to upload books |
+| **Reading progress** (experimental) | Choose **Connect BookFusion** and approve the device code. In a book’s **Overview**, choose **Link EPUB** and confirm the matching edition. |
+| **Highlights API Key** | Paste the connect link or token from [BookFusion’s Obsidian settings](https://www.bookfusion.com/obsidian) to sync highlights. |
+| **Upload API Key** | Use the key from [BookFusion’s Calibre settings](https://www.bookfusion.com/calibre) to send selected EPUBs from **Library Browser**. |
+
+PageKeeper can track a local EPUB on its own. With an aligned Audiobookshelf
+pair, **Sync Now** or a scheduled sync can advance whichever app is behind.
+See [BookFusion setup and limitations](BOOKFUSION.md) before your first handoff.
 
 ---
 
@@ -473,7 +476,8 @@ All settings are configurable from the web UI and persist in the database. Envir
 | `GRIMMORY_PASSWORD` | (none) | Grimmory password |
 | `GRIMMORY_LIBRARY_ID` | (none) | Target library ID |
 | `GRIMMORY_SHELF_NAME` | `Kobo` | Shelf name for tracking |
-| `GRIMMORY_LABEL` | `Grimmory` | Display label in UI |
+| `GRIMMORY_LABEL` | (none) | Display name for the main library |
+| `GRIMMORY_2_LABEL` | (none) | Display name for the additional library |
 
 ### Hardcover
 
@@ -487,8 +491,9 @@ All settings are configurable from the web UI and persist in the database. Envir
 | Variable | Default | Description |
 |---|---|---|
 | `BOOKFUSION_ENABLED` | `false` | Enable BookFusion integration |
-| `BOOKFUSION_API_KEY` | (none) | BookFusion API key |
-| `BOOKFUSION_UPLOAD_API_KEY` | (none) | BookFusion upload API key |
+| `BOOKFUSION_API_KEY` | (none) | Obsidian highlights token |
+| `BOOKFUSION_UPLOAD_API_KEY` | (none) | Calibre upload key |
+| `BOOKFUSION_CLIENT_ID` | `koreader` | Device authorization client ID for experimental reading progress |
 
 ### Whisper / Transcription
 
