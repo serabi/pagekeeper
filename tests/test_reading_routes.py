@@ -536,8 +536,8 @@ class TestReadingRoutes(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn(b"Override Title", resp.data)
         self.assertIn(b"Override Author", resp.data)
-        self.assertIn(b"PageKeeper override", resp.data)
-        self.assertIn(b"Edit PageKeeper Metadata", resp.data)
+        self.assertIn(b"Use the original", resp.data)
+        self.assertIn(b"Edit title and author", resp.data)
 
     def test_reading_detail_omits_hero_subtitle_when_metadata_override_active(self):
         book = Book(
@@ -564,7 +564,7 @@ class TestReadingRoutes(unittest.TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn(b"Override Title: Catalog Subtitle", resp.data)
-        self.assertIn(b'<h1 class="r-detail-title">Override Title</h1>', resp.data)
+        self.assertIn(b'<h1 class="bp-title">Override Title</h1>', resp.data)
 
     def test_reading_detail_includes_hero_subtitle_without_metadata_override(self):
         book = Book(
@@ -588,7 +588,7 @@ class TestReadingRoutes(unittest.TestCase):
         resp = self.client.get("/reading/book/1")
 
         self.assertEqual(resp.status_code, 200)
-        self.assertIn(b'<h1 class="r-detail-title">Source Title: Catalog Subtitle</h1>', resp.data)
+        self.assertIn(b'<h1 class="bp-title">Source Title: Catalog Subtitle</h1>', resp.data)
 
     def test_reading_detail_keeps_subtitle_with_author_only_override(self):
         book = Book(
@@ -613,5 +613,5 @@ class TestReadingRoutes(unittest.TestCase):
         resp = self.client.get("/reading/book/1")
 
         self.assertEqual(resp.status_code, 200)
-        self.assertIn(b'<h1 class="r-detail-title">Source Title: Catalog Subtitle</h1>', resp.data)
+        self.assertIn(b'<h1 class="bp-title">Source Title: Catalog Subtitle</h1>', resp.data)
         self.assertIn(b"Override Author", resp.data)

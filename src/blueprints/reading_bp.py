@@ -3,6 +3,7 @@
 import json as _json
 import logging
 import math
+import re
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -21,6 +22,7 @@ from src.blueprints.helpers import (
     get_hardcover_book_url,
 )
 from src.db.models import BookFusionProgressLink
+from src.db.reading_repository import bookfusion_entry_key, normalize_bookfusion_chapter
 from src.services.book_metadata_service import build_book_metadata, build_service_info
 from src.services.calibre_library import current_calibre_number
 from src.services.reading_service import ReadingService
@@ -390,11 +392,60 @@ def reading_index():
     )
 
 
+@reading_bp.app_template_filter("short_date")
+def short_date(value, year=True):
+    """Format a date, datetime or YYYY-MM-DD string as "Mar 1, 2025"."""
+    if not value:
+        return ""
+    if isinstance(value, str):
+        value = date.fromisoformat(value)
+    return f"{value:%b} {value.day}" + (f", {value.year}" if year else "")
+
+
+def _one_start_and_finish(journals, book):
+    """Show one start and one finish for the current read; older syncs saved some several times."""
+    result = list(journals)
+    for event, expected in (("started", book.started_at), ("finished", book.finished_at)):
+        repeats = [
+            j
+            for j in result
+            if j.event == event
+            and not j.entry
+            and not (j.id and book.current_read_start_id and j.id < book.current_read_start_id)
+        ]
+        if len(repeats) > 1:
+            keep = next((j for j in repeats if j.created_at and f"{j.created_at:%Y-%m-%d}" == expected), repeats[0])
+            result = [j for j in result if j is keep or j not in repeats]
+    return result
+
+
+def _build_highlights(rows):
+    """Prepare BookFusion highlights for the "Newest first" and "By chapter" views."""
+    newest = [
+        {
+            # BookFusion exports escape quotation marks with a backslash.
+            "text": re.sub(r"""\\(?=["'])""", "", row.quote_text or row.content or ""),
+            "chapter": normalize_bookfusion_chapter(row.chapter_heading),
+            "at": row.highlighted_at,
+            "date": short_date(row.highlighted_at),
+            "id": row.id,
+        }
+        for row in rows
+    ]
+    oldest = sorted(newest, key=lambda h: (h["at"] is None, h["at"] or datetime.min, h["id"]))
+    grouped = {}
+    for quote in oldest:
+        grouped.setdefault(quote["chapter"], []).append(quote)
+    chapters = []
+    for chapter, quotes in grouped.items():
+        dates = {quote["date"] for quote in quotes}
+        chapters.append({"chapter": chapter, "quotes": quotes, "date": dates.pop() if len(dates) == 1 else None})
+    return {"newest": newest, "chapters": chapters}
+
+
 @reading_bp.route("/reading/book/<book_ref>")
 def reading_detail(book_ref):
     """Render the book detail view with journal."""
-    active_tab = request.args.get("tab", "overview")
-
     database_service = get_database_service()
     abs_service = get_abs_service()
 
@@ -431,6 +482,9 @@ def reading_detail(book_ref):
     if synthetic:
         journals = list(journals) + synthetic
         journals.sort(key=lambda j: j.created_at or datetime.min, reverse=True)
+
+    journals = _one_start_and_finish(journals, book)
+    highlight_entries = {j.id: bookfusion_entry_key(j.entry) for j in journals if j.event == "highlight"}
 
     # BookFusion highlights matched to this book
     bf_highlights = database_service.get_bookfusion_highlights_for_book_by_book_id(book.id)
@@ -469,20 +523,17 @@ def reading_detail(book_ref):
     # Check if this book already has a linked TBR item
     has_linked_tbr = database_service.find_tbr_by_book_id(book.id) is not None
 
-    # Alignment tab data
+    # Audio and text match: only books with both sides have one
     alignment_info = None
     has_saved_transcript = False
-    show_alignment_tab = book.sync_mode != "ebook_only"
+    show_alignment = book.sync_mode != "ebook_only" and bool(
+        book.ebook_filename or book.original_ebook_filename or book.storyteller_uuid
+    )
 
-    # Validate active_tab against actually available tabs
-    valid_tabs = {"overview", "journal"}
-    if bf_highlights:
-        valid_tabs.add("highlights")
-    if show_alignment_tab:
-        valid_tabs.add("alignment")
-    if active_tab not in valid_tabs:
-        active_tab = "overview"
-    if show_alignment_tab:
+    active_tab = request.args.get("tab")
+    if active_tab not in ("journal", "highlights") or (active_tab == "highlights" and not bf_highlights):
+        active_tab = "about"
+    if show_alignment:
         try:
             alignment_service = container.alignment_service()
             alignment_info = alignment_service.get_alignment_info(book.id)
@@ -513,7 +564,8 @@ def reading_detail(book_ref):
         calibre_filename=getattr(book, "calibre_filename", None),
         journals=journals,
         current_read_start_id=book.current_read_start_id,
-        bf_highlights=bf_highlights,
+        highlight_entries=highlight_entries,
+        highlights=_build_highlights(bf_highlights),
         has_bookfusion_link=has_bookfusion_link,
         bookfusion_upload_eligible=bookfusion_upload_eligible,
         bookfusion_refresh_eligible=bookfusion_refresh_eligible,
@@ -530,7 +582,7 @@ def reading_detail(book_ref):
         and bool(hardcover and hardcover.hardcover_book_id),
         hardcover_linked=bool(hardcover and hardcover.hardcover_book_id),
         active_tab=active_tab,
-        show_alignment_tab=show_alignment_tab,
+        show_alignment=show_alignment,
         has_saved_transcript=has_saved_transcript,
         alignment_info=alignment_info,
     )
