@@ -579,7 +579,7 @@ def _test_hardcover() -> tuple[bool, str]:
     return False, _http_error(resp.status_code)
 
 
-def _calibre_connection(values, saved):
+def _calibre_connection(values, saved, *, discover=False):
     server = _normalize_url_value(values.get("CALIBRE_URL", "")).rstrip("/")
     user = values.get("CALIBRE_USERNAME", "").strip()
     password = values.get("CALIBRE_PASSWORD", "").strip()
@@ -588,7 +588,19 @@ def _calibre_connection(values, saved):
         if not same_server or user != saved.get("CALIBRE_USERNAME"):
             raise CalibreError("Re-enter the Calibre password after changing the server or username.")
         password = saved["CALIBRE_PASSWORD"]
-    return CalibreCatalog(server, values.get("CALIBRE_LIBRARY", "").strip(), user, password)
+    library = None if discover else values.get("CALIBRE_LIBRARY", "").strip()
+    return CalibreCatalog(server, library, user, password)
+
+
+@settings_bp.route("/api/calibre/libraries", methods=["POST"])
+def calibre_libraries():
+    if not dashboard_admin_allowed():
+        return jsonify(error="Dashboard administrator access required"), 403
+    try:
+        catalog = _calibre_connection(_request_payload(), os.environ, discover=True)
+        return jsonify(libraries=catalog.libraries())
+    except CalibreError as exc:
+        return jsonify(error=str(exc))
 
 
 def _test_calibre():
