@@ -38,6 +38,14 @@ function getInputValue(name) {
 }
 
 function getServiceTestPayload(service) {
+    if (service === 'calibre') {
+        return {
+            CALIBRE_URL: getInputValue('CALIBRE_URL'),
+            CALIBRE_LIBRARY: getInputValue('CALIBRE_LIBRARY'),
+            CALIBRE_USERNAME: getInputValue('CALIBRE_USERNAME'),
+            CALIBRE_PASSWORD: getInputValue('CALIBRE_PASSWORD')
+        };
+    }
     if (service === 'abs') {
         return {
             server: getInputValue('ABS_SERVER'),

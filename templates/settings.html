@@ -96,6 +96,11 @@
                     KOSync
                         </button>
 
+                        <button type="button" class="sidebar-tab" role="tab" id="tab-calibre" aria-selected="false" aria-controls="panel-calibre" onclick="switchTab('calibre')" data-tab="calibre">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h4v16H3zM7 7h4v13H7zM13 5l4-1 4 15-4 1z"/></svg>
+                    Calibre
+                        </button>
+
                         <button type="button" class="sidebar-tab" role="tab" id="tab-bookfusion" aria-selected="false" aria-controls="panel-bookfusion" onclick="switchTab('bookfusion')" data-tab="bookfusion">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 10l2 2 4-4"/></svg>
                     BookFusion
@@ -510,6 +515,41 @@
                             <p class="help-text full-width settings-help-block settings-help-block-topless">View and manage KoSync hash-to-book mappings, clear orphaned hashes, and link unmatched documents.</p>
                             <div class="full-width">
                                 <a href="/kosync-documents" class="btn btn-secondary">Manage KoSync Documents</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tab-panel" id="panel-calibre" role="tabpanel" aria-labelledby="tab-calibre" aria-hidden="true" hidden>
+                    <div class="panel-header">
+                        <h2>Calibre Desktop</h2>
+                        <p>Browse a Content server library and choose EPUBs to send to BookFusion.</p>
+                    </div>
+                    {% set calibre_enabled = get_bool('CALIBRE_ENABLED') %}
+                    <div class="sub-section">
+                        {{ service_header('accent-dot-bookfusion', 'Content server', 'CALIBRE_ENABLED', calibre_enabled, 'calibre_body') }}
+                        <div id="calibre_body" class="sub-section-body {% if not calibre_enabled %}collapsed{% endif %}">
+                            <div class="form-group full-width">
+                                <label for="calibre_url">Server URL</label>
+                                <input type="text" id="calibre_url" name="CALIBRE_URL" value="{{ get_val('CALIBRE_URL') }}" placeholder="http://desktop.local:8080">
+                                <div class="help-text">In Calibre, choose Connect/share → Start Content server. Enter its address without /opds.</div>
+                            </div>
+                            <div class="form-group">
+                                <label for="calibre_library">Library ID</label>
+                                <input type="text" id="calibre_library" name="CALIBRE_LIBRARY" value="{{ get_val('CALIBRE_LIBRARY') }}">
+                                <div class="help-text">Use the library_id from the library’s /opds link.</div>
+                            </div>
+                            <div class="form-group">
+                                <label for="calibre_label">Display Label</label>
+                                <input type="text" id="calibre_label" name="CALIBRE_LABEL" value="{{ get_val('CALIBRE_LABEL') }}" placeholder="Use library ID">
+                            </div>
+                            <div class="form-group">
+                                <label for="calibre_username">Username</label>
+                                <input type="text" id="calibre_username" name="CALIBRE_USERNAME" value="{{ get_val('CALIBRE_USERNAME') }}">
+                            </div>
+                            {{ secret_field('Password', 'CALIBRE_PASSWORD', get_val('CALIBRE_PASSWORD')) }}
+                            <div class="form-group full-width">
+                                <button type="button" class="btn btn-sm" onclick="testConnection('calibre', this)">Test connection</button>
                             </div>
                         </div>
                     </div>

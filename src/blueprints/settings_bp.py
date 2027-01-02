@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import requests as http_requests
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 
+from src.api.calibre import CalibreCatalog, CalibreError
 from src.api.kosync_auth import _is_private_ip
 from src.blueprints.helpers import dashboard_origin_allowed, get_container, get_database_service
 from src.utils.config_loader import load_settings, validate_timezone
@@ -45,6 +46,7 @@ URL_SETTING_KEYS = {
 }
 
 BOOL_SETTING_KEYS = [
+    "CALIBRE_ENABLED",
     "ABS_ENABLED",
     "KOSYNC_USE_PERCENTAGE_FROM_SERVER",
     "SYNC_ABS_EBOOK",
@@ -64,6 +66,7 @@ BOOL_SETTING_KEYS = [
 
 
 TEXT_SETTING_KEYS = {
+    "CALIBRE_LABEL", "CALIBRE_LIBRARY",
     "ABS_COLLECTION_NAME", "ABS_LIBRARY_IDS", "ABS_PROGRESS_OFFSET_SECONDS", "ABS_SOCKET_DEBOUNCE_SECONDS",
     "FUZZY_MATCH_THRESHOLD", "JOB_MAX_RETRIES", "JOB_RETRY_DELAY_MINS",
     "KOSYNC_HASH_METHOD", "KOSYNC_SERVER_USER", "KOSYNC_USER", "LOG_LEVEL", "SMIL_VALIDATION_THRESHOLD",
@@ -302,6 +305,12 @@ def settings():
                         message=f"Re-enter the credential when changing the destination for {url_key}.",
                         is_error=True, status=400,
                     )
+        calibre = None
+        if request.form.get("CALIBRE_URL", "").strip() or "CALIBRE_ENABLED" in request.form:
+            try:
+                calibre = _calibre_connection(request.form, os.environ)
+            except CalibreError as exc:
+                return _render_settings(message=str(exc), is_error=True, form_values=request.form, status=400)
         timezone = request.form.get("TZ")
         if timezone is not None and validate_timezone(timezone) is None:
             error = "Invalid timezone. Use an IANA name such as America/New_York."
@@ -315,6 +324,15 @@ def settings():
 
         current_settings = database_service.get_all_settings()
 
+        if "CALIBRE_URL" in request.form:
+            connection = {
+                "CALIBRE_URL": calibre.server if calibre else "",
+                "CALIBRE_USERNAME": calibre.username if calibre else "",
+                "CALIBRE_PASSWORD": calibre.password if calibre else "",
+            }
+            database_service.set_settings(connection)
+            os.environ.update(connection)
+
         # 1. Handle Boolean Toggles
         for key in BOOL_SETTING_KEYS:
             is_checked = key in request.form
@@ -324,7 +342,7 @@ def settings():
 
         # 2. Handle Text Inputs
         for key, value in request.form.items():
-            if key not in TEXT_SETTING_KEYS:
+            if key not in TEXT_SETTING_KEYS or key == "CALIBRE_PASSWORD":
                 continue
 
             clean_value = _normalize_url_value(value) if key in URL_SETTING_KEYS else value.strip()
@@ -392,6 +410,7 @@ def test_connection(service):
     if not dashboard_admin_allowed():
         return jsonify({"success": False, "detail": "Dashboard administrator access required"}), 403
     testers = {
+        "calibre": _test_calibre,
         "abs": _test_abs,
         "kosync": _test_kosync,
         "storyteller": _test_storyteller,
@@ -558,6 +577,26 @@ def _test_hardcover() -> tuple[bool, str]:
         username = me.get("username", "unknown")
         return True, f"Connected as {username}"
     return False, _http_error(resp.status_code)
+
+
+def _calibre_connection(values, saved):
+    server = _normalize_url_value(values.get("CALIBRE_URL", "")).rstrip("/")
+    user = values.get("CALIBRE_USERNAME", "").strip()
+    password = values.get("CALIBRE_PASSWORD", "").strip()
+    same_server = server == saved.get("CALIBRE_URL", "").rstrip("/")
+    if not password and user and saved.get("CALIBRE_PASSWORD"):
+        if not same_server or user != saved.get("CALIBRE_USERNAME"):
+            raise CalibreError("Re-enter the Calibre password after changing the server or username.")
+        password = saved["CALIBRE_PASSWORD"]
+    return CalibreCatalog(server, values.get("CALIBRE_LIBRARY", "").strip(), user, password)
+
+
+def _test_calibre():
+    try:
+        _calibre_connection(_request_payload(), os.environ).page()
+        return True, "Connected"
+    except CalibreError as exc:
+        return False, str(exc)
 
 
 def _test_bookfusion() -> tuple[bool, str]:
