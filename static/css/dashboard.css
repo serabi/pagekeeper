@@ -836,6 +836,12 @@ html[data-theme="vici"] .dashboard-filters summary {
   font-size: 16px;
 }
 
+html[data-theme="vici"] #dashboard-search:focus-visible,
+html[data-theme="vici"] .dashboard-filters summary:focus-visible {
+  outline: 3px solid var(--color-bg);
+  outline-offset: 3px;
+}
+
 html[data-theme="vici"] #dashboard-search::placeholder {
   color: #deded7;
 }
