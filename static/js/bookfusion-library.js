@@ -12,6 +12,25 @@
     const completed = new Map();
     let pending;
 
+    const thumbnails = window.IntersectionObserver && new IntersectionObserver(entries => {
+        for (const entry of entries) {
+            const placeholder = entry.target;
+            if (!entry.isIntersecting || !placeholder.isConnected) continue;
+            thumbnails.unobserve(placeholder);
+            const image = new Image(46, 68);
+            image.alt = '';
+            image.onload = () => placeholder.replaceWith(image);
+            image.src = placeholder.dataset.thumbnail;
+        }
+    });
+
+    function observeThumbnails() {
+        if (!thumbnails) return;
+        thumbnails.disconnect();
+        library.querySelectorAll('[data-thumbnail]').forEach(node => thumbnails.observe(node));
+    }
+    observeThumbnails();
+
     function selectionKey(input) {
         return JSON.stringify([input.dataset.source, input.value]);
     }
@@ -73,6 +92,7 @@
             }
             if (pending !== controller) return;
             byId('bf-list').replaceWith(next.getElementById('bf-list'));
+            observeThumbnails();
             const form = next.querySelector('.bf-search');
             search.elements.q.value = form.elements.q.value;
             search.elements.source.replaceWith(form.elements.source);
