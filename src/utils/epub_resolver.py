@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from src.utils.logging_utils import sanitize_log_data
+from src.utils.managed_epub import managed_digest, managed_path
 from src.utils.path_utils import is_safe_path_within, sanitize_filename
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,9 @@ def get_local_epub(ebook_filename, books_dir, epub_cache_dir, grimmory_client=No
     if sanitize_filename(ebook_filename) != ebook_filename:
         logger.error(f"Invalid ebook filename rejected: {sanitize_log_data(ebook_filename)}")
         return None
+
+    if managed_digest(ebook_filename):
+        return managed_path(epub_cache_dir, ebook_filename)
 
     # First, try to find on filesystem
     escaped_filename = glob.escape(ebook_filename)

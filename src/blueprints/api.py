@@ -19,6 +19,7 @@ from src.blueprints.helpers import (
 from src.db.models import Book
 from src.utils.grimmory_labels import grimmory_label
 from src.utils.http import json_error
+from src.utils.managed_epub import REVIEW_EPUB, is_calibre_book
 
 logger = logging.getLogger(__name__)
 
@@ -483,6 +484,8 @@ def api_grimmory_link(book_ref):
     """Link or unlink a PageKeeper book to a Grimmory book by filename."""
     database_service = get_database_service()
     book = get_book_or_404(book_ref)
+    if is_calibre_book(book):
+        return json_error(REVIEW_EPUB, 409)
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):

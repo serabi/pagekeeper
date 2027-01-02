@@ -1,5 +1,6 @@
-"""Calibre Desktop adapter for the BookFusion library browser."""
+"""Calibre Desktop adapter for browsing and selecting exact EPUBs."""
 
+import hashlib
 import re
 
 from flask import current_app, has_app_context
@@ -15,6 +16,20 @@ def _thumbnail_signer(catalog: CalibreCatalog) -> Signer:
     return Signer(current_app.secret_key, salt=scope)
 
 
+def _library_id(server, library):
+    return hashlib.sha256(f"{server.rstrip('/')}\0{library}".encode()).hexdigest()
+
+
+def current_calibre_number(source_id):
+    """A number only identifies a book in the library that supplied it."""
+    if not isinstance(source_id, str) or source_id.count(":") != 2:
+        return None
+    library, number, _ = source_id.split(":")
+    if library == _library_id(get_str("CALIBRE_URL"), get_str("CALIBRE_LIBRARY")) and number.isdigit():
+        return number
+    return None
+
+
 def _edition(book: CalibreBook, catalog: CalibreCatalog) -> LibraryEdition:
     number = book.edition_id.partition("-")[0]
     title = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]', "_", book.title)[:100]
@@ -23,7 +38,10 @@ def _edition(book: CalibreBook, catalog: CalibreCatalog) -> LibraryEdition:
     if book.thumbnail_version and has_app_context():
         token = _thumbnail_signer(catalog).sign(f"{number}-{book.thumbnail_version}").decode()
         cover_url = f"/api/cover-proxy/calibre/{token}"
+    library = _library_id(catalog.server, catalog.library)
+    item = hashlib.sha256(book.uuid.encode()).hexdigest()
     return LibraryEdition(
+        source_item_id=f"{library}:{number}:{item}",
         cover_url=cover_url,
         id=book.edition_id,
         title=book.title,

@@ -18,6 +18,7 @@ from src.blueprints.helpers import (
 )
 from src.services.reading_service import ReadingService
 from src.utils.logging_utils import sanitize_log_data
+from src.utils.managed_epub import MISSING_EPUB, is_calibre_book, managed_path
 
 logger = logging.getLogger(__name__)
 
@@ -188,10 +189,22 @@ def update_hash(book_ref):
 
     old_hash = book.kosync_doc_id
 
+    if not new_hash and is_calibre_book(book):
+        container = get_container()
+        try:
+            path = managed_path(container.epub_cache_dir(), book.ebook_filename)
+            new_hash = container.ebook_parser().get_kosync_id_from_bytes(book.calibre_filename, path.read_bytes())
+        except OSError:
+            flash(MISSING_EPUB, "error")
+            return redirect(url_for("dashboard.index"))
+        if not new_hash:
+            flash("Could not recalculate the hash for this EPUB.", "error")
+            return redirect(url_for("dashboard.index"))
+
     if new_hash:
         book.kosync_doc_id = new_hash
         get_database_service().save_book(book)
-        logger.info(f"Updated KoSync hash for '{sanitize_log_data(book.title)}' to manual input: '{new_hash}'")
+        logger.info(f"Updated KoSync hash for '{sanitize_log_data(book.title)}' to '{new_hash}'")
         updated = True
     else:
         target_filename = book.original_ebook_filename or book.ebook_filename

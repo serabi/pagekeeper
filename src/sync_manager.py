@@ -4,6 +4,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
 
 from src.api.storyteller_api import StorytellerAPIClient
@@ -370,6 +371,16 @@ class SyncManager:
                 logger.info(f"'{abs_id}' '{title_snip}' {leader} leads at {config[leader].value_formatter(leader_pct)}")
 
         return leader, leader_pct
+
+    @contextmanager
+    def pause_for_pairing(self):
+        """Keep in-flight syncs from writing positions for a superseded edition."""
+        acquired = self._sync_lock.acquire(timeout=5)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                self.progress_reset_service.finish_sync_cycle()
 
     def sync_cycle(self, target_book_id=None):
         """
