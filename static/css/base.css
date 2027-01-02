@@ -126,23 +126,14 @@ html:is([data-theme^="lilac-dusk-"], [data-theme^="raspberry-sunrise-"]) body {
   font-display: swap;
 }
 
-html[data-theme="vici"] body {
-  border-top: 6px solid;
-  border-image: linear-gradient(to right, #ff675e 25%, #ffbe46 25% 50%, #86ffcb 50% 75%, #ad94ff 75%) 1;
-}
-
-html[data-theme="vici"] :is(h1:not(.visually-hidden), .sidebar-brand-name, .section-header h2) {
+html[data-theme="vici"]
+  :is(h1:not(.visually-hidden), .sidebar-brand-name, .section-header h2) {
   font-family: var(--font-heading);
   font-weight: 400;
-  color: #17132b;
-  background: #fff2d3;
-  width: fit-content;
-  padding: 2px 8px;
-  border-radius: 4px;
-  box-shadow: 3px 3px #ff675e;
+  letter-spacing: -0.04em;
 }
 
 html[data-theme="vici"] .btn {
   font-family: Kinky, monospace;
-  box-shadow: 2px 3px #090715;
+  box-shadow: 2px 3px #090b0d;
 }

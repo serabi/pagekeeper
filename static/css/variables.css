@@ -120,18 +120,24 @@ html[data-theme="raspberry-sunrise-dark"] {
 
 html[data-theme="vici"] {
   color-scheme: dark;
-  --color-bg: #17132b;
-  --color-bg-raised: #2b2444;
-  --color-bg-input: #31274b;
-  --color-border: #524669;
+  --color-bg: #131c23;
+  --color-bg-raised: #1d2b34;
+  --color-bg-input: #222931;
+  --color-border: #485862;
   --color-text: #fff2d3;
-  --color-text-muted: #ded3f3;
-  --color-primary: #ffbe46;
-  --color-success: #86ffcb;
-  --color-on-primary: #17132b;
+  --color-text-muted: #c5cfcd;
+  --color-primary: #ffb640;
+  --color-success: #80f2c2;
+  --color-on-primary: #142729;
+  --vici-cream: #ffe0a6;
+  --vici-mint: #84f5c7;
   --font-heading: Titan, sans-serif;
   --radius: 5px;
   --radius-lg: 8px;
+}
+
+html[data-font="kinky"] {
+  --font-body: Kinky, monospace;
 }
 
 html:is([data-theme="latte"], [data-theme$="-light"]) {

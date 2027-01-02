@@ -1,42 +1,45 @@
 (() => {
-    const key = 'pagekeeper.theme';
-    const defaultTheme = 'macchiato';
     const root = document.documentElement;
-    try {
-        root.dataset.theme = localStorage.getItem(key) || defaultTheme;
-    } catch {
-        root.dataset.theme = defaultTheme;
+    const defaults = { theme: 'macchiato', font: 'default' };
+
+    function updateTint() {
+        document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.body).backgroundColor;
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
-        const picker = document.getElementById('appearance-theme');
-        const tint = document.querySelector('meta[name="theme-color"]');
-
-        function updateTint() {
-            tint.content = getComputedStyle(document.body).backgroundColor;
+    for (const [name, fallback] of Object.entries(defaults)) {
+        const key = 'pagekeeper.' + name;
+        try {
+            root.dataset[name] = localStorage.getItem(key) || fallback;
+        } catch {
+            root.dataset[name] = fallback;
         }
 
-        function apply(theme) {
-            root.dataset.theme = theme || defaultTheme;
-            if (picker) {
-                picker.value = root.dataset.theme;
-                if (!picker.value) picker.value = root.dataset.theme = defaultTheme;
-            }
-            updateTint();
-        }
+        document.addEventListener('DOMContentLoaded', () => {
+            const picker = document.getElementById('appearance-' + name);
 
-        apply(root.dataset.theme);
-        window.addEventListener('load', updateTint, { once: true });
-        window.addEventListener('storage', event => {
-            if (event.key === key) apply(event.newValue);
-        });
-        picker?.addEventListener('change', () => {
-            apply(picker.value);
-            try {
-                localStorage.setItem(key, picker.value);
-            } catch {
-                document.getElementById('theme-help').textContent = 'Browser storage is unavailable. This theme applies only to this page.';
+            function apply(value) {
+                root.dataset[name] = value || fallback;
+                if (picker) {
+                    picker.value = root.dataset[name];
+                    if (!picker.value) picker.value = root.dataset[name] = fallback;
+                }
+                if (name === 'theme') updateTint();
             }
+
+            apply(root.dataset[name]);
+            window.addEventListener('storage', event => {
+                if (event.key === key || event.key === null) apply(event.newValue);
+            });
+            picker?.addEventListener('change', () => {
+                apply(picker.value);
+                try {
+                    localStorage.setItem(key, picker.value);
+                } catch {
+                    document.getElementById(name + '-help').textContent =
+                        'Browser storage is unavailable. This ' + name + ' applies only to this page.';
+                }
+            });
         });
-    });
+    }
+    window.addEventListener('load', updateTint, { once: true });
 })();

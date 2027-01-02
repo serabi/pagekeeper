@@ -462,3 +462,109 @@ body {
     font-size: 24px;
   }
 }
+
+html[data-theme="vici"] .app-sidebar {
+  gap: 27px;
+  border-right-color: #fff2;
+}
+
+html[data-theme="vici"] .sidebar-brand .app-icon {
+  display: none;
+}
+
+html[data-theme="vici"] .sidebar-brand-name {
+  font-size: 24px;
+  color: var(--vici-cream);
+}
+
+html[data-theme="vici"] .sidebar-brand-copy {
+  flex-wrap: wrap;
+}
+
+html[data-theme="vici"] :is(.sidebar-brand, .shelf-toolbar)::before {
+  content: "";
+  box-sizing: border-box;
+  flex: none;
+  width: 38px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    linear-gradient(
+      58deg,
+      transparent 44%,
+      #392a27 44% 56%,
+      #fff9 56% 59%,
+      transparent 59%
+    ),
+    linear-gradient(45deg, #946846, #fff6cf 50%, #b0876e);
+  border: 3px solid #312328;
+  box-shadow:
+    0 2px #ad693f,
+    inset 0 0 0 2px #fff6;
+  outline: 1.5px dashed var(--vici-cream);
+  outline-offset: 3px;
+}
+
+html[data-theme="vici"] .sidebar-service-links {
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+html[data-theme="vici"] .sidebar-service-links .nav-icon-link:not(:hover) {
+  background: none;
+  border-color: transparent;
+}
+
+html[data-theme="vici"] .sidebar-service-links .nav-service-icon {
+  width: 25px;
+  height: 25px;
+}
+
+html[data-theme="vici"] .sidebar-nav {
+  gap: 12px;
+}
+
+html[data-theme="vici"] :is(.sidebar-nav-link, .sidebar-add-book) {
+  font:
+    16px Kinky,
+    monospace;
+  min-height: 48px;
+  gap: 10px;
+  border: none;
+}
+
+html[data-theme="vici"] :is(.sidebar-nav-link, .mobile-nav-link).active {
+  background: var(--vici-mint);
+  color: var(--color-on-primary);
+}
+
+html[data-theme="vici"] .sidebar-nav-link.active {
+  box-shadow: 0 4px #28886e;
+}
+
+html[data-theme="vici"] .nav-badge {
+  background: #ffbc48;
+  color: #201a18;
+  font-family: Kinky, monospace;
+}
+
+html[data-theme="vici"] .mobile-bottom-nav {
+  background: var(--color-bg-raised);
+}
+
+@media (min-width: 1200px) {
+  html[data-theme="vici"] .sidebar-brand {
+    gap: 16px;
+    padding-left: 7px;
+  }
+
+  html[data-theme="vici"] .sidebar-service-links {
+    padding-left: 3px;
+  }
+
+  html[data-theme="vici"] .nav-badge {
+    font-size: 14px;
+  }
+}
