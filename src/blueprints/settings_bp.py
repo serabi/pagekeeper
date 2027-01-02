@@ -95,7 +95,7 @@ CONNECTION_CREDENTIALS = {
 def dashboard_admin_allowed():
     """Keep direct LAN dashboards usable and require explicit trust for proxies."""
     if _is_secret_request_authorized():
-        return True
+        return request.method == "GET" or dashboard_origin_allowed()
     trusted_proxy = os.environ.get("PAGEKEEPER_TRUST_DASHBOARD_PROXY", "").lower() == "true"
     forwarded = any(name.lower().startswith("x-forwarded-") for name in request.headers.keys())
     forwarded = forwarded or "Forwarded" in request.headers or "X-Real-IP" in request.headers
@@ -308,7 +308,7 @@ def settings():
         calibre = None
         if request.form.get("CALIBRE_URL", "").strip() or "CALIBRE_ENABLED" in request.form:
             try:
-                calibre = _calibre_connection(request.form, os.environ)
+                calibre = _calibre_connection(request.form, os.environ, require_library="CALIBRE_ENABLED" in request.form)
             except CalibreError as exc:
                 return _render_settings(message=str(exc), is_error=True, form_values=request.form, status=400)
         timezone = request.form.get("TZ")
@@ -579,7 +579,10 @@ def _test_hardcover() -> tuple[bool, str]:
     return False, _http_error(resp.status_code)
 
 
-def _calibre_connection(values, saved, *, discover=False):
+def _calibre_connection(values, saved, *, require_library=True):
+    fields = ("CALIBRE_URL", "CALIBRE_USERNAME", "CALIBRE_PASSWORD", "CALIBRE_LIBRARY")
+    if any(not isinstance(values.get(key, ""), str) for key in fields):
+        raise CalibreError("Enter the Calibre connection details as text.")
     server = _normalize_url_value(values.get("CALIBRE_URL", "")).rstrip("/")
     user = values.get("CALIBRE_USERNAME", "").strip()
     password = values.get("CALIBRE_PASSWORD", "").strip()
@@ -588,7 +591,7 @@ def _calibre_connection(values, saved, *, discover=False):
         if not same_server or user != saved.get("CALIBRE_USERNAME"):
             raise CalibreError("Re-enter the Calibre password after changing the server or username.")
         password = saved["CALIBRE_PASSWORD"]
-    library = None if discover else values.get("CALIBRE_LIBRARY", "").strip()
+    library = values.get("CALIBRE_LIBRARY", "").strip() if require_library else None
     return CalibreCatalog(server, library, user, password)
 
 
@@ -597,7 +600,10 @@ def calibre_libraries():
     if not dashboard_admin_allowed():
         return jsonify(error="Dashboard administrator access required"), 403
     try:
-        catalog = _calibre_connection(_request_payload(), os.environ, discover=True)
+        catalog = _calibre_connection(_request_payload(), os.environ, require_library=False)
+    except CalibreError as exc:
+        return jsonify(error=str(exc)), 400
+    try:
         return jsonify(libraries=catalog.libraries())
     except CalibreError as exc:
         return jsonify(error=str(exc))
