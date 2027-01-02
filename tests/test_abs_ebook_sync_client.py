@@ -26,6 +26,13 @@ class TestABSEbookSyncClient(unittest.TestCase):
         self.assertIsNotNone(state)
         self.assertEqual(state.current["pct"], 0.5)
 
+    def test_reset_uses_the_ebook_item_and_reports_rejection(self):
+        self.book.ebook_item_id = "ebook-id"
+        self.mock_abs_client.update_ebook_progress.return_value = False
+        result = self.client.update_progress(self.book, UpdateProgressRequest(LocatorResult(0)))
+        self.mock_abs_client.update_ebook_progress.assert_called_once_with("ebook-id", 0, "")
+        self.assertFalse(result.success)
+
     def test_update_progress_success(self):
         locator = LocatorResult(percentage=0.75, cfi="epubcfi(/6/20!/4:0)")
         request = UpdateProgressRequest(locator_result=locator)
