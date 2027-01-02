@@ -291,16 +291,24 @@ else 0 %}
                             {% endif %}
 
                             {# BookFusion #}
-                            {% if integrations.bookfusion is defined and integrations.bookfusion %}
-                            <div class="service-item">
-                                <img src="/static/bookfusion-logo.svg" alt="BF" class="service-icon {% if not mapping.bookfusion_linked %}grayscale-muted{% endif %}">
+                            {% set bf_progress = mapping.bookfusion_progress_available %}
+                            {% set bf_count = mapping.bookfusion_highlight_count %}
+                            {% if bf_progress or bf_count or (integrations.bookfusion and mapping.bookfusion_linked) %}
+                            {% set bf_tab = 'overview#bf-progress' if bf_progress else 'highlights' if bf_count else 'overview' %}
+                            <a class="service-item" href="/reading/book/{{ mapping.id }}?from=dashboard&amp;tab={{ bf_tab }}"
+                                title="{{ 'BookFusion progress' if bf_progress else 'BookFusion highlights' }}">
+                                <img src="/static/bookfusion-logo.svg" alt="" class="service-icon {% if bf_progress and not mapping.bookfusion_progress_linked %}grayscale-muted{% endif %}">
                                 <span class="service-name">BookFusion</span>
                                 <span class="service-value color-inherit">
-                                    {% if mapping.bookfusion_progress_linked and mapping.states.bookfusion is defined %}
+                                    {% if bf_progress and not mapping.bookfusion_progress_linked %}
+                                    <span class="link-icon" aria-label="Link EPUB">+</span>
+                                    {% elif bf_progress and mapping.states.bookfusion is defined %}
                                     {{ '%.0f' | format(mapping.states.bookfusion.percentage|default(0)) }}%
-                                    {% elif mapping.bookfusion_linked %}Linked{% else %}<span class="link-icon">+</span>{% endif %}
+                                    {% elif not bf_progress and bf_count %}
+                                    {{ bf_count }} highlight{{ 's' if bf_count != 1 }}
+                                    {% else %}Linked{% endif %}
                                 </span>
-                            </div>
+                            </a>
                             {% endif %}
                         </div>
                         {% endif %}
