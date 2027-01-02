@@ -139,6 +139,16 @@ def test_manual_progress_reports_rejection_only_for_the_grimmory_instance_with_t
     assert second.update_progress.call_args.args[:2] == ("The Lighthouse.epub", 0.35)
     assert db.get_state(book.id, "hardcover").percentage == 0.35
 
+    second.update_progress.return_value = True
+    assert ReadingService(db).mark_complete_with_sync(book.id, container)["success"]
+    api.get_latest_read.return_value = {"id": 31, "finished_at": "2025-01-10"}
+    api.create_read_with_dates.return_value = 32
+    manager = SyncManager(database_service=db, sync_clients=clients)
+    result = manager.progress_reset_service.start_reread(book.id)
+    assert result["success"] and not result.get("failed_clients")
+    primary.update_progress.assert_not_called()
+    assert second.update_progress.call_args.args[:2] == ("The Lighthouse.epub", 0.0)
+
 
 def test_completion_failure_is_local_until_retry_after_restart(shelf, tmp_path):
     db, book, api, container = shelf
