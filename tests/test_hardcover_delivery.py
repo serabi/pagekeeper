@@ -78,6 +78,68 @@ def test_manual_progress_supersedes_failed_progress_and_retries_without_a_reader
     assert [call.args[1] for call in api.update_progress.call_args_list] == [224, 80, 80]
 
 
+def test_manual_percentage_skips_missing_abs_locators_but_completion_targets_both_items(shelf, monkeypatch):
+    from src.sync_clients.abs_ebook_sync_client import ABSEbookSyncClient
+    from src.sync_clients.abs_sync_client import ABSSyncClient
+
+    monkeypatch.setenv("SYNC_ABS_EBOOK", "true")
+    db, _, api, container = shelf
+    book = db.save_book(Book(
+        title="The Lighthouse", abs_id="audio", ebook_item_id="ebook", status="active", sync_mode="audiobook",
+    ))
+    db.save_hardcover_details(HardcoverDetails(
+        book_id=book.id, hardcover_book_id="21", hardcover_audio_edition_id="6", hardcover_audio_seconds=1800,
+        hardcover_user_book_id=10, hardcover_status_id=2,
+    ))
+    abs_api = Mock()
+    abs_api.mark_finished.side_effect = lambda item: item == "ebook"
+    clients = {
+        "ABS": ABSSyncClient(abs_api, None, None),
+        "ABSEbook": ABSEbookSyncClient(abs_api, None),
+        **container.sync_clients(),
+    }
+    container.sync_clients = lambda: clients
+    reading = ReadingService(db)
+
+    result = reading.set_progress(book.id, 0.25, container)
+    assert not result.get("failed_clients")
+    assert db.get_state(book.id, "manual").percentage == 0.25
+    assert db.get_state(book.id, "hardcover").percentage == 0.25
+    abs_api.update_progress.assert_not_called()
+    abs_api.update_ebook_progress.assert_not_called()
+
+    result = reading.mark_complete_with_sync(book.id, container)
+    assert result["failed_clients"] == ["ABS"]
+    assert db.get_state(book.id, "absebook").percentage == 1
+    assert db.get_state(book.id, "abs") is None
+
+
+def test_manual_progress_reports_rejection_only_for_the_grimmory_instance_with_the_book(shelf):
+    from src.sync_clients.grimmory_sync_client import GrimmorySyncClient
+
+    db, book, api, container = shelf
+    book.ebook_filename = "cached.epub"
+    book.original_ebook_filename = "The Lighthouse.epub"
+    db.save_book(book)
+    primary, second = Mock(), Mock()
+    primary.find_book_by_filename.return_value = None
+    second.find_book_by_filename.return_value = {"id": 42}
+    primary.update_progress.return_value = second.update_progress.return_value = False
+    clients = {
+        "Grimmory": GrimmorySyncClient(primary, None),
+        "Grimmory2": GrimmorySyncClient(second, None, "Grimmory2"),
+        **container.sync_clients(),
+    }
+    container.sync_clients = lambda: clients
+
+    result = ReadingService(db).set_progress(book.id, 0.35, container)
+
+    assert result["failed_clients"] == ["Grimmory2"]
+    primary.update_progress.assert_not_called()
+    assert second.update_progress.call_args.args[:2] == ("The Lighthouse.epub", 0.35)
+    assert db.get_state(book.id, "hardcover").percentage == 0.35
+
+
 def test_completion_failure_is_local_until_retry_after_restart(shelf, tmp_path):
     db, book, api, container = shelf
     api.update_progress.return_value = None

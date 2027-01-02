@@ -56,9 +56,17 @@ def push_reading_progress(database, book, container, percentage, *, completing=F
         try:
             if key != "hardcover" and not client.is_configured():
                 continue
-            if key == "abs" and completing:
-                success = client.abs_client.mark_finished(book.abs_id)
+            if key in ("abs", "absebook") and percentage > 0:
+                # A manual percentage has neither an audio timestamp nor an EPUB location.
+                if not completing:
+                    continue
+                item_id = book.abs_id if key == "abs" else book.ebook_item_id or book.abs_ebook_item_id or book.abs_id
+                success = client.abs_client.mark_finished(item_id)
             else:
+                if key.startswith("grimmory") and not key.endswith("audio"):
+                    filename = book.original_ebook_filename or book.ebook_filename
+                    if not client.grimmory_client.find_book_by_filename(filename):
+                        continue
                 result = client.update_progress(book, request)
                 if key == "hardcover":
                     details = database.get_hardcover_details(book.id)
