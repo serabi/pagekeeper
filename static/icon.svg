@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <title>PageKeeper</title>
+  <rect width="100" height="100" fill="#cbb1fa"/>
+  <g fill="#201830">
+    <path d="M31 10H80V86H31A12 12 0 0 1 19 74V22A12 12 0 0 1 31 10Z"/>
+    <path fill="#cbb1fa" d="M31 68H75V81H31A6.5 6.5 0 0 1 31 68Z"/>
+    <path d="M55 73H67V92L61 88L55 92Z"/>
+  </g>
+  <g stroke="#cbb1fa" fill="none">
+    <path stroke-width="2.5" d="M31 19V60"/>
+    <path stroke-width="4" stroke-linecap="round" d="M41.5 36V42 M48.5 30V48 M55.5 24V54 M62.5 30V48 M69.5 36V42"/>
+  </g>
+</svg>
