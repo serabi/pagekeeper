@@ -7,6 +7,8 @@ import tempfile
 from pathlib import Path
 from threading import RLock
 
+from werkzeug.security import safe_join
+
 from src.utils.path_utils import is_safe_path_within
 
 _MANAGED = re.compile(r"pk-calibre-([a-f0-9]{64})\.epub")
@@ -36,22 +38,28 @@ def managed_path(cache_dir, filename):
     raise FileNotFoundError(MISSING_EPUB)
 
 
-def save_managed_epub(cache_dir, filename, content):
+def managed_filename(content):
+    return f"pk-calibre-{hashlib.sha256(content).hexdigest()}.epub"
+
+
+def save_managed_epub(cache_dir, content):
     """Publish complete files only. The caller holds cache_lock through the database commit."""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    if managed_digest(filename) != hashlib.sha256(content).hexdigest():
-        raise ValueError("The EPUB does not match the selected edition.")
+    filename = managed_filename(content)
     try:
         managed_path(cache_dir, filename)
         return
     except FileNotFoundError:
         pass
+    destination = safe_join(str(cache_dir), filename)
+    if destination is None:
+        raise ValueError("Invalid EPUB cache path.")
     with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as stream:
         try:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-            os.replace(stream.name, cache_dir / filename)
+            os.replace(stream.name, destination)
         finally:
             Path(stream.name).unlink(missing_ok=True)
