@@ -8,6 +8,8 @@ from pathlib import Path
 
 from flask import Blueprint, render_template, request
 
+from src.api.bookfusion_client import bookfusion_enabled
+from src.api.bookfusion_reader import BookFusionReader
 from src.blueprints.helpers import (
     find_grimmory_metadata,
     get_abs_service,
@@ -15,7 +17,10 @@ from src.blueprints.helpers import (
     get_database_service,
     get_enabled_grimmory_server_ids,
 )
+from src.db.models import BookFusionProgressLink
+from src.services.reading_service import ReadingService
 from src.utils.cover_resolver import resolve_book_covers
+from src.utils.grimmory_labels import grimmory_label
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url
 from src.version import APP_VERSION
 
@@ -58,6 +63,15 @@ def index():
     books, total_books, page = database_service.get_dashboard_page(
         page=page, page_size=page_size, search=search, filter_name=filter_name, sort=sort, direction=direction,
     )
+    show_recent = page == 1 and filter_name == "all" and not search
+    library_size = len(books)
+    if show_recent and total_books > page_size:
+        recent, _, _ = database_service.get_dashboard_page(
+            page=1, page_size=5, search="", filter_name="currently_reading", sort="last_sync", direction="desc",
+        )
+        page_ids = {book.id for book in books}
+        books = books + [book for book in recent if book.id not in page_ids]
+
     book_ids = [book.id for book in books]
     filenames = {name for book in books for name in (book.ebook_filename, book.original_ebook_filename) if name}
 
@@ -111,6 +125,7 @@ def index():
 
     # Fetch Grimmory metadata for ebook-only title/author enrichment
     enabled_bl_ids = get_enabled_grimmory_server_ids()
+    grimmory_sources = database_service.get_grimmory_sources_by_book(book_ids)
     grimmory_by_filename = database_service.get_grimmory_by_filename(enabled_server_ids=enabled_bl_ids, filenames=filenames)
     grimmory_by_filename_all = database_service.get_grimmory_by_filename(filenames=filenames)  # unfiltered fallback
 
@@ -119,22 +134,22 @@ def index():
     for client_name, client in sync_clients.items():
         integrations[client_name.lower()] = client.is_configured()
 
-    # Merge Grimmory 2 into grimmory flag so templates show the service
-    # when either instance is configured
+    # Show the service when either instance is configured.
     if integrations.get("grimmory2") and not integrations.get("grimmory"):
         integrations["grimmory"] = True
 
-    # BookFusion integration status
-    bf_client = container.bookfusion_client()
-    integrations["bookfusion"] = bf_client.is_configured()
+    integrations["bookfusion"] = bookfusion_enabled()
 
     # Bulk-fetch BookFusion link data (avoid N+1)
     # Always load persisted state so books show links/highlights even when BF client is unconfigured
     bf_linked_ids = set()
+    bf_progress_ids = set()
     bf_highlight_counts = {}
     try:
         bf_linked_ids = database_service.get_bookfusion_linked_book_ids(book_ids)
         bf_highlight_counts = database_service.get_bookfusion_highlight_counts_by_book_id(book_ids)
+        if BookFusionReader.has_account():
+            bf_progress_ids = database_service.get_bookfusion_progress_book_ids(book_ids)
     except Exception as e:
         logger.warning(f"Could not fetch BookFusion link data: {e}")
 
@@ -151,6 +166,7 @@ def index():
     jobs_by_book = database_service.get_latest_jobs_bulk(job_status_book_ids)
 
     mappings = []
+    recent_books = []
     source_metadata_updates = []
 
     for book in books:
@@ -166,15 +182,16 @@ def index():
             book_type = "linked"
 
         # bl_meta: filtered to enabled instances (used for covers/deep-links)
-        bl_meta = find_grimmory_metadata(book, grimmory_by_filename)
+        source_id = grimmory_sources.get(book.id)
+        bl_meta = find_grimmory_metadata(book, grimmory_by_filename, source_id)
 
         # bl_meta_enrichment: unfiltered fallback for title/author (stale metadata is fine)
-        bl_meta_enrichment = bl_meta or find_grimmory_metadata(book, grimmory_by_filename_all)
+        bl_meta_enrichment = bl_meta or find_grimmory_metadata(book, grimmory_by_filename_all, source_id)
 
         # Skip ABS metadata enrichment for ebook-only books (synthetic ID won't resolve)
         if book_type == "ebook-only":
             abs_subtitle = ""
-            abs_author = (bl_meta_enrichment.authors or "") if bl_meta_enrichment else ""
+            abs_author = (bl_meta_enrichment and bl_meta_enrichment.authors) or book.author or ""
         else:
             _abs_meta = abs_metadata_by_id.get(book.abs_id, {})
             abs_subtitle = _abs_meta.get("subtitle", "") or book.subtitle or ""
@@ -206,6 +223,7 @@ def index():
             "abs_subtitle": abs_subtitle,
             "abs_author": display_author,
             "ebook_filename": book.ebook_filename,
+            "calibre_filename": getattr(book, "calibre_filename", None),
             "kosync_doc_id": book.kosync_doc_id,
             "transcript_file": book.transcript_file,
             "status": book.status,
@@ -237,7 +255,6 @@ def index():
                 mapping["retry_count"] = 0
 
         latest_update_time = 0
-        max_progress = 0
 
         for client_name, state in state_by_client.items():
             if state.last_updated and state.last_updated > latest_update_time:
@@ -249,14 +266,10 @@ def index():
                 "last_updated": state.last_updated,
             }
 
-            if state.percentage:
-                progress_pct = round(state.percentage * 100, 1)
-                max_progress = max(max_progress, progress_pct)
-
         # Hardcover details
         hardcover_details = hardcover_by_book.get(book.id)
-        if hardcover_details:
-            # HC out-of-sync indicator: cached HC status ≠ local status means push pending/failed
+        if hardcover_details and hardcover_details.matched_by != "cover_picker":
+            # A remote status intentionally preserved during adoption can differ from the local one.
             hc_to_local = {1: "not_started", 2: "active", 3: "completed", 4: "paused", 5: "dnf"}
             hc_local_equiv = hc_to_local.get(hardcover_details.hardcover_status_id)
             hc_mismatch = (
@@ -274,6 +287,8 @@ def index():
                     "asin": hardcover_details.asin,
                     "matched_by": hardcover_details.matched_by,
                     "hardcover_linked": True,
+                    "hardcover_pending": hardcover_details.has_pending_sync,
+                    "hardcover_protected": hardcover_details.read_conflict,
                     "hardcover_title": display_title,
                     "hardcover_cover_url": hardcover_details.hardcover_cover_url,
                     "hardcover_status_mismatch": hc_mismatch,
@@ -311,6 +326,11 @@ def index():
         # Grimmory deep links (from pre-built lookup — avoids per-book fuzzy matching)
         mapping["grimmory_id"] = None
         mapping["grimmory_url"] = None
+        instance_id = bl_meta.server_id if bl_meta else (
+            "2" if "grimmory2" in state_by_client and "grimmory" not in state_by_client else "default"
+        )
+        mapping["grimmory_state"] = mapping["states"].get("grimmory2" if instance_id == "2" else "grimmory")
+        mapping["grimmory_label"] = grimmory_label(instance_id)
         bl_id = bl_meta.raw_metadata_dict.get("id") if bl_meta else None
         if bl_id:
             mapping["grimmory_id"] = bl_id
@@ -327,10 +347,14 @@ def index():
 
         # BookFusion link data
         is_bf_linked = (book.id in bf_linked_ids) or (book.abs_id or "").startswith("bf-")
-        mapping["bookfusion_linked"] = is_bf_linked
+        mapping["bookfusion_progress_linked"] = book.id in bf_progress_ids
+        mapping["bookfusion_progress_available"] = integrations["bookfusion"] and (
+            mapping["bookfusion_progress_linked"] or BookFusionProgressLink.can_link(book)
+        )
+        mapping["bookfusion_linked"] = is_bf_linked or mapping["bookfusion_progress_linked"]
         mapping["bookfusion_highlight_count"] = bf_highlight_counts.get(book.id, 0)
 
-        mapping["unified_progress"] = min(max_progress, 100.0)
+        mapping["unified_progress"] = ReadingService.max_progress(state_by_client.values(), as_percent=True)
         mapping["latest_activity_at"] = latest_update_time or None
 
         if latest_update_time > 0:
@@ -354,11 +378,11 @@ def index():
         mapping["placeholder_logo"] = covers["placeholder_logo"]
 
         mappings.append(mapping)
+        if show_recent and book.status == "active" and 0 < ReadingService.max_progress(state_by_client.values()) < 1:
+            recent_books.append(mapping)
 
     for book_id, expected, changes in source_metadata_updates:
         database_service.update_source_metadata(book_id, expected=expected, changes=changes)
-
-    grimmory_label = os.environ.get("GRIMMORY_LABEL", "Grimmory") or "Grimmory"
 
     # Unlinked KoSync documents — for dashboard toast + pending identification section
     kosync_unlinked_count = 0
@@ -383,33 +407,19 @@ def index():
         except Exception:
             pass
 
-    # Compact preview only; the Pairings page owns the resolution workflow.
+    recent_books.sort(key=lambda item: item["latest_activity_at"] or 0, reverse=True)
+
     detected_books = []
-    try:
-        active_detected = database_service.get_active_detected_books(limit=3)
-        for d in active_detected:
-            detected_books.append(
-                {
-                    "id": d.id,
-                    "source": d.source,
-                    "source_id": d.source_id,
-                    "title": d.title,
-                    "author": d.author,
-                    "cover_url": d.cover_url,
-                    "progress_percentage": d.progress_percentage,
-                    "first_detected_at": d.first_detected_at.isoformat() if d.first_detected_at else None,
-                    "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else None,
-                    "matches": d.matches,
-                    "device": d.device,
-                    "ebook_filename": d.ebook_filename,
-                }
-            )
-    except Exception:
-        pass
+    if show_recent and not total_books:
+        try:
+            detected_books = list(database_service.get_active_detected_books(limit=3))
+        except Exception:
+            logger.warning("Could not load untracked books", exc_info=True)
 
     return render_template(
         "index.html",
-        mappings=mappings,
+        mappings=mappings[:library_size],
+        recent_books=recent_books[:5],
         integrations=integrations,
         dashboard_filters=filters,
         dashboard_sorts=sorts,
@@ -417,7 +427,6 @@ def index():
         dashboard_page=page,
         dashboard_pages=max(1, (total_books + page_size - 1) // page_size),
         app_version=APP_VERSION,
-        grimmory_label=grimmory_label,
         kosync_unlinked_count=kosync_unlinked_count,
         unlinked_reading=unlinked_reading,
         detected_books=detected_books,

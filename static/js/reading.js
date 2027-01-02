@@ -580,135 +580,103 @@ function initReadingDetail() {
     setTimeout(() => { input.style.outline = ''; input.title = ''; }, 2500);
   }
 
-  function bindDate(field, inputId) {
-    const input = document.getElementById(inputId);
-    if (!input) return;
-    input.addEventListener('change', () => {
-      const payload = {};
-      payload[field] = input.value || null;
-      fetch(`/api/reading/book/${input.dataset.bookId}/dates`, {
+  const dateInputs = {
+    started_at: document.getElementById('started-at'),
+    finished_at: document.getElementById('finished-at'),
+  };
+  const hcSyncBtn = document.getElementById('hc-date-sync');
+  const hcPullBtn = document.getElementById('hc-date-pull');
+
+  function setDatesBusy(busy) {
+    for (const control of [...Object.values(dateInputs), hcSyncBtn, hcPullBtn]) {
+      if (control) control.disabled = busy;
+    }
+  }
+
+  function renderDate(field, value) {
+    const input = dateInputs[field];
+    input.value = input.defaultValue = value || '';
+    const event = field === 'started_at' ? 'started' : 'finished';
+    const timeline = document.getElementById('journal-timeline');
+    const span = timeline?.querySelector('.r-tl-item[data-historical="false"] .r-tl-event-' + event);
+    const item = span?.closest('.r-tl-item');
+    if (!item) return;
+    if (!value) {
+      item.hidden = true;
+      return;
+    }
+    item.hidden = false;
+    item.dataset.date = value;
+    item.querySelector('.r-tl-date').textContent = new Date(value + 'T00:00:00').toLocaleDateString(
+      'en-US', { month: 'short', day: 'numeric', year: 'numeric' }
+    );
+  }
+
+  for (const [field, input] of Object.entries(dateInputs)) {
+    input?.addEventListener('change', async () => {
+      setDatesBusy(true);
+      try {
+        const response = await fetch(`/api/reading/book/${input.dataset.bookId}/dates`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ [field]: input.value || null }),
+        });
+        const data = await response.json();
+        if (!data.success) throw new Error(data.error || 'Save failed');
+        renderDate(field, data[field]);
+        flashDateFeedback(input, true, 'Saved');
+        hcSyncBtn?.classList.add('r-hc-date-sync-btn--stale');
+      } catch (err) {
+        input.value = input.defaultValue;
+        flashDateFeedback(input, false, err.message || 'Save failed');
+      } finally {
+        setDatesBusy(false);
+      }
+    });
+  }
+
+  async function syncReadingDates(pull, clearMissing = false) {
+    setDatesBusy(true);
+    const button = pull ? hcPullBtn : hcSyncBtn;
+    const status = document.getElementById(button.id + '-status');
+    status.hidden = true;
+    try {
+      const response = await fetch(`/api/reading/book/${button.dataset.bookId}/dates/${pull ? 'pull' : 'sync'}-hardcover`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-        .then(r => r.json())
-        .then(data => {
-          if (!data.success) {
-            flashDateFeedback(input, false, data.error || 'Save failed');
-          } else {
-            flashDateFeedback(input, true, 'Saved');
-            // Update the corresponding timeline entry visually
-            const eventClass = field === 'started_at' ? 'r-tl-event-started' : 'r-tl-event-finished';
-            const timeline = document.getElementById('journal-timeline');
-            if (timeline) {
-              const eventSpan = timeline.querySelector('.' + eventClass);
-              if (eventSpan) {
-                const dateSpan = eventSpan.parentElement.querySelector('.r-tl-date');
-                if (dateSpan) {
-                  if (input.value) {
-                    const formatted = new Date(input.value + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-                    dateSpan.textContent = formatted;
-                  } else {
-                    // Date cleared — remove synthetic timeline items (no journal ID)
-                    const tlItem = eventSpan.closest('.r-tl-item');
-                    if (tlItem && !tlItem.dataset.journalId) {
-                      tlItem.style.transition = 'opacity 0.3s';
-                      tlItem.style.opacity = '0';
-                      setTimeout(() => tlItem.remove(), 300);
-                    }
-                  }
-                }
-              }
-            }
-            // Mark HC sync button as stale
-            const syncBtn = document.getElementById('hc-date-sync');
-            if (syncBtn) syncBtn.classList.add('r-hc-date-sync-btn--stale');
-          }
-        })
-        .catch(() => {
-          flashDateFeedback(input, false, 'Save failed');
-        });
-    });
-  }
-  bindDate('started_at', 'started-at');
-  bindDate('finished_at', 'finished-at');
-
-  // ── Sync Dates to Hardcover button ──
-  const hcSyncBtn = document.getElementById('hc-date-sync');
-  const hcSyncStatus = document.getElementById('hc-date-sync-status');
-  if (hcSyncBtn) {
-    hcSyncBtn.addEventListener('click', () => {
-      hcSyncBtn.disabled = true;
-      if (hcSyncStatus) { hcSyncStatus.hidden = true; }
-      fetch(`/api/reading/book/${hcSyncBtn.dataset.bookId}/dates/sync-hardcover`, {
-        method: 'POST',
-      })
-        .then(r => {
-          if (!r.ok) return r.json().then(data => { throw data; });
-          return r.json();
-        })
-        .then(data => {
-          hcSyncBtn.disabled = false;
-          if (data.success) hcSyncBtn.classList.remove('r-hc-date-sync-btn--stale');
-          if (hcSyncStatus) {
-            hcSyncStatus.hidden = false;
-            hcSyncStatus.className = `r-hc-date-sync-status ${data.success ? 'success' : 'error'}`;
-            hcSyncStatus.textContent = data.success ? 'Dates synced to Hardcover' : (data.error || 'Sync failed');
-            setTimeout(() => { hcSyncStatus.hidden = true; }, 4000);
-          }
-        })
-        .catch(err => {
-          hcSyncBtn.disabled = false;
-          if (hcSyncStatus) {
-            hcSyncStatus.hidden = false;
-            hcSyncStatus.className = 'r-hc-date-sync-status error';
-            hcSyncStatus.textContent = (err && err.error) || 'Sync failed';
-            setTimeout(() => { hcSyncStatus.hidden = true; }, 4000);
-          }
-        });
-    });
+        body: JSON.stringify({ clear_missing: clearMissing }),
+      });
+      const data = await response.json();
+      if (!data.success) throw new Error(data.error || 'Sync failed');
+      if (pull) {
+        for (const [field, value] of Object.entries(data.dates)) renderDate(field, value);
+      }
+      hcSyncBtn.classList.remove('r-hc-date-sync-btn--stale');
+      status.className = 'r-hc-date-sync-status success';
+      status.textContent = data.message;
+    } catch (err) {
+      status.className = 'r-hc-date-sync-status error';
+      status.textContent = err.message || 'Sync failed';
+    } finally {
+      setDatesBusy(false);
+      status.hidden = false;
+      setTimeout(() => { status.hidden = true; }, 4000);
+    }
   }
 
-  // ── Pull Dates from Hardcover button ──
-  const hcPullBtn = document.getElementById('hc-date-pull');
-  const hcPullStatus = document.getElementById('hc-date-pull-status');
-  if (hcPullBtn) {
-    hcPullBtn.addEventListener('click', () => {
-      hcPullBtn.disabled = true;
-      if (hcPullStatus) { hcPullStatus.hidden = true; }
-      fetch(`/api/reading/book/${hcPullBtn.dataset.bookId}/dates/pull-hardcover`, {
-        method: 'POST',
-      })
-        .then(r => {
-          if (!r.ok) return r.json().then(data => { throw data; });
-          return r.json();
-        })
-        .then(data => {
-          hcPullBtn.disabled = false;
-          if (data.success && data.dates) {
-            const startedInput = document.getElementById('started-at');
-            const finishedInput = document.getElementById('finished-at');
-            if (startedInput && data.dates.started_at) startedInput.value = data.dates.started_at;
-            if (finishedInput && data.dates.finished_at) finishedInput.value = data.dates.finished_at;
-          }
-          if (hcPullStatus) {
-            hcPullStatus.hidden = false;
-            hcPullStatus.className = `r-hc-date-sync-status ${data.success ? 'success' : 'error'}`;
-            hcPullStatus.textContent = data.success ? 'Dates pulled from Hardcover' : (data.error || 'Pull failed');
-            setTimeout(() => { hcPullStatus.hidden = true; }, 4000);
-          }
-        })
-        .catch(err => {
-          hcPullBtn.disabled = false;
-          if (hcPullStatus) {
-            hcPullStatus.hidden = false;
-            hcPullStatus.className = 'r-hc-date-sync-status error';
-            hcPullStatus.textContent = (err && err.error) || 'Pull failed';
-            setTimeout(() => { hcPullStatus.hidden = true; }, 4000);
-          }
-        });
-    });
-  }
+  hcSyncBtn?.addEventListener('click', () => {
+    if (Object.values(dateInputs).some(input => !input.value)) {
+      PKModal.confirm({
+        title: 'Replace Hardcover dates?',
+        message: 'A blank start or finish date will clear that date on the linked Hardcover read.',
+        confirmLabel: 'Replace dates',
+        onConfirm: () => syncReadingDates(false, true),
+      });
+    } else {
+      syncReadingDates(false);
+    }
+  });
+  hcPullBtn?.addEventListener('click', () => syncReadingDates(true));
 
   // ── About This Book description expand/collapse ──
   const descWrap = document.getElementById('about-book-desc-wrap');
@@ -823,6 +791,41 @@ function initReadingDetail() {
 
       if (actionBtn.dataset.action === 'edit') {
         if (eventType === 'started' || eventType === 'finished') {
+          if (item.dataset.historical === 'true') {
+            menu.classList.remove('open');
+            const change = document.createElement('input');
+            change.type = 'date';
+            change.value = item.dataset.date;
+            change.setAttribute('aria-label', 'Previous read ' + eventType);
+            const label = item.querySelector('.r-tl-date');
+            label.replaceWith(change);
+            change.addEventListener('change', async () => {
+              if (!change.value) return;
+              const value = change.value;
+              change.disabled = true;
+              try {
+                const response = await fetch(`/api/reading/journal/${journalId}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ created_at: value }),
+                });
+                const data = await response.json();
+                if (!data.success) throw new Error(data.error || 'Save failed');
+                item.dataset.date = value;
+                label.textContent = new Date(value + 'T00:00:00').toLocaleDateString(
+                  'en-US', { month: 'short', day: 'numeric', year: 'numeric' }
+                );
+              } catch (err) {
+                PKModal.alert({ title: 'Could not update date', message: err.message });
+              } finally {
+                change.replaceWith(label);
+              }
+            });
+            change.addEventListener('blur', () => { if (!change.disabled) change.replaceWith(label); });
+            change.focus();
+            change.showPicker?.();
+            return;
+          }
           // Focus the corresponding top date input for editing
           const inputId = eventType === 'started' ? 'started-at' : 'finished-at';
           const dateInput = document.getElementById(inputId);

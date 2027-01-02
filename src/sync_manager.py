@@ -4,6 +4,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
 
 from src.api.storyteller_api import StorytellerAPIClient
@@ -11,6 +12,7 @@ from src.db.models import State
 from src.services.alignment_service import AlignmentService, normalize_for_cross_format_comparison
 from src.services.background_job_service import BackgroundJobService
 from src.services.cache_cleanup_service import CacheCleanupService
+from src.services.hardcover_service import PROGRESS_COMPLETE_THRESHOLD, hardcover_lock
 from src.services.library_service import LibraryService
 from src.services.migration_service import MigrationService
 from src.services.progress_reset_service import ProgressResetService
@@ -43,6 +45,16 @@ if not hasattr(root_logger, "_configured") or not root_logger._configured:
 logger = logging.getLogger(__name__)
 
 
+def _merge_audio_handoffs(audio_states, updates):
+    """Cover a delayed ABS update without undoing playback since the handoff."""
+    for abs_id, update in updates.items():
+        latest = audio_states.get(abs_id) or {}
+        current = latest.get("currentTime")
+        if latest.get("isFinished") or (isinstance(current, (int, float)) and current >= update["currentTime"]):
+            continue
+        audio_states[abs_id] = {**latest, **update}
+
+
 class SyncManager:
     def __init__(
         self,
@@ -63,6 +75,7 @@ class SyncManager:
         epub_cache_dir=None,
         data_dir=None,
         books_dir=None,
+        bookfusion_progress=None,
     ):
 
         logger.info("=== Sync Manager Starting ===")
@@ -73,6 +86,7 @@ class SyncManager:
         self.hardcover_client = hardcover_client
         self.transcriber = transcriber
         self.ebook_parser = ebook_parser
+        self.bookfusion_progress = bookfusion_progress
         self.database_service = database_service
         self.storyteller_client = storyteller_client
 
@@ -153,6 +167,7 @@ class SyncManager:
         self.background_job_service.prune_hardcover_sync_logs()
 
     def _setup_sync_clients(self, clients: dict[str, SyncClient]):
+        self._hardcover_sync_client = clients.get("Hardcover")
         self.sync_clients = {}
         for name, client in clients.items():
             if client.is_configured():
@@ -218,8 +233,16 @@ class SyncManager:
                 client_name = futures[future]
                 try:
                     state = future.result()
-                    if state is not None:
-                        config[client_name] = state
+                    if state is None or state.current.get("pct") is None:
+                        continue
+                    # A manual reset can be the only evidence that a reader left the previous finish.
+                    if getattr(book, "current_read_start_id", None) and client_name.lower() not in prev_states_by_client:
+                        pct = state.current.get("pct")
+                        if pct == 0:
+                            self.progress_reset_service.record_reread_reset(book, client_name, state.current)
+                        elif pct and pct >= PROGRESS_COMPLETE_THRESHOLD:
+                            continue
+                    config[client_name] = state
                 except Exception as e:
                     logger.warning(f"'{client_name}' state fetch failed: {sanitize_exception(e)}")
 
@@ -369,6 +392,16 @@ class SyncManager:
 
         return leader, leader_pct
 
+    @contextmanager
+    def pause_for_pairing(self):
+        """Keep in-flight syncs from writing positions for a superseded edition."""
+        acquired = self._sync_lock.acquire(timeout=5)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                self.progress_reset_service.finish_sync_cycle()
+
     def sync_cycle(self, target_book_id=None):
         """
         Run a sync cycle.
@@ -384,19 +417,21 @@ class SyncManager:
             acquired = self._sync_lock.acquire(timeout=10)
             if not acquired:
                 logger.warning(f"Sync lock timeout for book_id={target_book_id} - skipping")
-                return
+                return False
         else:
             # Daemon: Non-blocking attempt
             acquired = self._sync_lock.acquire(blocking=False)
             if not acquired:
                 logger.debug("Sync cycle skipped - another cycle is running")
-                return
+                return False
 
         try:
             self._sync_cycle_internal(target_book_id)
+            return True
         except Exception as e:
             logger.error(f"Sync cycle internal error: {type(e).__name__}")
             logger.debug(traceback.format_exc())
+            return False
         finally:
             self.progress_reset_service.finish_sync_cycle()
 
@@ -420,9 +455,29 @@ class SyncManager:
             except Exception as e:
                 logger.warning(f"Ebook discovery promotion failed: {sanitize_exception(e)}")
 
+        # Run under the same lock as ordinary sync. A handoff can activate a new book
+        # and the other readers must see the new audio position in this same cycle.
+        audio_updates, changed_ebooks = {}, set()
+        if self.bookfusion_progress:
+            with self._pending_clears_lock:
+                clearing = set(self._pending_clears)
+            try:
+                audio_updates, changed_ebooks = self.bookfusion_progress.sync_linked(target_book_id, clearing, self.container)
+            except Exception as e:
+                logger.warning("BookFusion sync unavailable: %s", sanitize_exception(e))
+
+        # Settings can enable or disable the destination without restarting PageKeeper.
+        hardcover = self._hardcover_sync_client
+        pending = []
+        if hardcover and hardcover.is_configured():
+            self.sync_clients["Hardcover"] = hardcover
+            pending = [target_book_id] if target_book_id else self.database_service.pending_hardcover_book_ids()
+        else:
+            self.sync_clients.pop("Hardcover", None)
+
         active_books, bulk_states_per_client = self._prepare_sync_books(target_book_id)
-        if not active_books:
-            return
+        if audio_updates:
+            _merge_audio_handoffs(bulk_states_per_client.setdefault("ABS", {}), audio_updates)
 
         # Main sync loop - process each active book
         for book in active_books:
@@ -436,10 +491,20 @@ class SyncManager:
                 continue
 
             try:
-                self._sync_single_book(book, bulk_states_per_client)
+                self._sync_single_book(book, bulk_states_per_client, ebook_moved=book.id in changed_ebooks)
             except Exception as e:
                 logger.error(f"Sync error for '{abs_id}': {sanitize_exception(e)}")
                 logger.debug(traceback.format_exc())
+
+        # Retry only outstanding deliveries, after newer reader progress has had a chance to supersede them.
+        for book_id in pending:
+            with self._pending_clears_lock:
+                if book_id in self._pending_clears:
+                    continue
+            try:
+                hardcover.retry_pending(book_id)
+            except Exception as exc:
+                logger.warning("Hardcover retry failed for book %s: %s", book_id, sanitize_exception(exc))
 
         logger.debug("End of sync cycle for active books")
 
@@ -507,7 +572,7 @@ class SyncManager:
 
         return active_books, bulk_states_per_client
 
-    def _sync_single_book(self, book, bulk_states_per_client):
+    def _sync_single_book(self, book, bulk_states_per_client, *, ebook_moved=False):
         """Process a single book in the sync cycle."""
         abs_id = book.abs_id or f"book-{book.id}"
         title_snip = sanitize_log_data(book.title or "Unknown")
@@ -551,10 +616,18 @@ class SyncManager:
         config = self._fetch_states_parallel(
             book, prev_states_by_client, title_snip, bulk_states_per_client, active_clients
         )
-        if not config:
-            return
+        # Readers that have not moved since a manual edit can still receive pushes.
+        # Their old positions must not trigger a sync or win leader selection.
+        manual = prev_states_by_client.get("manual")
+        if manual and manual.last_updated:
+            for name in list(config):
+                previous = prev_states_by_client.get(name.lower())
+                if previous and (previous.last_updated or 0) > manual.last_updated:
+                    continue
+                if not self._has_significant_delta(name, config, book):
+                    del config[name]
         # Check for ABS offline condition (only for audiobook mode)
-        if not (hasattr(book, "sync_mode") and book.sync_mode == "ebook_only"):
+        if sync_type == "audiobook":
             abs_state = config.get("ABS")
             if abs_state is None:
                 fallback_clients = [k for k in config.keys() if k != "ABS"]
@@ -567,12 +640,27 @@ class SyncManager:
                     return
 
         # Evaluate whether sync is needed
-        should_sync = self._evaluate_sync_significance(config, book, abs_id, title_snip, prev_states_by_client)
-        if not should_sync:
+        if not config or not self._evaluate_sync_significance(config, book, abs_id, title_snip, prev_states_by_client):
+            if ebook_moved and "Hardcover" in active_clients:
+                self._track_ebook_position(book.id, active_clients["Hardcover"])
             return
 
         # Execute the sync update
         self._execute_sync_update(book, config, abs_id, title_snip, active_clients)
+
+    def _track_ebook_position(self, book_id, hardcover):
+        """Report a fresh BookFusion position without making it a leader for other readers."""
+        with hardcover_lock(book_id):
+            book = self.database_service.get_book_by_id(book_id)
+            if not book or book.status != "active" or book.sync_mode != "ebook_only":
+                return
+            position = self.database_service.get_state(book_id, "bookfusion")
+            if not position or not position.percentage:
+                return
+            manual = self.database_service.get_state(book_id, "manual")
+            if manual and (manual.last_updated or 0) >= position.last_updated:
+                return
+            hardcover.update_progress(book, UpdateProgressRequest(LocatorResult(position.percentage)))
 
     def _evaluate_sync_significance(self, config, book, abs_id, title_snip, prev_states_by_client):
         """
@@ -739,7 +827,7 @@ class SyncManager:
         self.database_service.save_state(leader_state_model)
 
         for client_name, result in results.items():
-            if result.success:
+            if result.success and getattr(result, "state_saved", False) is not True:
                 state_data = result.updated_state if result.updated_state else {"pct": result.location}
                 logger.info(f"'{abs_id}' '{title_snip}' Updated state data for '{client_name}': {state_data}")
                 try:

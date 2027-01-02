@@ -17,7 +17,10 @@ from src.blueprints.helpers import (
     serialize_suggestion,
 )
 from src.db.models import Book
+from src.services.reading_service import ReadingService
+from src.utils.grimmory_labels import grimmory_label
 from src.utils.http import json_error
+from src.utils.managed_epub import REVIEW_EPUB, is_calibre_book
 
 logger = logging.getLogger(__name__)
 
@@ -196,9 +199,7 @@ def api_status():
                 mapping["grimmory_pct"] = pct_val
                 mapping["grimmory_xpath"] = getattr(state, "xpath", None)
 
-        # Compute unified_progress — max percentage across all clients
-        all_pcts = [s["percentage"] for s in mapping["states"].values()]
-        mapping["unified_progress"] = min(max(all_pcts), 100.0) if all_pcts else 0
+        mapping["unified_progress"] = ReadingService.max_progress(state_by_client.values(), as_percent=True)
 
         mappings.append(mapping)
 
@@ -438,13 +439,13 @@ def _get_grimmory_libraries(client_getter, name):
 @api_bp.route("/api/grimmory/libraries", methods=["GET"])
 def get_grimmory_libraries():
     """Return available Grimmory libraries."""
-    return _get_grimmory_libraries(lambda c: c.grimmory_client(), "Grimmory")
+    return _get_grimmory_libraries(lambda c: c.grimmory_client(), grimmory_label("default", settings=True))
 
 
 @api_bp.route("/api/grimmory2/libraries", methods=["GET"])
 def get_grimmory2_libraries():
-    """Return available Grimmory 2 libraries."""
-    return _get_grimmory_libraries(lambda c: c.grimmory_client_2(), "Grimmory 2")
+    """Return libraries on the additional Grimmory server."""
+    return _get_grimmory_libraries(lambda c: c.grimmory_client_2(), grimmory_label("2", settings=True))
 
 
 @api_bp.route("/api/grimmory/search", methods=["GET"])
@@ -459,7 +460,6 @@ def api_grimmory_search():
         return jsonify([])
 
     try:
-        label = current_app.config.get("GRIMMORY_LABEL", "Grimmory")
         results = []
         books = client.search_books(query)
         for b in books or []:
@@ -469,7 +469,7 @@ def api_grimmory_search():
                     "title": b.get("title", ""),
                     "authors": b.get("authors", ""),
                     "fileName": b.get("fileName", ""),
-                    "source": label,
+                    "source": grimmory_label(b.get("_instance_id", "default")),
                 }
             )
         return jsonify(results)
@@ -483,6 +483,8 @@ def api_grimmory_link(book_ref):
     """Link or unlink a PageKeeper book to a Grimmory book by filename."""
     database_service = get_database_service()
     book = get_book_or_404(book_ref)
+    if is_calibre_book(book):
+        return json_error(REVIEW_EPUB, 409)
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):

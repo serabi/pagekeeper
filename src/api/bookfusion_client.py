@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 
 import requests
 
+from src.utils.runtime_config import get_bool
+
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://www.bookfusion.com"
@@ -88,6 +90,16 @@ def _calibre_digest(file_bytes: bytes) -> str:
     return h.hexdigest()
 
 
+def _confirmed_upload(payload):
+    if (
+        not isinstance(payload, dict) or payload.get("error") or payload.get("errors")
+        or payload.get("success") is False
+    ):
+        return False
+    key = payload.get("id")
+    return (type(key) is int and key > 0) or (isinstance(key, str) and bool(key.strip()))
+
+
 def _parse_frontmatter_title(frontmatter: str | None) -> str:
     """Extract title from a YAML frontmatter string (e.g. 'title: My Book\\nauthor: ...')."""
     if not frontmatter:
@@ -143,23 +155,31 @@ def _parse_highlight_quote(content: str) -> str | None:
     return " ".join(quote_lines) if quote_lines else None
 
 
+def bookfusion_enabled() -> bool:
+    # Older installations configured BookFusion with keys alone.
+    has_key = any(os.environ.get(key, "").strip() for key in ("BOOKFUSION_API_KEY", "BOOKFUSION_UPLOAD_API_KEY"))
+    return get_bool("BOOKFUSION_ENABLED", default=has_key)
+
+
+def _active_key(name: str) -> str:
+    return os.environ.get(name, "").strip() if bookfusion_enabled() else ""
+
+
 class BookFusionClient:
     def __init__(self):
         self.session = requests.Session()
 
     @property
     def highlights_api_key(self) -> str:
-        return os.environ.get("BOOKFUSION_API_KEY", "")
+        return _active_key("BOOKFUSION_API_KEY")
 
     @property
     def upload_api_key(self) -> str:
-        return os.environ.get("BOOKFUSION_UPLOAD_API_KEY", "")
+        return _active_key("BOOKFUSION_UPLOAD_API_KEY")
 
-    def is_configured(self) -> bool:
-        enabled_val = os.environ.get("BOOKFUSION_ENABLED", "").lower()
-        if enabled_val == "false":
-            return False
-        return bool(self.highlights_api_key) or bool(self.upload_api_key)
+    @staticmethod
+    def is_configured() -> bool:
+        return bool(_active_key("BOOKFUSION_API_KEY") or _active_key("BOOKFUSION_UPLOAD_API_KEY"))
 
     def check_connection(self, api_key_override: str | None = None) -> tuple[bool, str]:
         """Test connectivity by hitting the highlights sync endpoint with a null cursor."""
@@ -208,11 +228,15 @@ class BookFusionClient:
                 headers=_calibre_headers(self.upload_api_key),
                 timeout=15,
             )
-            if resp.status_code == 200:
-                return resp.json()
-            return None
-        except requests.RequestException:
-            return None
+            if resp.status_code == 404:
+                return None
+            resp.raise_for_status()
+            payload = resp.json()
+            if payload is None or _confirmed_upload(payload):
+                return payload
+            raise ValueError("Unrecognized BookFusion upload check")
+        except (requests.RequestException, ValueError):
+            raise ConnectionError("Could not check for an existing BookFusion upload.") from None
 
     def upload_book(self, filename: str, file_bytes: bytes, title: str, authors: str) -> dict | None:
         """Upload a book to BookFusion. Mirrors the Calibre plugin's 3-step flow."""
@@ -221,10 +245,14 @@ class BookFusionClient:
             return None
         digest = _calibre_digest(file_bytes)
 
-        existing = self.check_exists(digest)
+        try:
+            existing = self.check_exists(digest)
+        except ConnectionError as error:
+            logger.warning("%s", error)
+            return None
         if existing:
-            logger.info(f"Book already exists on BookFusion: {filename}")
-            return existing
+            logger.info("Book already exists on BookFusion")
+            return {**existing, "already_present": True}
 
         headers = _calibre_headers(self.upload_api_key)
 
@@ -246,15 +274,23 @@ class BookFusionClient:
                 logger.error("BookFusion upload init failed: HTTP %s", init_resp.status_code)
                 return None
             init_data = init_resp.json()
-        except requests.RequestException as e:
-            logger.error(f"BookFusion upload init error: {e}")
+        except (requests.RequestException, ValueError):
+            logger.error("Could not read BookFusion upload parameters")
             return None
 
         # Step 2: Upload to S3 — POST to pre-signed URL (form params + file)
+        if not isinstance(init_data, dict) or init_data.get("error") or init_data.get("errors"):
+            return None
         s3_url = init_data.get("url")
-        s3_params = init_data.get("params") or {}
-        if not s3_url:
-            logger.error("BookFusion upload init returned no S3 URL")
+        s3_params = init_data.get("params")
+        if (
+            not isinstance(s3_url, str)
+            or not s3_url.startswith(("https://", CALIBRE_API + "/"))
+            or not isinstance(s3_params, dict)
+            or not isinstance(s3_params.get("key"), str)
+            or not s3_params["key"].strip()
+        ):
+            logger.error("BookFusion upload init returned incomplete storage parameters")
             return None
 
         try:
@@ -269,13 +305,14 @@ class BookFusionClient:
                 headers={"Content-Type": s3_ct},
                 data=s3_body,
                 timeout=120,
+                allow_redirects=False,
             )
             if s3_resp.status_code not in (200, 201, 204):
                 logger.error("BookFusion S3 upload failed: HTTP %s", s3_resp.status_code)
                 return None
             logger.info(f"BookFusion S3 upload succeeded: HTTP {s3_resp.status_code}")
-        except requests.RequestException as e:
-            logger.error(f"BookFusion S3 upload error: {e}")
+        except requests.RequestException:
+            logger.error("BookFusion storage upload failed")
             return None
 
         # Step 3: Finalize — POST /uploads/finalize (multipart: key, digest, metadata)
@@ -307,12 +344,15 @@ class BookFusionClient:
             )
             logger.info("BookFusion finalize response: HTTP %s", finalize_resp.status_code)
             if finalize_resp.status_code in (200, 201):
-                logger.info(f"BookFusion upload finalized: {filename}")
-                return finalize_resp.json()
+                result = finalize_resp.json()
+                if _confirmed_upload(result):
+                    return result
+                logger.error("BookFusion did not confirm the uploaded book")
+                return None
             logger.error("BookFusion finalize failed: HTTP %s", finalize_resp.status_code)
             return None
-        except requests.RequestException as e:
-            logger.error(f"BookFusion finalize error: {e}")
+        except (requests.RequestException, ValueError):
+            logger.error("Could not read the BookFusion upload confirmation")
             return None
 
     # ── Library catalog (Calibre API) ──

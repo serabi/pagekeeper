@@ -14,7 +14,7 @@ services:
     environment:
       - TZ=America/New_York
       # - LOG_LEVEL=INFO
-      # - KOSYNC_PORT=5758 # Enable Split-Port Mode (Safe for Internet Exposure)
+      # - KOSYNC_PORT=5758 # Enable a separate KoSync listener
       # Encrypts API secrets at rest in the database. Strongly recommended.
       # Generate with:
       #   python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -31,7 +31,7 @@ services:
       # === REQUIRED ===
       - ./data:/data                    # App data (database, cache)
       # === OPTIONAL ===
-      # - /path/to/ebooks:/books:ro     # Only needed for cross-format sync without Grimmory
+      # - /path/to/ebooks:/books:ro     # Local EPUBs for Add Book
       # === STORYTELLER (OPTIONAL) ===
       # - /path/to/storyteller/processing:/storyteller-data:ro   # Storyteller's processing dir (for word-level alignment)
       # - /path/to/storyteller/import:/storyteller-import:rw     # Storyteller's import dir (for submitting books)
@@ -40,8 +40,6 @@ services:
       - "4477:4477"   # Admin Dashboard (Keep Internal/LAN)
       # - "5758:5758" # Sync Protocol (Enable if KOSync Port is set)
 
-    networks:
-      - your-network
     # ============================================
     # RESOURCE LIMITS & GPU (OPTIONAL)
     # ============================================
@@ -56,7 +54,3 @@ services:
     #         - driver: nvidia
     #           count: 1
     #           capabilities: [gpu]
-
-networks:
-  your-network:
-    external: true

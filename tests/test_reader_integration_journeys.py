@@ -297,6 +297,7 @@ def test_reader_migration_preserves_legacy_book_and_job(tmp_path):
     import sqlite3
 
     from alembic.config import Config
+    from alembic.script import ScriptDirectory
 
     from alembic import command
 
@@ -309,11 +310,20 @@ def test_reader_migration_preserves_legacy_book_and_job(tmp_path):
         command.downgrade(config, "dbdc48aef67e")
         connection.execute("INSERT INTO books (id, title) VALUES (7, 'Legacy fixture')")
         connection.execute("INSERT INTO jobs (id, abs_id, book_id) VALUES (8, 'legacy-audio', 7)")
+        connection.execute(
+            "INSERT INTO hardcover_details (book_id, hardcover_book_id, hardcover_edition_id, hardcover_user_book_read_id) "
+            "VALUES (7, '15', '22', 99)"
+        )
 
     migrated = DatabaseService(str(path))
     try:
         with sqlite3.connect(path) as connection:
-            assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == ("b7e1c4d2a9f6",)
+            head = ScriptDirectory.from_config(config).get_current_head()
+            assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (head,)
+            assert connection.execute("SELECT count(*) FROM bookfusion_progress_links").fetchone() == (0,)
+            link = migrated.get_hardcover_details(7)
+            assert (link.hardcover_book_id, link.hardcover_edition_id, link.hardcover_user_book_read_id) == ("15", "22", 99)
+            assert not link.has_pending_sync
             assert connection.execute("SELECT title FROM books WHERE id = 7").fetchone() == ("Legacy fixture",)
             assert connection.execute("SELECT book_id, phase FROM jobs WHERE id = 8").fetchone() == (7, None)
             assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

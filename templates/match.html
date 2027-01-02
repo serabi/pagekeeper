@@ -24,6 +24,7 @@
             {% elif link_to %}
             <h1>Attach Audiobook</h1>
             <p class="subtitle">Choose an audiobook from your audiobook library to link to <strong>{{ link_title }}</strong>.</p>
+            {% if relink_bookfusion %}<p class="fixed-edition-hint">Your reading history will stay here. After pairing, confirm the BookFusion edition again to sync progress with audio.</p>{% endif %}
             {% elif pairing_review %}
             <h1>Review match</h1>
             <p class="subtitle">Confirm the editions to link, or track this book without a companion.</p>
@@ -90,7 +91,7 @@
 
             {% set single_match = audiobooks|length == 1 and not pairing_review %}
             {% set single_st_match = storyteller_books|length == 1 %}
-            {% set single_eb_match = ebooks|length == 1 %}
+            {% set single_eb_match = ebooks|length == 1 and not missing_calibre %}
 
             {# ── Selected audiobook chip (Match mode phase 2) ── #}
             {% if not attach_to and not link_to and not pairing_review %}
@@ -198,7 +199,7 @@
                                 <div class="audiobook-title">{{ get_title(ab) }}</div>
                                 {% if ab.id in library_abs_ids %}
                                 <button type="button" class="source-badge inlibrary inlibrary-remove"
-                                    onclick="event.preventDefault(); event.stopPropagation(); showRemoveModal({{ ab.id|tojson }}, {{ get_title(ab)|tojson }})"
+                                    onclick='event.preventDefault(); event.stopPropagation(); showRemoveModal({{ ab.id|tojson }}, {{ get_title(ab)|tojson }})'
                                     title="Remove from library">In Library</button>
                                 {% endif %}
                             </div>
@@ -284,6 +285,8 @@
                 {% if not link_to %}
                 <fieldset class="match-section" id="ebookSection">
                     <legend>Select ebook</legend>
+                    {% if calibre_error %}<p class="fixed-edition-hint" role="alert">{{ calibre_error }}</p>{% endif %}
+                    {% if calibre_available %}<a class="help-text" href="/bookfusion?source=calibre">Browse the full Calibre library</a>{% endif %}
                     {% if pairing_review and pairing_review.detected.source in ebook_review_sources %}
                     <p class="fixed-edition-hint">Detected edition; choose the audiobook companion above.</p>
                     <input type="hidden" name="ebook_filename" value="{{ pairing_review.detected.ebook_filename }}">
@@ -291,15 +294,17 @@
                     {% if ebooks %}
                     <div class="resource-grid">
                         {% for eb in ebooks %}
+                        {% set is_calibre = eb.source_id is string and eb.source_id.startswith('calibre:') %}
                         <label
                             class="audiobook-option resource-card eb-option batch-select-card {% if single_eb_match or eb.is_selected %}selected{% endif %}"
                             data-source-type="{{ eb.source }}" data-source-path="{{ eb.path }}"
-                            data-source-id="{{ eb.source_id }}" data-grimmory-id="{{ eb.grimmory_id or '' }}">
+                            data-source-id="{{ eb.source_id }}" data-grimmory-id="{{ eb.grimmory_id or '' }}"
+                            data-pairing-id="{{ eb.source_id if is_calibre else eb.grimmory_id or '' }}">
                             <input type="radio" name="ebook_filename" value="{{ eb.name }}" {% if single_eb_match or eb.is_selected %}checked{% endif %}
                                 {% if pairing_review and pairing_review.detected.source in ebook_review_sources %}disabled{% endif %}>
                             {% if eb.cover_url %}
                             <div class="resource-cover-container">
-                                <img src="{{ eb.cover_url }}" alt="" class="resource-cover"
+                                <img src="{{ eb.cover_url }}" alt="" class="resource-cover" loading="lazy"
                                     onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden');">
                                 <div class="resource-icon hidden"></div>
                             </div>
@@ -314,7 +319,7 @@
                             {% endif %}
                             {% if eb.source %}
                             {% set badge_cls = eb.source.lower().replace(' ', '') %}
-                            <span class="source-badge {{ badge_cls }}">{{ eb.source }}</span>
+                            <span class="source-badge {{ 'calibre' if is_calibre else badge_cls }}">{{ eb.source }}{% if is_calibre %} #{{ eb.source_id.split(':')[1].split('-')[0] }}{% endif %}</span>
                             {% endif %}
                             {% if eb.name in library_ebook_filenames %}
                             <span class="source-badge inlibrary">In Library</span>
@@ -340,6 +345,11 @@
             </section>
             {% endif %}
 
+            {% if calibre_available %}
+            <div id="calibreOptions" class="match-calibre" hidden>
+                {% if calibre_send %}<label><input type="checkbox" name="send_bookfusion" value="1"> Send a copy to BookFusion</label>{% endif %}
+            </div>
+            {% endif %}
             {% if combine_conflict and combine_conflict.conflict_code == 'combine_required' %}
             <div class="match-combine-warning" role="status">
                 This ebook already belongs to <strong>{{ combine_conflict.conflict_book_title or 'another PageKeeper entry' }}</strong>.

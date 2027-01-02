@@ -14,6 +14,7 @@ This guide walks you through installing, configuring, and running PageKeeper fro
   - [Audiobookshelf](#audiobookshelf)
   - [KOReader (KoSync)](#koreader-kosync)
   - [Storyteller](#storyteller)
+  - [Calibre Desktop](#calibre-desktop)
   - [Grimmory](#grimmory)
   - [Hardcover](#hardcover)
   - [BookFusion](#bookfusion)
@@ -37,7 +38,7 @@ This guide walks you through installing, configuring, and running PageKeeper fro
 - A machine on your local network (Linux, macOS, or Windows with WSL2)
 - (Optional) An NVIDIA GPU with [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for Whisper acceleration (**note:** I do not currently have access to an NVIDIA GPU, so I cannot test this feature thoroughly. If you test it and run into bugs, please let me know!)
 
-> **Security note:** PageKeeper's dashboard currently has no built-in authentication. Do not expose port 4477 to the internet. See [Split-Port Mode](#6-split-port-mode-exposing-kosync) if you need to expose the KoSync API. Settings writes, connection tests, and logs are available on a direct private-network dashboard. If you put that dashboard behind a reverse proxy, restrict access at the proxy and set `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true` to enable those routes for proxied dashboard users.
+> **Security note:** PageKeeper's dashboard currently has no built-in authentication. Do not expose port 4477 to the internet. See [Split-Port Mode](#6-split-port-mode-exposing-kosync) if you need to expose the KoSync API. Settings changes, connection tests, logs, Library Browser, Calibre pairing and BookFusion actions require dashboard administrator access. If you put the dashboard behind a reverse proxy, restrict access to administrators at the proxy before setting `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true`.
 
 ---
 
@@ -89,7 +90,7 @@ services:
       - ./data:/data                              # App data (database, cache, logs)
 
       # === OPTIONAL — Ebook Sources ===
-      # Only needed for cross-format sync if you're NOT using Grimmory
+      # For local EPUBs. Calibre Desktop and Grimmory can supply them over HTTP.
       # - /path/to/ebooks:/books:ro
 
       # === OPTIONAL — Storyteller ===
@@ -228,6 +229,17 @@ Then set **Import Directory** to `/storyteller-import` and **Assets Directory** 
 
 **How submission works:** When matching a book, check "Submit to Storyteller" (or enable Force Storyteller mode). PageKeeper copies the EPUB and audio files to Storyteller's import directory, waits for Storyteller to detect them, then triggers processing via the API. Once Storyteller finishes, PageKeeper uses its word-level timeline for alignment — Whisper does not run locally.
 
+### Calibre Desktop
+
+In Calibre, choose **Connect/share → Start Content server**. In PageKeeper,
+open **Settings → Calibre**, enable **Content server** and enter its address
+without `/opds`. Choose **Find libraries**, select your library, test the
+connection and save. The address must be reachable from the PageKeeper container.
+
+Open **Library Browser** to choose an EPUB. PageKeeper keeps a copy when you
+track it or pair it with an audiobook. BookFusion is optional.
+See [Calibre setup, sending and edition changes](BOOKFUSION.md#send-an-epub-from-calibre-desktop).
+
 ### Grimmory
 
 An ebook library manager. PageKeeper can fetch ebook metadata and files through Grimmory's API, removing the need for a direct volume mount.
@@ -241,7 +253,7 @@ Configure in **Settings > Grimmory**:
 | **Password** | Grimmory password |
 | **Library ID** | Target library ID in Grimmory |
 | **Shelf Name** | Shelf to use for tracking (default: `Kobo`) |
-| **Label** | Display name in PageKeeper UI (default: `Grimmory`) |
+| **Display Label** | Optional name for each connection. Two connections default to Main Library and Additional Library. |
 
 ### Hardcover
 
@@ -255,14 +267,17 @@ Configure in **Settings > Hardcover**:
 
 ### BookFusion
 
-An eBook reader with EPUB3 support. Limited integration — PageKeeper can import highlights and reading data. BookFusion does not support bidirectional sync. They are working to bring KoSync to BookFusion so hopefully this will change in the future. 
+Enable **Settings → BookFusion** and save. Each feature has its own connection.
 
-Configure in **Settings > BookFusion**:
-
-| Field | Description |
+| Feature | Setup |
 |---|---|
-| **Highlights API Key** | From BookFusion's [Obsidian plugin page](https://www.bookfusion.com/obsidian) — used to sync highlights |
-| **Upload API Key** | From BookFusion's [Calibre plugin page](https://www.bookfusion.com/calibre) — used to upload books |
+| **Reading progress** (experimental) | Choose **Connect BookFusion** and approve the device code. In a book’s **Overview**, choose **Link EPUB** and confirm the matching edition. |
+| **Highlights API Key** | Paste the connect link or token from [BookFusion’s Obsidian settings](https://www.bookfusion.com/integrations/obsidian) to sync highlights. |
+| **Upload API Key** | Use the key from [BookFusion’s Calibre settings](https://www.bookfusion.com/integrations/calibre) to send selected EPUBs from **Library Browser**. |
+
+PageKeeper can track a local EPUB on its own. With an aligned Audiobookshelf
+pair, **Sync Now** or a scheduled sync can advance whichever app is behind.
+See [BookFusion setup and limitations](BOOKFUSION.md) before your first handoff.
 
 ---
 
@@ -272,11 +287,14 @@ The cross-format sync aligns your position between audiobooks and ebooks. This p
 
 ### Ebook Sources
 
-PageKeeper needs access to your EPUB files to build alignment maps. Two options, in order of simplicity:
+PageKeeper can get the EPUB for alignment from any of these sources.
 
 1. **Grimmory** — PageKeeper fetches EPUBs through the Grimmory API. No volume mount needed. Just configure the Grimmory integration.
 
-2. **Mount a volume** — If you don't want to run a book server, you can point `/books` at your EPUB directory:
+2. **Calibre Desktop** supplies the EPUB you select through its Content server.
+   Once PageKeeper saves it, the desktop can be offline during alignment.
+
+3. **Mount a volume** by pointing `/books` at your EPUB directory.
    ```yaml
    volumes:
      - /path/to/your/ebooks:/books:ro
@@ -474,7 +492,19 @@ All settings are configurable from the web UI and persist in the database. Envir
 | `GRIMMORY_PASSWORD` | (none) | Grimmory password |
 | `GRIMMORY_LIBRARY_ID` | (none) | Target library ID |
 | `GRIMMORY_SHELF_NAME` | `Kobo` | Shelf name for tracking |
-| `GRIMMORY_LABEL` | `Grimmory` | Display label in UI |
+| `GRIMMORY_LABEL` | (none) | Display name for the main library |
+| `GRIMMORY_2_LABEL` | (none) | Display name for the additional library |
+
+### Calibre Desktop
+
+| Variable | Default | Description |
+|---|---|---|
+| `CALIBRE_ENABLED` | `false` | Enable the Calibre Content server connection |
+| `CALIBRE_URL` | (none) | Base URL, including any configured prefix |
+| `CALIBRE_LIBRARY` | (none) | Library ID from the OPDS catalog |
+| `CALIBRE_LABEL` | Library ID | Display name in PageKeeper |
+| `CALIBRE_USERNAME` | (none) | Optional read-only account |
+| `CALIBRE_PASSWORD` | (none) | Password for that account |
 
 ### Hardcover
 
@@ -488,8 +518,9 @@ All settings are configurable from the web UI and persist in the database. Envir
 | Variable | Default | Description |
 |---|---|---|
 | `BOOKFUSION_ENABLED` | `false` | Enable BookFusion integration |
-| `BOOKFUSION_API_KEY` | (none) | BookFusion API key |
-| `BOOKFUSION_UPLOAD_API_KEY` | (none) | BookFusion upload API key |
+| `BOOKFUSION_API_KEY` | (none) | Obsidian highlights token |
+| `BOOKFUSION_UPLOAD_API_KEY` | (none) | Calibre upload key |
+| `BOOKFUSION_CLIENT_ID` | `koreader` | Device authorization client ID for experimental reading progress |
 
 ### Whisper / Transcription
 
@@ -534,7 +565,7 @@ All settings are configurable from the web UI and persist in the database. Envir
 | `/storyteller-import` | Storyteller import directory (for book submissions) | No | `rw` |
 | `/storyteller-data` | Storyteller data directory (for completion detection and native alignment) | No | `ro` |
 
-\* Not needed if you use Grimmory to fetch ebooks via API.
+\* Calibre Desktop and Grimmory can supply EPUBs without a `/books` mount.
 
 ### What lives in `/data`
 
@@ -542,6 +573,7 @@ All settings are configurable from the web UI and persist in the database. Envir
 /data/
   database.db          # SQLite database (settings, books, alignment maps)
   audio_cache/         # Cached audio segments for transcription
+  epub_cache/          # Includes the exact Calibre editions saved for tracking and alignment
   logs/                # Application logs
   transcripts/         # Whisper transcription output
   covers/              # Cached book covers
@@ -588,7 +620,7 @@ docker compose logs --tail=100 | grep -A 10 "ERROR"
 
 ### Alignment fails
 
-- Ensure PageKeeper can access the EPUB file (via `/books` mount or Grimmory)
+- Check access to the EPUB in `/books`, Grimmory or the saved Calibre copy in `/data/epub_cache`
 - Check that `ffmpeg` is working: `docker exec pagekeeper ffmpeg -version`
 - Try a larger Whisper model if transcription quality is poor
 - Check `/data/logs/` for detailed error output
@@ -618,7 +650,7 @@ For development without Docker:
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.11.5+
 - `ffmpeg` installed and on PATH
 
 ### Setup

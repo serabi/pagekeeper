@@ -32,11 +32,67 @@
     "kind": "api"
   },
   {
+    "rule": "/api/bookfusion/progress/<int:book_id>/link",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.link",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/<int:book_id>/unlink",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.unlink",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/device",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.device",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/disconnect",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.disconnect",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/poll",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.poll",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/search",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.search",
+    "kind": "api"
+  },
+  {
     "rule": "/api/bookfusion/save-journal",
     "methods": [
       "POST"
     ],
     "endpoint": "bookfusion.save_highlight_to_journal",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/send",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion.send_from_library",
     "kind": "api"
   },
   {
@@ -64,6 +120,14 @@
     "kind": "api"
   },
   {
+    "rule": "/api/calibre/libraries",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "settings_page.calibre_libraries",
+    "kind": "api"
+  },
+  {
     "rule": "/api/cancel-transcription/<book_ref>",
     "methods": [
       "POST"
@@ -77,6 +141,14 @@
       "GET"
     ],
     "endpoint": "abs.proxy_cover",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/cover-proxy/calibre/<token>",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "covers.proxy_calibre_cover",
     "kind": "api"
   },
   {
@@ -381,6 +453,14 @@
       "POST"
     ],
     "endpoint": "reading.update_status",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/reading/book/<int:book_id>/reread",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "reading.start_reread",
     "kind": "api"
   },
   {
@@ -706,6 +786,14 @@
     "kind": "page"
   },
   {
+    "rule": "/bookfusion",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "bookfusion.library",
+    "kind": "page"
+  },
+  {
     "rule": "/clear-progress/<book_ref>",
     "methods": [
       "POST"
@@ -794,8 +882,41 @@
     "kind": "page"
   },
   {
+    "rule": "/library/calibre/<edition_id>",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "calibre.save",
+    "kind": "page"
+  },
+  {
+    "rule": "/library/calibre/<edition_id>",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "calibre.select",
+    "kind": "page"
+  },
+  {
+    "rule": "/library/calibre/saved/<int:book_id>/check",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "calibre.check_saved",
+    "kind": "page"
+  },
+  {
+    "rule": "/library/calibre/saved/<int:book_id>/send",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "calibre.retry_send",
+    "kind": "page"
+  },
+  {
     "rule": "/link-hardcover/<abs_id>",
     "methods": [
+      "DELETE",
       "POST"
     ],
     "endpoint": "hardcover.link_hardcover",

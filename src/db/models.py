@@ -101,6 +101,8 @@ class Book(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     abs_id = Column(String(255), unique=True, nullable=True, index=True)
     title = Column(String(500))
+    calibre_source_id = Column(String(160), nullable=True, unique=True, index=True)
+    calibre_filename = Column(String(500), nullable=True)
     ebook_filename = Column(String(500), index=True)
     original_ebook_filename = Column(String(500))
     kosync_doc_id = Column(String(255), index=True)
@@ -119,11 +121,14 @@ class Book(Base):
     author_override = Column(String(500), nullable=True)
     grimmory_audio_source_id = Column(String(255), nullable=True, unique=True, index=True)
 
+    hardcover_auto_match_disabled = Column(sa.Boolean)
+
     # Reading tracker fields
     started_at = Column(String(10), nullable=True)  # YYYY-MM-DD
     finished_at = Column(String(10), nullable=True)  # YYYY-MM-DD
     rating = Column(Float, nullable=True)  # 0-5 (half-star increments)
     read_count = Column(Integer, default=1)
+    current_read_start_id = Column(Integer)
 
     # Relationships (all use book_id FK on child side)
     states = relationship("State", back_populates="book", cascade="all, delete-orphan", foreign_keys="State.book_id")
@@ -142,6 +147,7 @@ class Book(Base):
         cascade="all, delete-orphan",
         foreign_keys="BookAlignment.book_id",
     )
+    bookfusion_progress = relationship("BookFusionProgressLink", uselist=False, cascade="all, delete-orphan")
     reading_journals = relationship(
         "ReadingJournal", back_populates="book", cascade="all, delete-orphan", foreign_keys="ReadingJournal.book_id"
     )
@@ -290,6 +296,20 @@ class HardcoverDetails(Base):
     hardcover_user_book_read_id = Column(Integer, nullable=True)
     hardcover_status_id = Column(Integer, nullable=True)
     hardcover_audio_edition_id = Column(String(255), nullable=True)
+
+    progress_mode = Column(String(12))  # pages, seconds, none, or automatic when unset
+    hardcover_user_id = Column(Integer)
+    pending_link = Column(sa.Boolean)
+    pending_status_id = Column(Integer)
+    pending_progress = Column(Float)
+    pending_completion = Column(sa.JSON(none_as_null=True))
+    read_conflict = Column(sa.Boolean)
+    reread_after_id = Column(Integer)
+
+    @property
+    def has_pending_sync(self):
+        return bool(self.pending_link or self.pending_status_id or self.pending_progress is not None
+                    or self.reread_after_id is not None)
 
     # Relationship
     book = relationship("Book", back_populates="hardcover_details", foreign_keys=[book_id])
@@ -680,6 +700,36 @@ class BookAlignment(Base):
         self.source = source
 
 
+class BookFusionProgressLink(Base):
+    """A confirmed reader edition. A null audio ID authorizes local tracking only."""
+
+    __tablename__ = "bookfusion_progress_links"
+
+    book_id = Column(Integer, ForeignKey("books.id", ondelete="CASCADE"), primary_key=True)
+    user_book_id = Column(String(255), nullable=False, unique=True)
+    last_error = Column(String(500))
+    title = Column(String(500), nullable=False)
+    abs_id = Column(String(255), nullable=True)
+    ebook_filename = Column(String(500), nullable=False)
+    ebook_sha256 = Column(String(64), nullable=False)
+
+    @staticmethod
+    def can_link(book):
+        if not book or not (book.ebook_filename or "").lower().endswith(".epub"):
+            return False
+        return book.sync_mode == "ebook_only" or (
+            book.sync_mode == "audiobook" and bool(book.abs_id) and not book.abs_id.startswith("bf-")
+        )
+
+    def matches(self, book):
+        return (
+            self.can_link(book)
+            and self.book_id == book.id
+            and self.abs_id == (None if book.sync_mode == "ebook_only" else book.abs_id)
+            and self.ebook_filename == book.ebook_filename
+        )
+
+
 class BookfusionHighlight(Base):
     """BookFusion highlight synced via the Obsidian API."""
 
@@ -935,9 +985,8 @@ class DatabaseManager:
 
         self.db_path = os.path.abspath(db_path)
         # Increase timeout to reduce lock errors, enable WAL mode for concurrency, allow multi-thread access
-        # Using 4 slashes guarantees an absolute path in SQLAlchemy
         self.engine = create_engine(
-            f"sqlite:///{self.db_path}", echo=False, connect_args={"timeout": 30, "check_same_thread": False}
+            sa.URL.create("sqlite", database=self.db_path), echo=False, connect_args={"timeout": 30, "check_same_thread": False}
         )
 
         from sqlalchemy import event
