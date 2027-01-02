@@ -86,6 +86,12 @@ docker compose up -d
 
 4. Open the dashboard at `http://localhost:4477` and configure your integrations in **Settings**.
 
+### Re-aligning a book
+
+After a successful local Whisper alignment, PageKeeper keeps a compressed transcript in `/data/audio_cache`. The newest transcripts share a 256 MiB limit. These files contain text from your audiobooks, so keep the data directory and backups private.
+
+**Re-align Book** downloads the audio again to check its contents. Unchanged parts can skip transcription when the Whisper model and timing settings still match. Select **Delete the saved transcript** to remove that copy. PageKeeper checks for Storyteller or embedded timing data before transcribing again. Deleting a book mapping also removes its saved transcript.
+
 ### Dashboard access through a reverse proxy
 
 Settings changes, connection tests, and logs are available from a direct local or private network connection. If your reverse proxy authenticates dashboard administrators, set `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true` in the PageKeeper environment to enable these controls through it. Keep the PageKeeper listener private, preserve the dashboard host, and have the proxy set `X-Forwarded-Proto` for HTTPS requests.
