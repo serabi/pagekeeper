@@ -108,6 +108,6 @@ def unique_grimmory_epub(container, filename):
         (source, edition) for source in sources for edition in source.editions(filename) if edition.filename == filename
     ]
     if len(matches) != 1:
-        raise LibraryError("Could not identify one EPUB. Choose the edition in Library Browser.", 409)
+        raise LibraryError("Could not identify one EPUB. Choose the edition in Library.", 409)
     source, edition = matches[0]
     return fetch_edition(source, edition.id, filename)[1]

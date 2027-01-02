@@ -22,7 +22,7 @@ library untouched. You can track or pair a book without enabling BookFusion.
    `library_id` from its link in the server’s `/opds` catalog. For example,
    `/opds?library_id=Family+Books` means the ID is `Family Books`.
    Use **Display Label** to give the library a shorter name.
-5. Choose **Test connection**, then **Save Settings**. Open **Library Browser**
+5. Choose **Test connection**, then **Save Settings**. Open **Library**
    and select your library. You can use Calibre search syntax or look up a
    specific book by number, such as `id:8`.
 6. To send books, enable BookFusion and save the **Upload API Key** in
@@ -37,7 +37,7 @@ BookFusion before retrying.
 
 ### Keep a Calibre book in PageKeeper
 
-In **Library Browser**, select a book and choose **Pair or track**. Check the
+In **Library**, select a book and choose **Pair or track**. Check the
 cover and author, or open **EPUB details** to see the library and filename.
 You can also search for the EPUB in **Add Book**.
 
@@ -87,7 +87,7 @@ If these actions report that administrator access is required, check
 1. In **Settings → Grimmory**, connect your server. With two servers, the defaults are
    **Main Library** and **Additional Library**. Use **Display Label** to name each one.
 2. Save the BookFusion upload key. You do not need to install Calibre or KOReader.
-3. Open **Library Browser**. With more than one library connected, pick one.
+3. Open **Library**. With more than one library connected, pick one.
    Search by title, author or filename, or jump to a letter. Switch between
    **Grid** and **List** at any time.
    Tick the EPUBs you want. You can keep ticking across pages and libraries.

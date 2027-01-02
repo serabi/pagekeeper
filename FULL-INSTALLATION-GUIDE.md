@@ -38,7 +38,7 @@ This guide walks you through installing, configuring, and running PageKeeper fro
 - A machine on your local network (Linux, macOS, or Windows with WSL2)
 - (Optional) An NVIDIA GPU with [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for Whisper acceleration (**note:** I do not currently have access to an NVIDIA GPU, so I cannot test this feature thoroughly. If you test it and run into bugs, please let me know!)
 
-> **Security note:** PageKeeper's dashboard currently has no built-in authentication. Do not expose port 4477 to the internet. See [Split-Port Mode](#6-split-port-mode-exposing-kosync) if you need to expose the KoSync API. Settings changes, connection tests, logs, Library Browser, Calibre pairing and BookFusion actions require dashboard administrator access. If you put the dashboard behind a reverse proxy, restrict access to administrators at the proxy before setting `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true`.
+> **Security note:** PageKeeper's dashboard currently has no built-in authentication. Do not expose port 4477 to the internet. See [Split-Port Mode](#6-split-port-mode-exposing-kosync) if you need to expose the KoSync API. Settings changes, connection tests, logs, Library, Calibre pairing and BookFusion actions require dashboard administrator access. If you put the dashboard behind a reverse proxy, restrict access to administrators at the proxy before setting `PAGEKEEPER_TRUST_DASHBOARD_PROXY=true`.
 
 ---
 
@@ -229,7 +229,7 @@ open **Settings → Calibre**, enable **Content server** and enter its address
 without `/opds`. Choose **Find libraries**, select your library, test the
 connection and save. The address must be reachable from the PageKeeper container.
 
-Open **Library Browser** to choose an EPUB. PageKeeper keeps a copy when you
+Open **Library** to choose an EPUB. PageKeeper keeps a copy when you
 track it or pair it with an audiobook. BookFusion is optional.
 See [Calibre setup, sending and edition changes](BOOKFUSION.md#send-an-epub-from-calibre-desktop).
 
@@ -268,7 +268,7 @@ Enable **Settings → BookFusion** and save. Each feature has its own connection
 |---|---|
 | **Reading progress** (experimental) | Choose **Connect BookFusion** and approve the device code. In a book’s **Overview**, choose **Link EPUB** and confirm the matching edition. |
 | **Highlights API Key** | Paste the connect link or token from [BookFusion’s Obsidian settings](https://www.bookfusion.com/integrations/obsidian) to sync highlights. |
-| **Upload API Key** | Use the key from [BookFusion’s Calibre settings](https://www.bookfusion.com/integrations/calibre) to send selected EPUBs from **Library Browser**. |
+| **Upload API Key** | Use the key from [BookFusion’s Calibre settings](https://www.bookfusion.com/integrations/calibre) to send selected EPUBs from **Library**. |
 
 PageKeeper can track a local EPUB on its own. With an aligned Audiobookshelf
 pair, **Sync Now** or a scheduled sync can advance whichever app is behind.

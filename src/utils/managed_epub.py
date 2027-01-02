@@ -13,8 +13,8 @@ from src.utils.path_utils import is_safe_path_within
 
 _MANAGED = re.compile(r"pk-(?:calibre|storyteller)-([a-f0-9]{64})\.epub")
 cache_lock = RLock()
-MISSING_EPUB = "The saved EPUB is missing or changed. Select it again in the Library Browser."
-REVIEW_EPUB = "Review the saved Calibre EPUB in Library Browser first."
+MISSING_EPUB = "The saved EPUB is missing or changed. Select it again in Library."
+REVIEW_EPUB = "Review the saved Calibre EPUB in Library first."
 
 
 def is_calibre_book(book):
