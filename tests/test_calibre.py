@@ -51,3 +51,12 @@ def test_saved_password_is_scoped_to_server_and_user():
     ):
         with pytest.raises(CalibreError):
             _calibre_connection({**values, **change}, saved)
+
+
+def test_discovers_library_ids_without_navigation_categories():
+    root = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><id>calibre-navcatalog:Otitle</id></entry>
+      <entry><id>calibre-library:Family Books</id><title>Library: Family</title></entry>
+      <entry><id>calibre-library:Work</id></entry>
+    </feed>"""
+    assert CATALOG.parse_libraries(root) == ["Family Books", "Work"]

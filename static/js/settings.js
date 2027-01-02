@@ -171,6 +171,39 @@ function extractBfToken(input) {
     }
 }
 
+async function findCalibreLibraries(button) {
+    var current = document.getElementById('calibre_library');
+    var status = document.getElementById('calibre_status');
+    status.textContent = 'Looking for libraries…';
+    button.disabled = true;
+    try {
+        var response = await fetch('/api/calibre/libraries', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(getServiceTestPayload('calibre'))
+        });
+        var data = await response.json();
+        if (data.error || !data.libraries.length) {
+            status.textContent = data.error || 'No libraries found. Enter the library ID from /opds.';
+            return;
+        }
+        var select = document.createElement('select');
+        select.id = current.id;
+        select.name = current.name;
+        select.add(new Option('Choose a library', ''));
+        data.libraries.forEach(function(id) { select.add(new Option(id, id)); });
+        select.value = data.libraries.includes(current.value) ? current.value : '';
+        select.addEventListener('change', markDirty);
+        current.replaceWith(select);
+        status.textContent = '';
+        select.focus();
+    } catch {
+        status.textContent = 'Could not load Calibre libraries.';
+    } finally {
+        button.disabled = false;
+    }
+}
+
 /* ─── Grimmory Library Scanning ─── */
 function fetchGrimmoryLibs(url, event) {
     var btn = event.target;

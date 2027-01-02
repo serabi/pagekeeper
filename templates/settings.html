@@ -535,19 +535,22 @@
                                 <div class="help-text">In Calibre, choose Connect/share → Start Content server. Enter its address without /opds.</div>
                             </div>
                             <div class="form-group">
+                                <label for="calibre_username">Username</label>
+                                <input type="text" id="calibre_username" name="CALIBRE_USERNAME" value="{{ get_val('CALIBRE_USERNAME') }}">
+                            </div>
+                            {{ secret_field('Password', 'CALIBRE_PASSWORD', get_val('CALIBRE_PASSWORD')) }}
+                            <div class="form-group full-width">
                                 <label for="calibre_library">Library ID</label>
-                                <input type="text" id="calibre_library" name="CALIBRE_LIBRARY" value="{{ get_val('CALIBRE_LIBRARY') }}">
-                                <div class="help-text">Use the library_id from the library’s /opds link.</div>
+                                <div class="input-row">
+                                    <input type="text" id="calibre_library" name="CALIBRE_LIBRARY" value="{{ get_val('CALIBRE_LIBRARY') }}">
+                                    <button class="btn" type="button" onclick="findCalibreLibraries(this)">Find libraries</button>
+                                </div>
+                                <div class="help-text" id="calibre_status" role="status"></div>
                             </div>
                             <div class="form-group">
                                 <label for="calibre_label">Display Label</label>
                                 <input type="text" id="calibre_label" name="CALIBRE_LABEL" value="{{ get_val('CALIBRE_LABEL') }}" placeholder="Use library ID">
                             </div>
-                            <div class="form-group">
-                                <label for="calibre_username">Username</label>
-                                <input type="text" id="calibre_username" name="CALIBRE_USERNAME" value="{{ get_val('CALIBRE_USERNAME') }}">
-                            </div>
-                            {{ secret_field('Password', 'CALIBRE_PASSWORD', get_val('CALIBRE_PASSWORD')) }}
                             <div class="form-group full-width">
                                 <button type="button" class="btn btn-sm" onclick="testConnection('calibre', this)">Test connection</button>
                             </div>

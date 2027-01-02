@@ -30,7 +30,7 @@ class CalibreBook:
 @dataclass(frozen=True)
 class CalibreCatalog:
     server: str
-    library: str
+    library: str | None
     username: str = ""
     password: str = field(default="", repr=False)
 
@@ -51,7 +51,9 @@ class CalibreCatalog:
             valid = False
         if not valid:
             raise CalibreError("Enter the Calibre Content server URL without credentials, query or fragment.")
-        if not self.library or self.library in {".", ".."} or re.search(r"[/\\?#]", self.library):
+        if self.library is not None and (
+            not self.library or self.library in {".", ".."} or re.search(r"[/\\?#]", self.library)
+        ):
             raise CalibreError("Enter the library ID from Calibre’s OPDS catalog.")
         if bool(self.username) != bool(self.password):
             raise CalibreError("Enter both the Calibre username and password, or leave both blank.")
@@ -103,7 +105,31 @@ class CalibreCatalog:
         except (requests.RequestException, UnicodeError, ValueError, KeyError) as exc:
             raise CalibreError("Cannot reach Calibre. Check the Content server and connection settings.") from exc
 
+    @staticmethod
+    def _feed(xml):
+        try:
+            feed = ElementTree.fromstring(xml, forbid_dtd=True)
+        except (ParseError, DefusedXmlException, ValueError, LookupError) as exc:
+            raise CalibreError("Calibre returned an invalid OPDS catalog.") from exc
+        if feed.tag != ATOM + "feed":
+            raise CalibreError("Expected an OPDS catalog from the Calibre Content server.")
+        return feed
+
+    def libraries(self):
+        return self.parse_libraries(self._get("/opds"))
+
+    def parse_libraries(self, xml):
+        feed = self._feed(xml)
+        prefix = "calibre-library:"
+        return [
+            identifier.removeprefix(prefix)
+            for entry in feed.findall(ATOM + "entry")
+            if (identifier := entry.findtext(ATOM + "id", "")).startswith(prefix)
+        ]
+
     def page(self, query="", offset=0):
+        if not self.library:
+            raise CalibreError("Choose a Calibre library.")
         if not 0 <= offset <= 2**31 - 1:
             raise CalibreError("Invalid Calibre search or page.")
         # Filter before Calibre paginates, so a page of PDFs cannot hide later EPUBs.
@@ -119,10 +145,8 @@ class CalibreCatalog:
         return self.parse_page(xml, offset)
 
     def parse_page(self, xml, offset):
+        feed = self._feed(xml)
         try:
-            feed = ElementTree.fromstring(xml, forbid_dtd=True)
-            if feed.tag != ATOM + "feed":
-                raise CalibreError("Expected an OPDS catalog from the Calibre Content server.")
             pages = {}
             for link in feed.findall(ATOM + "link"):
                 rel = link.get("rel")
@@ -142,7 +166,7 @@ class CalibreCatalog:
                 raise CalibreError("Cannot verify the Calibre library ID.")
             books = [book for entry in feed.findall(ATOM + "entry") if (book := self._book(entry))]
             return books, pages.get("next"), pages.get("previous")
-        except (ParseError, DefusedXmlException, ValueError, LookupError) as exc:
+        except (ValueError, LookupError) as exc:
             raise CalibreError("Calibre returned an invalid OPDS catalog.") from exc
 
     def _book(self, entry):
