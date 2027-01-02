@@ -623,7 +623,7 @@
                                         oninput="extractBfToken(this)">
                                     <button type="button" class="btn btn-sm" onclick="testConnection('bookfusion', this)">Test Highlights</button>
                                 </div>
-                                <div class="help-text">BookFusion &rarr; Settings &rarr; <strong>Obsidian</strong> &rarr; copy the connect link. The token is extracted automatically.</div>
+                                <div class="help-text">Copy the connect link from <a href="https://www.bookfusion.com/integrations/obsidian" target="_blank" rel="noopener noreferrer">BookFusion’s Obsidian integration</a>. PageKeeper extracts the token.</div>
                             </div>
                             <div class="form-group full-width">
                                 <label>Upload API Key</label>
@@ -631,7 +631,7 @@
                                     <input type="password" id="bf_upload_key" name="BOOKFUSION_UPLOAD_API_KEY" placeholder="{{ '(unchanged)' if get_val('BOOKFUSION_UPLOAD_API_KEY') else '' }}" class="input-flex">
                                     <button type="button" class="btn btn-sm" onclick="testConnection('bookfusion_upload', this)">Test Upload</button>
                                 </div>
-                                <div class="help-text">BookFusion &rarr; Settings &rarr; <strong>Calibre</strong> section. Used for book uploads.</div>
+                                <div class="help-text">Copy the upload key from <a href="https://www.bookfusion.com/integrations/calibre" target="_blank" rel="noopener noreferrer">BookFusion’s Calibre integration</a>.</div>
                                 {% if bookfusion_enabled %}
                                 <a href="/bookfusion" class="help-text">Choose EPUBs in Library Browser</a>
                                 {% endif %}
