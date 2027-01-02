@@ -13,6 +13,7 @@ from flask import Blueprint, current_app, jsonify, redirect, render_template, re
 from src.api.calibre import CalibreCatalog, CalibreError
 from src.api.hardcover_client import normalize_hardcover_token
 from src.api.kosync_auth import _is_private_ip
+from src.api.storyteller_api import access_token, request_token
 from src.blueprints.helpers import dashboard_origin_allowed, get_container, get_database_service
 from src.utils.config_loader import load_settings, validate_timezone
 from src.utils.logging_utils import redact_log_secrets, sanitize_exception
@@ -512,14 +513,12 @@ def _test_storyteller() -> tuple[bool, str]:
     )
     if not url or not user or not pw:
         return False, "API URL or credentials not configured"
-    resp = http_requests.post(
-        f"{url}/api/token",
-        data={"username": user, "password": pw},
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        timeout=10,
-        allow_redirects=False,
-    )
+    resp = request_token(http_requests, url, user, pw)
     if resp.status_code == 200:
+        try:
+            access_token(resp)
+        except ValueError:
+            return False, "Storyteller did not return a login token. Check the server URL."
         return True, "Authenticated"
     return False, _http_error(resp.status_code)
 

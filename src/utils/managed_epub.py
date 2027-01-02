@@ -11,7 +11,7 @@ from werkzeug.security import safe_join
 
 from src.utils.path_utils import is_safe_path_within
 
-_MANAGED = re.compile(r"pk-calibre-([a-f0-9]{64})\.epub")
+_MANAGED = re.compile(r"pk-(?:calibre|storyteller)-([a-f0-9]{64})\.epub")
 cache_lock = RLock()
 MISSING_EPUB = "The saved EPUB is missing or changed. Select it again in the Library Browser."
 REVIEW_EPUB = "Review the saved Calibre EPUB in Library Browser first."
@@ -38,15 +38,17 @@ def managed_path(cache_dir, filename):
     raise FileNotFoundError(MISSING_EPUB)
 
 
-def managed_filename(content):
-    return f"pk-calibre-{hashlib.sha256(content).hexdigest()}.epub"
+def managed_filename(content, *, source="calibre"):
+    if source not in ("calibre", "storyteller"):
+        raise ValueError("Unknown EPUB source")
+    return f"pk-{source}-{hashlib.sha256(content).hexdigest()}.epub"
 
 
-def save_managed_epub(cache_dir, content):
+def save_managed_epub(cache_dir, content, *, source="calibre"):
     """Publish complete files only. The caller holds cache_lock through the database commit."""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    filename = managed_filename(content)
+    filename = managed_filename(content, source=source)
     try:
         managed_path(cache_dir, filename)
         return

@@ -1,6 +1,6 @@
 /**
- * Storyteller Legacy Link Fix Modal
- * Handles searching and linking Storyteller books to existing ABS books.
+ * Storyteller link editor
+ * Search for an edition, replace a link or unlink the current book.
  */
 
 let currentBookId = null;
@@ -91,10 +91,11 @@ async function searchStoryteller() {
             info.className = 'st-card-info';
             const titleDiv = document.createElement('div');
             titleDiv.className = 'st-card-title';
-            titleDiv.textContent = book.title;
+            titleDiv.textContent = [book.title, book.subtitle].filter(Boolean).join(': ');
             const authorDiv = document.createElement('div');
             authorDiv.className = 'st-card-author';
-            authorDiv.textContent = (book.authors || []).join(', ');
+            const alignment = book.alignment ? 'Alignment ' + book.alignment : '';
+            authorDiv.textContent = [(book.authors || []).join(', '), alignment].filter(Boolean).join(' · ');
             info.appendChild(titleDiv);
             info.appendChild(authorDiv);
 
@@ -124,7 +125,7 @@ async function linkStoryteller(uuid) {
     resultsDiv.textContent = '';
     const loadingDiv = document.createElement('div');
     loadingDiv.className = 'st-loading';
-    loadingDiv.textContent = 'Linking and downloading...';
+    loadingDiv.textContent = 'Saving Storyteller link...';
     resultsDiv.appendChild(loadingDiv);
 
     try {

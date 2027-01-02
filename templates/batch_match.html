@@ -82,6 +82,7 @@
             <input type="hidden" name="ebook_source_id" id="selected_ebook_source_id">
             <input type="hidden" name="ebook_display_name" id="selected_ebook_display_name" value="">
             <input type="hidden" name="storyteller_uuid" id="selected_storyteller_uuid" value="">
+            <input type="hidden" name="storyteller_title" id="selected_storyteller_title" value="">
 
             {% set single_ab_match = audiobooks|length == 1 %}
             {% set single_st_match = storyteller_books|length == 1 %}
@@ -154,6 +155,7 @@
                                     class="resource-card st-card batch-select-card {% if single_st_match %}selected{% endif %}"
                                     data-select-group="storyteller"
                                     data-value="{{ st.uuid }}"
+                                    data-title="{{ st.title }}"
                                     data-target-input="selected_storyteller_uuid">
                                     <div class="resource-icon"></div>
                                     <div class="resource-title" title="{{ st.title }}{% if st.subtitle %}: {{ st.subtitle }}{% endif %}">
@@ -161,6 +163,9 @@
                                     </div>
                                     {% if st.authors %}
                                     <div class="resource-subtitle">{{ st.authors|join(', ') }}</div>
+                                    {% endif %}
+                                    {% if st.alignment %}
+                                    <div class="resource-subtitle">Alignment {{ st.alignment }}</div>
                                     {% endif %}
                                 </button>
                                 {% endfor %}
@@ -171,13 +176,13 @@
                                 <input type="checkbox" name="storyteller_submit" value="1" checked disabled>
                                 <input type="hidden" name="storyteller_submit" value="1">
                                 Use Storyteller for alignment
-                                <span class="storyteller-submit-note">(forced via Settings &rarr; Audiobooks)</span>
+                                <span class="storyteller-submit-note">(forced via Settings &rarr; Storyteller)</span>
                                 {% else %}
                                 <input type="checkbox" name="storyteller_submit" value="1">
                                 Use Storyteller for alignment
                                 {% endif %}
                             </label>
-                            <div class="storyteller-submit-detail">PageKeeper will send this book to Storyteller and wait for it to finish before syncing. No processing will happen inside the PageKeeper container.</div>
+                            <div class="storyteller-submit-detail">PageKeeper uses the selected Storyteller edition or sends the EPUB and audiobook to your server for alignment.</div>
                             {% endif %}
                         </div>
                     </div>

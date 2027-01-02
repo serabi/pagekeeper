@@ -168,6 +168,7 @@ class SyncManager:
 
     def _setup_sync_clients(self, clients: dict[str, SyncClient]):
         self._hardcover_sync_client = clients.get("Hardcover")
+        self._storyteller_sync_client = clients.get("Storyteller")
         self.sync_clients = {}
         for name, client in clients.items():
             if client.is_configured():
@@ -436,11 +437,12 @@ class SyncManager:
             self.progress_reset_service.finish_sync_cycle()
 
     def _sync_cycle_internal(self, target_book_id=None):
-        # Clear caches at start of cycle
-        storyteller_client = self.sync_clients.get("Storyteller")
-        if storyteller_client and hasattr(storyteller_client, "storyteller_client"):
-            if hasattr(storyteller_client.storyteller_client, "clear_cache"):
-                storyteller_client.storyteller_client.clear_cache()
+        storyteller = self._storyteller_sync_client
+        if storyteller and storyteller.is_configured():
+            self.sync_clients["Storyteller"] = storyteller
+            storyteller.storyteller_client.clear_cache()
+        else:
+            self.sync_clients.pop("Storyteller", None)
 
         # Refresh Library Metadata (Grimmory) — throttle to once per 15 minutes
         if self.library_service and (time.time() - self._last_library_sync > 900):
@@ -509,36 +511,33 @@ class SyncManager:
         logger.debug("End of sync cycle for active books")
 
     def _promote_discovered_ebooks(self):
-        """Promote not_started books with a mapped ebook to active once Grimmory reports progress.
-
-        Newly-added ebook-mapped books sit at not_started and are never polled (the sync
-        cycle only touches active books), so they would deadlock at 0%. This pass checks
-        their Grimmory progress once per cycle and promotes them when it clears 1%.
-        """
-        if not (self.grimmory_client and self.grimmory_client.is_configured()):
+        """Let reading in either ebook client activate a linked book before the active-only sync."""
+        grimmory = self.grimmory_client and self.grimmory_client.is_configured()
+        storyteller = self.sync_clients.get("Storyteller")
+        if not (grimmory or storyteller):
             return
 
-        # Exclude books with a deferred clear in flight — promoting them here would
-        # resurrect stale Grimmory progress before the sync cycle drains them.
         with self._pending_clears_lock:
             pending = set(self._pending_clears)
-
-        candidates = [
-            b
-            for b in self.database_service.get_books_by_status("not_started")
-            if getattr(b, "ebook_filename", None) and b.id not in pending
-        ]
-        if not candidates:
-            return
-
         status_machine = StatusMachine(self.database_service)
-        for book in candidates:
-            try:
-                pct, _ = self.grimmory_client.get_progress(book.ebook_filename)
-            except Exception as e:
-                logger.debug(f"Discovery: progress fetch failed for '{book.ebook_filename}': {e}")
+        for book in self.database_service.get_books_by_status("not_started"):
+            if book.id in pending:
                 continue
-            status_machine.promote_not_started(book, pct, container=self.container, source_label="Discovery")
+            if grimmory and book.ebook_filename:
+                try:
+                    pct, _ = self.grimmory_client.get_progress(book.ebook_filename)
+                    if status_machine.promote_not_started(
+                        book, pct, container=self.container, source_label="Discovery"
+                    ):
+                        continue
+                except Exception as exc:
+                    logger.debug("Discovery: Grimmory progress unavailable: %s", sanitize_exception(exc))
+            if storyteller and book.storyteller_uuid:
+                state = storyteller.get_service_state(book, None)
+                if state:
+                    status_machine.promote_not_started(
+                        book, state.current["pct"], container=self.container, source_label="Storyteller"
+                    )
 
     def _prepare_sync_books(self, target_book_id):
         """Fetch active books, pre-fetch bulk states, and trigger suggestions."""
@@ -598,6 +597,8 @@ class SyncManager:
         }
         if is_audio_only:
             audio_only_clients = {"ABS", "Hardcover"}
+            if getattr(book, "storyteller_uuid", None):
+                audio_only_clients.add("Storyteller")
             source_id = getattr(book, "grimmory_audio_source_id", None)
             source_parts = str(source_id).split(":") if source_id else []
             if len(source_parts) == 3:
@@ -616,6 +617,9 @@ class SyncManager:
         config = self._fetch_states_parallel(
             book, prev_states_by_client, title_snip, bulk_states_per_client, active_clients
         )
+        # A missing Storyteller state means the read failed. An unread book reports zero.
+        if "Storyteller" not in config:
+            active_clients.pop("Storyteller", None)
         # Readers that have not moved since a manual edit can still receive pushes.
         # Their old positions must not trigger a sync or win leader selection.
         manual = prev_states_by_client.get("manual")
@@ -779,6 +783,10 @@ class SyncManager:
         aligned = locator is not None
         locator = locator or LocatorResult(percentage=leader_pct)
 
+        audio_percentage = leader_pct if leader == "ABS" else None
+        if leader == "Storyteller" and "ABS" in config and book.duration:
+            audio_percentage = leader_client.get_audio_percentage(book, leader_state)
+
         # Update all other clients and store results
         results: dict[str, SyncResult] = {}
         for client_name, client_state in config.items():
@@ -787,10 +795,16 @@ class SyncManager:
             if client_name == "ABS" and hasattr(book, "sync_mode") and book.sync_mode == "ebook_only":
                 continue
             client = self.sync_clients.get(client_name)
-            if client is None or (not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True):
+            audio_available = client_name == "ABS" and audio_percentage is not None
+            if client is None or (
+                not (aligned or txt or audio_available)
+                and getattr(client, "accepts_unaligned_progress", False) is not True
+            ):
                 continue
             try:
-                request = UpdateProgressRequest(locator, txt, previous_location=client_state.previous_pct)
+                request = UpdateProgressRequest(
+                    locator, txt, previous_location=client_state.previous_pct, audio_percentage=audio_percentage
+                )
                 result = client.update_progress(book, request)
                 results[client_name] = result
             except Exception as e:
@@ -804,7 +818,7 @@ class SyncManager:
             if not (aligned or txt) and getattr(client, "accepts_unaligned_progress", False) is not True:
                 continue
             try:
-                request = UpdateProgressRequest(locator, txt, previous_location=0.0)
+                request = UpdateProgressRequest(locator, txt, previous_location=0.0, audio_percentage=audio_percentage)
                 result = client.update_progress(book, request)
                 results[client_name] = result
             except Exception as e:

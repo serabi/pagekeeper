@@ -203,30 +203,24 @@ else 0 %}
                             </div>
                             {% endif %}
 
-                            {# Storyteller - hide for audio-only #}
-                            {% if bt != 'audio-only' and integrations.storyteller %}
+                            {% if integrations.storyteller %}
                             <div class="service-item" title="Storyteller">
                                 <img src="/static/Storyteller_Logo.png" alt="ST" style="opacity: 1; filter: none; background: white; border-radius: 3px" class="service-icon
                                     {%- if not mapping.storyteller_uuid and not mapping.storyteller_legacy_link and mapping.states.storyteller is not defined %} grayscale-muted{% endif %}">
                                 <span class="service-name">Storyteller</span>
-                                {% if mapping.storyteller_legacy_link %}
-                                <span class="service-value cursor-pointer" style="color: #FF9800;"
+                                <button type="button" class="service-value storyteller-link"
                                     onclick='openStorytellerModal({{ mapping.id }}, {{ mapping.title|tojson }})'
-                                    title="Legacy Link: Click to fix">
+                                    aria-label="Edit Storyteller link for {{ mapping.title }}" title="Edit Storyteller link">
+                                    {% if mapping.storyteller_legacy_link %}
                                     Fix Link
-                                </span>
-                                {% elif mapping.states.storyteller is defined %}
-                                <span class="service-value">{{ '%.1f' | format(mapping.states.storyteller.percentage|default(0))
-                                    }}%</span>
-                                {% elif mapping.storyteller_uuid %}
-                                <span class="service-value" title="Linked via UUID">0.0%</span>
-                                {% else %}
-                                <span class="service-value cursor-pointer color-inherit"
-                                    onclick='openStorytellerModal({{ mapping.id }}, {{ mapping.title|tojson }})'
-                                    title="Click to search and link a Storyteller book">
+                                    {% elif mapping.states.storyteller is defined %}
+                                    {{ '%.1f' | format(mapping.states.storyteller.percentage|default(0)) }}%
+                                    {% elif mapping.storyteller_uuid %}
+                                    0.0%
+                                    {% else %}
                                     <span class="link-icon">+</span>
-                                </span>
-                                {% endif %}
+                                    {% endif %}
+                                </button>
                             </div>
                             {% endif %}
 
