@@ -8,9 +8,11 @@ from zipfile import ZipFile, ZipInfo
 import pytest
 from bs4 import BeautifulSoup
 from flask import Flask, Response, request
+from PIL import Image
 from test_bookfusion_library import library
 from werkzeug.serving import make_server
 
+from src.blueprints.covers import covers_bp
 from src.blueprints.settings_bp import settings_bp
 
 
@@ -18,7 +20,13 @@ from src.blueprints.settings_bp import settings_bp
 def calibre(library, monkeypatch):
     web, events, _ = library
     web.application.register_blueprint(settings_bp)
+    web.application.register_blueprint(covers_bp)
     api = Flask("calibre")
+    events.thumbnails = []
+    events.updated = "2026-01-02"
+    content = io.BytesIO()
+    Image.new("RGB", (92, 136), "teal").save(content, "JPEG")
+    events.cover = content.getvalue()
 
     def digest(value):
         return hashlib.sha256(value.encode()).hexdigest()
@@ -55,9 +63,16 @@ def calibre(library, monkeypatch):
         return f"""<feed xmlns="http://www.w3.org/2005/Atom">
           <link rel="start" href="/prefix/opds?library_id=Family+Books"/>{paging}
           <entry><title>Home</title><id>urn:uuid:{uuid}</id><author><name>A Writer</name></author>
+            <updated>{events.updated}</updated>
+            <link rel="http://opds-spec.org/thumbnail" href="/prefix/get/thumb/{number}/Family%20Books"/>
             <link rel="http://opds-spec.org/acquisition" type="application/epub+zip"
                   href="/prefix/get/epub/{number}/Family%20Books"/>
           </entry></feed>"""
+
+    @api.get("/prefix/get/thumb/<int:number>/Family Books")
+    def thumbnail(number):
+        events.thumbnails.append(number)
+        return Response(events.cover, mimetype="image/jpeg")
 
     @api.get("/prefix/get/epub/<int:number>/Family Books")
     def download(number):
@@ -117,3 +132,32 @@ def test_replaced_calibre_edition_stops_before_download(calibre):
     assert response.status_code == 502
     assert events.downloads == []
     assert events.files == []
+
+
+def thumbnail_url(web):
+    page = BeautifulSoup(web.get("/bookfusion?source=calibre").data, "html.parser")
+    return page.select_one("[data-thumbnail]")["data-thumbnail"]
+
+
+def test_calibre_thumbnail_is_deferred_and_scoped(calibre, monkeypatch):
+    web, events, _ = calibre
+    url = thumbnail_url(web)
+    assert events.thumbnails == []
+    response = web.get(url)
+    assert response.cache_control.private
+    with Image.open(io.BytesIO(response.data)) as image:
+        assert image.size == (92, 136)
+    events.updated = "2026-02-01"
+    assert thumbnail_url(web) != url
+    monkeypatch.setenv("CALIBRE_LIBRARY", "Other")
+    assert web.get(url).status_code == 404
+    assert events.thumbnails == [7]
+
+
+@pytest.mark.parametrize("failure", ["invalid", "oversize"])
+def test_calibre_thumbnail_falls_back_without_caching(calibre, failure):
+    web, events, _ = calibre
+    events.cover = b"<html>login</html>" if failure == "invalid" else events.cover + bytes(512 * 1024)
+    response = web.get(thumbnail_url(web))
+    assert response.status_code == 204
+    assert response.cache_control.no_store
