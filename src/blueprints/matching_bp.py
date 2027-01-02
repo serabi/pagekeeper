@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, session, url_for
 from markupsafe import Markup
 
+from src.blueprints import calibre
 from src.blueprints.helpers import (
     EbookResult,
     any_grimmory_configured,
@@ -29,8 +30,10 @@ from src.blueprints.helpers import (
     serialize_suggestion,
 )
 from src.services.book_intake_service import BookIntakeService
+from src.services.library_browser import LibraryError
 from src.utils.grimmory_labels import grimmory_label
 from src.utils.logging_utils import sanitize_log_data
+from src.utils.managed_epub import is_calibre_book
 from src.utils.path_utils import sanitize_filename
 
 logger = logging.getLogger(__name__)
@@ -43,6 +46,7 @@ _EBOOK_MATCH_SOURCES = frozenset({"grimmory", "kosync", "filesystem", "abs_ebook
 _AUDIO_MATCH_SOURCES = frozenset({"abs", "abs_audiobook", "grimmory"})
 
 matching_bp = Blueprint("matching", __name__)
+matching_bp.register_error_handler(LibraryError, calibre.pairing_error)
 
 
 def _escape_template_value(value):
@@ -711,6 +715,7 @@ def _match_page_capabilities(container, abs_service):
             any_grimmory_configured()
             or has_abs_ebooks()
             or get_ebook_dir().exists()
+            or calibre.can_browse()
         ),
     }
 
@@ -764,6 +769,7 @@ def _render_match_page(
         selected_ebook_source_id = review_editions["ebook_source_id"] or ""
     attach_title = ""
     link_title = ""
+    relink_bookfusion = False
 
     if attach_to:
         attach_book = database_service.get_book_by_ref(attach_to)
@@ -774,6 +780,8 @@ def _render_match_page(
         link_book = database_service.get_book_by_ref(link_to)
         if link_book:
             link_title = link_book.title or link_to
+            if is_calibre_book(link_book):
+                relink_bookfusion = bool(database_service.get_bookfusion_progress_link(link_book.id))
 
     abs_service, audiobooks, ebooks, storyteller_books = _load_match_resources(container, search, attach_to, link_to)
 
@@ -791,7 +799,16 @@ def _render_match_page(
             candidate_ab["cover_url"] = abs_service.get_cover_proxy_url(candidate_abs_id)
             audiobooks.append(candidate_ab)
 
-    if selected_ebook_filename and not link_to:
+    calibre_error = None
+    calibre_available = not review and not link_to and calibre.can_browse()
+    selected_calibre = selected_ebook_source_id.startswith("calibre:")
+    if calibre_available:
+        try:
+            ebooks.extend(calibre.match_results(str(values.get("search") or "").strip(), selected_ebook_source_id))
+        except LibraryError as exc:
+            calibre_error = str(exc)
+
+    if selected_ebook_filename and not link_to and not selected_calibre:
         exact_results = get_searchable_ebooks(selected_ebook_filename)
         seen = {(eb.name, str(eb.source_id or "")) for eb in ebooks}
         ebooks.extend(eb for eb in exact_results if (eb.name, str(eb.source_id or "")) not in seen)
@@ -821,7 +838,7 @@ def _render_match_page(
             eb
             for eb in ebooks
             if eb.name == selected_ebook_filename
-            and (not selected_ebook_source_id or str(eb.grimmory_id or "") == selected_ebook_source_id)
+            and (not selected_ebook_source_id or str(eb.source_id or "") == selected_ebook_source_id)
         ),
         None,
     )
@@ -856,7 +873,7 @@ def _render_match_page(
         library_ebook_filenames |= {b.original_ebook_filename for b in all_books if b.original_ebook_filename}
 
     expected_kosync_id = _expected_review_kosync_id(review, selected_ebook_filename)
-    if not combine_conflict and selected_abs_id and selected_ebook_filename and not error:
+    if not combine_conflict and selected_abs_id and selected_ebook_filename and not error and not selected_calibre:
         inspection = _get_book_intake_service(container).inspect_audiobook_ebook(
             abs_id=selected_abs_id,
             ebook_filename=selected_ebook_filename,
@@ -878,9 +895,14 @@ def _render_match_page(
         attach_title=_escape_template_value(attach_title),
         link_to=_escape_template_value(link_to),
         link_title=_escape_template_value(link_title),
+        relink_bookfusion=relink_bookfusion,
         preselect_abs_id=_escape_template_value(selected_abs_id),
         selected_ebook_filename=_escape_template_value(selected_ebook_filename),
         selected_ebook_source_id=_escape_template_value(selected_ebook_source_id),
+        calibre_error=calibre_error,
+        calibre_available=calibre_available,
+        calibre_send=calibre_available and bool(container.bookfusion_client().upload_api_key),
+        missing_calibre=selected_calibre and not selected_ebook,
         **capabilities,
         library_abs_ids=library_abs_ids,
         library_ebook_filenames=library_ebook_filenames,
@@ -1184,6 +1206,9 @@ def match():
             return _post_pairing_review(container, manager, database_service, pairing_review)
 
         action = request.form.get("action", "")
+        source = request.form.get("ebook_source_id", "")
+        if source.startswith("calibre:") and action != "audio_only":
+            return calibre.save_match(source, action)
         intake_service = _get_book_intake_service(container)
 
         # --- Audio-only import (no ebook required) ---
@@ -1253,6 +1278,8 @@ def match():
             book = database_service.get_book_by_ref(link_book_id)
             if not book:
                 return "Book not found", 404
+            if is_calibre_book(book):
+                return calibre.attach_from_form(book, abs_id)
             audiobooks = abs_service.get_audiobooks()
             selected_ab = next((ab for ab in audiobooks if ab["id"] == abs_id), None)
             if not selected_ab:

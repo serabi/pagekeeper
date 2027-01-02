@@ -137,7 +137,9 @@
                         title: 'Link this BookFusion edition?',
                         message: choice.textContent + '. Confirm this is the same EPUB. ' + confirmation,
                         confirmLabel: 'Link EPUB',
-                        onConfirm: () => changeLink('link', { id: book.id, query: title })
+                        onConfirm: () => changeLink('link', {
+                            id: book.id, query: title, ebook: panel.dataset.ebook, audio: panel.dataset.audio
+                        })
                     }));
                     results.appendChild(choice);
                 }

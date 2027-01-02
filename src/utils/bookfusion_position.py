@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup, Tag
 
 from src.api.bookfusion_reader import ReaderError
 from src.utils.epub_resolver import get_local_epub
+from src.utils.managed_epub import MISSING_EPUB, managed_digest
 
 
 def verified_epub(parser, book, expected_digest=None):
@@ -26,6 +27,8 @@ def verified_epub(parser, book, expected_digest=None):
     except ValueError:
         raise ReaderError("Multiple EPUBs have this filename. Keep only the paired copy to sync.", 409) from None
     except OSError:
+        if managed_digest(name):
+            raise ReaderError(MISSING_EPUB, 409) from None
         raise ReaderError("Could not read the paired EPUB. Check its location.", 409) from None
     if expected_digest is not None and digest != expected_digest:
         raise ReaderError("The EPUB changed. Check the pairing and alignment, then relink this edition.", 409)

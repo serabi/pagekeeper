@@ -67,14 +67,19 @@ def search():
 @progress_bp.post("/<int:book_id>/link")
 def link(book_id):
     db = get_database_service()
-    book = db.get_book_by_id(book_id)
-    if not BookFusionProgressLink.can_link(book):
-        return jsonify(error="Choose a book with a local EPUB first."), 409
-    _, digest = verified_epub(get_container().ebook_parser(), book)
     reader = get_container().bookfusion_reader()
     with reader.lock:
+        book = db.get_book_by_id(book_id)
+        if not BookFusionProgressLink.can_link(book):
+            return jsonify(error="Choose a book with a local EPUB first."), 409
+        data = request.get_json(silent=True)
+        if isinstance(data, dict) and "ebook" in data and (
+            data["ebook"] != book.ebook_filename or data.get("audio") != (book.abs_id or "")
+        ):
+            return jsonify(error="The pairing changed. Reload the book before linking BookFusion."), 409
+        _, digest = verified_epub(get_container().ebook_parser(), book)
         results = _search()
-        user_id = request.get_json().get("id")
+        user_id = data.get("id")
         selected = next((item for item in results if item["id"] == user_id), None)
         if not selected:
             return jsonify(error="Search again and select a BookFusion edition."), 400

@@ -22,6 +22,7 @@ from src.blueprints.helpers import (
 )
 from src.db.models import BookFusionProgressLink
 from src.services.book_metadata_service import build_book_metadata, build_service_info
+from src.services.calibre_library import current_calibre_number
 from src.services.reading_service import ReadingService
 from src.services.reading_stats_service import ReadingStatsService
 from src.utils.cover_resolver import resolve_book_covers
@@ -108,7 +109,7 @@ def _compute_reading_display_names(book, *, grimmory_by_filename=None, abs_metad
         display_author = book.author
 
     if not display_author:
-        display_author = book.ebook_filename or ""
+        display_author = getattr(book, "calibre_filename", None) or book.ebook_filename or ""
 
     source_title = display_title
     source_author = display_author
@@ -508,6 +509,8 @@ def reading_detail(book_ref):
     return render_template(
         "reading_detail.html",
         book=book_data,
+        calibre_number=current_calibre_number(getattr(book, "calibre_source_id", None)),
+        calibre_filename=getattr(book, "calibre_filename", None),
         journals=journals,
         bf_highlights=bf_highlights,
         has_bookfusion_link=has_bookfusion_link,

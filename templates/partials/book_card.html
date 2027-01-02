@@ -54,7 +54,7 @@ else 0 %}
             </div>
         </div>
 
-        <div class="book-author">{{ mapping.abs_author or mapping.ebook_filename or '—' }}</div>
+        <div class="book-author">{{ mapping.abs_author or mapping.calibre_filename or mapping.ebook_filename or '—' }}</div>
 
         <p data-job-action-status role="status"></p>
         {% if mapping.status == 'processing' %}
@@ -231,7 +231,7 @@ else 0 %}
                             {% endif %}
 
                             {# Grimmory - hide for audio-only #}
-                            {% if bt != 'audio-only' and integrations.grimmory %}
+                            {% if bt != 'audio-only' and integrations.grimmory and not mapping.calibre_filename %}
                             {% if mapping.grimmory_state or mapping.grimmory_id %}
                             <a href="{{ mapping.grimmory_url|default('#') }}" target="_blank" rel="noopener noreferrer"
                                 class="service-item" title="Open in {{ mapping.grimmory_label }}">

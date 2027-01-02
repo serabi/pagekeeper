@@ -116,7 +116,7 @@
     });
 
     library.addEventListener('click', event => {
-        const link = event.target.closest('#bf-list a');
+        const link = event.target.closest('#bf-list a:not(.bf-pair)');
         if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         browse(new URL(link.href));

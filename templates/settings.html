@@ -541,7 +541,7 @@
                 <div class="tab-panel" id="panel-calibre" role="tabpanel" aria-labelledby="tab-calibre" aria-hidden="true" hidden>
                     <div class="panel-header">
                         <h2>Calibre Desktop</h2>
-                        <p>Browse a Content server library and choose EPUBs to send to BookFusion.</p>
+                        <p>Track an EPUB, pair it with an audiobook, or send it to BookFusion.</p>
                     </div>
                     {% set calibre_enabled = get_bool('CALIBRE_ENABLED') %}
                     <div class="sub-section">
@@ -571,6 +571,7 @@
                             </div>
                             <div class="form-group full-width">
                                 <button type="button" class="btn btn-sm" onclick="testConnection('calibre', this)">Test connection</button>
+                                {% if calibre_enabled %}<a href="/bookfusion?source=calibre" class="help-text">Browse Calibre EPUBs</a>{% endif %}
                             </div>
                         </div>
                     </div>
