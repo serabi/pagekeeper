@@ -12,6 +12,7 @@ from src.db.models import State
 from src.services.alignment_service import AlignmentService, normalize_for_cross_format_comparison
 from src.services.background_job_service import BackgroundJobService
 from src.services.cache_cleanup_service import CacheCleanupService
+from src.services.hardcover_service import PROGRESS_COMPLETE_THRESHOLD
 from src.services.library_service import LibraryService
 from src.services.migration_service import MigrationService
 from src.services.progress_reset_service import ProgressResetService
@@ -166,6 +167,7 @@ class SyncManager:
         self.background_job_service.prune_hardcover_sync_logs()
 
     def _setup_sync_clients(self, clients: dict[str, SyncClient]):
+        self._hardcover_sync_client = clients.get("Hardcover")
         self.sync_clients = {}
         for name, client in clients.items():
             if client.is_configured():
@@ -231,8 +233,14 @@ class SyncManager:
                 client_name = futures[future]
                 try:
                     state = future.result()
-                    if state is not None:
-                        config[client_name] = state
+                    if state is None:
+                        continue
+                    # A reader that missed the reset may still report the previous read as finished.
+                    if getattr(book, "current_read_start_id", None) and (state.current.get("pct") or 0) >= PROGRESS_COMPLETE_THRESHOLD:
+                        prior = prev_states_by_client.get(client_name.lower())
+                        if not prior or (prior.percentage or 0) <= 0:
+                            continue
+                    config[client_name] = state
                 except Exception as e:
                     logger.warning(f"'{client_name}' state fetch failed: {sanitize_exception(e)}")
 
@@ -450,17 +458,24 @@ class SyncManager:
         audio_updates = {}
         if self.bookfusion_progress:
             with self._pending_clears_lock:
-                pending = set(self._pending_clears)
+                clearing = set(self._pending_clears)
             try:
-                audio_updates = self.bookfusion_progress.sync_linked(target_book_id, pending, self.container)
+                audio_updates = self.bookfusion_progress.sync_linked(target_book_id, clearing, self.container)
             except Exception as e:
                 logger.warning("BookFusion sync unavailable: %s", sanitize_exception(e))
+
+        # Settings can enable or disable the destination without restarting PageKeeper.
+        hardcover = self._hardcover_sync_client
+        pending = []
+        if hardcover and hardcover.is_configured():
+            self.sync_clients["Hardcover"] = hardcover
+            pending = [target_book_id] if target_book_id else self.database_service.pending_hardcover_book_ids()
+        else:
+            self.sync_clients.pop("Hardcover", None)
 
         active_books, bulk_states_per_client = self._prepare_sync_books(target_book_id)
         if audio_updates:
             _merge_audio_handoffs(bulk_states_per_client.setdefault("ABS", {}), audio_updates)
-        if not active_books:
-            return
 
         # Main sync loop - process each active book
         for book in active_books:
@@ -478,6 +493,16 @@ class SyncManager:
             except Exception as e:
                 logger.error(f"Sync error for '{abs_id}': {sanitize_exception(e)}")
                 logger.debug(traceback.format_exc())
+
+        # Retry only outstanding deliveries, after newer reader progress has had a chance to supersede them.
+        for book_id in pending:
+            with self._pending_clears_lock:
+                if book_id in self._pending_clears:
+                    continue
+            try:
+                hardcover.retry_pending(book_id)
+            except Exception as exc:
+                logger.warning("Hardcover retry failed for book %s: %s", book_id, sanitize_exception(exc))
 
         logger.debug("End of sync cycle for active books")
 
@@ -777,7 +802,7 @@ class SyncManager:
         self.database_service.save_state(leader_state_model)
 
         for client_name, result in results.items():
-            if result.success:
+            if result.success and getattr(result, "state_saved", False) is not True:
                 state_data = result.updated_state if result.updated_state else {"pct": result.location}
                 logger.info(f"'{abs_id}' '{title_snip}' Updated state data for '{client_name}': {state_data}")
                 try:

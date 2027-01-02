@@ -18,6 +18,7 @@ from src.blueprints.helpers import (
     get_enabled_grimmory_server_ids,
 )
 from src.db.models import BookFusionProgressLink
+from src.services.reading_service import ReadingService
 from src.utils.cover_resolver import resolve_book_covers
 from src.utils.grimmory_labels import grimmory_label
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url
@@ -244,7 +245,6 @@ def index():
                 mapping["retry_count"] = 0
 
         latest_update_time = 0
-        max_progress = 0
 
         for client_name, state in state_by_client.items():
             if state.last_updated and state.last_updated > latest_update_time:
@@ -256,14 +256,10 @@ def index():
                 "last_updated": state.last_updated,
             }
 
-            if state.percentage:
-                progress_pct = round(state.percentage * 100, 1)
-                max_progress = max(max_progress, progress_pct)
-
         # Hardcover details
         hardcover_details = hardcover_by_book.get(book.id)
-        if hardcover_details:
-            # HC out-of-sync indicator: cached HC status ≠ local status means push pending/failed
+        if hardcover_details and hardcover_details.matched_by != "cover_picker":
+            # A remote status intentionally preserved during adoption can differ from the local one.
             hc_to_local = {1: "not_started", 2: "active", 3: "completed", 4: "paused", 5: "dnf"}
             hc_local_equiv = hc_to_local.get(hardcover_details.hardcover_status_id)
             hc_mismatch = (
@@ -281,6 +277,7 @@ def index():
                     "asin": hardcover_details.asin,
                     "matched_by": hardcover_details.matched_by,
                     "hardcover_linked": True,
+                    "hardcover_pending": hardcover_details.has_pending_sync,
                     "hardcover_title": display_title,
                     "hardcover_cover_url": hardcover_details.hardcover_cover_url,
                     "hardcover_status_mismatch": hc_mismatch,
@@ -346,7 +343,7 @@ def index():
         mapping["bookfusion_linked"] = is_bf_linked or mapping["bookfusion_progress_linked"]
         mapping["bookfusion_highlight_count"] = bf_highlight_counts.get(book.id, 0)
 
-        mapping["unified_progress"] = min(max_progress, 100.0)
+        mapping["unified_progress"] = ReadingService.max_progress(state_by_client.values(), as_percent=True)
         mapping["latest_activity_at"] = latest_update_time or None
 
         if latest_update_time > 0:

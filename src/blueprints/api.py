@@ -17,6 +17,7 @@ from src.blueprints.helpers import (
     serialize_suggestion,
 )
 from src.db.models import Book
+from src.services.reading_service import ReadingService
 from src.utils.grimmory_labels import grimmory_label
 from src.utils.http import json_error
 from src.utils.managed_epub import REVIEW_EPUB, is_calibre_book
@@ -198,9 +199,7 @@ def api_status():
                 mapping["grimmory_pct"] = pct_val
                 mapping["grimmory_xpath"] = getattr(state, "xpath", None)
 
-        # Compute unified_progress — max percentage across all clients
-        all_pcts = [s["percentage"] for s in mapping["states"].values()]
-        mapping["unified_progress"] = min(max(all_pcts), 100.0) if all_pcts else 0
+        mapping["unified_progress"] = ReadingService.max_progress(state_by_client.values(), as_percent=True)
 
         mappings.append(mapping)
 

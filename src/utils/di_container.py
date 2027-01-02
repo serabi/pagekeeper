@@ -174,14 +174,7 @@ class Container(containers.DeclarativeContainer):
 
     reading_date_service = providers.Singleton(ReadingDateService, database_service, hardcover_client, abs_client)
 
-    hardcover_sync_client = providers.Singleton(
-        HardcoverSyncClient,
-        hardcover_client,
-        ebook_parser,
-        abs_client,
-        database_service,
-        hardcover_service=hardcover_service,
-    )
+    hardcover_sync_client = providers.Singleton(HardcoverSyncClient, hardcover_service)
 
     # Suggestion Service
     suggestion_service = providers.Singleton(

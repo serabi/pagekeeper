@@ -448,6 +448,14 @@
     "kind": "api"
   },
   {
+    "rule": "/api/reading/book/<book_ref>/reread",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "reading.start_reread",
+    "kind": "api"
+  },
+  {
     "rule": "/api/reading/book/<book_ref>/status",
     "methods": [
       "POST"
@@ -908,6 +916,7 @@
   {
     "rule": "/link-hardcover/<abs_id>",
     "methods": [
+      "DELETE",
       "POST"
     ],
     "endpoint": "hardcover.link_hardcover",

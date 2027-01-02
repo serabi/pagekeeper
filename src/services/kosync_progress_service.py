@@ -171,7 +171,7 @@ class KosyncProgressService:
         return {"message": "Document not found on server"}, 502
 
     def resolve_best_progress(self, doc_id, book):
-        states = self.db.get_states_for_book(book.id)
+        states = [s for s in self.db.get_states_for_book(book.id) if s.client_name != "hardcover"]
         sibling_docs = self.db.get_kosync_documents_for_book_by_book_id(book.id)
         now_ts = time.time()
         docs_with_progress = [

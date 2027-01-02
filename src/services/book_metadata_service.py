@@ -52,7 +52,10 @@ def build_book_metadata(book, container, database_service, abs_service, grimmory
 
     # Hardcover details (ISBN, ASIN, pages, slug)
     hardcover = database_service.get_hardcover_details(book.id)
+    if hardcover and hardcover.matched_by == "cover_picker":
+        hardcover = None
     if hardcover:
+        metadata["hardcover_pending"] = hardcover.has_pending_sync
         metadata["isbn"] = hardcover.isbn
         metadata["asin"] = hardcover.asin
         if hardcover.hardcover_pages and hardcover.hardcover_pages > 0:
@@ -69,7 +72,7 @@ def build_book_metadata(book, container, database_service, abs_service, grimmory
     # Hardcover metadata enrichment (description, tags, subtitle, release_year)
     # Only use description/tags from user-verified matches to avoid wrong-book data
     if hardcover and hardcover.hardcover_book_id:
-        hc_verified = hardcover.matched_by in ("manual", "cover_picker")
+        hc_verified = hardcover.matched_by == "manual"
         try:
             hc_client = container.hardcover_client()
             if hc_client and hc_client.is_configured():

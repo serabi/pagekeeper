@@ -4,7 +4,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.db.models import HardcoverDetails
 from src.services.reading_date_service import ReadingDateService, push_grimmory_read_status
+from src.sync_clients.sync_client_interface import SyncResult
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -37,6 +39,7 @@ def _make_book(**overrides):
     book.abs_id = overrides.get("abs_id", "abs-123")
     book.title = overrides.get("title", "Test Book")
     book.status = overrides.get("status", "active")
+    book.current_read_start_id = None
     book.started_at = overrides.get("started_at", None)
     book.finished_at = overrides.get("finished_at", None)
     book.ebook_filename = overrides.get("ebook_filename", None)
@@ -135,9 +138,7 @@ class TestPushDatesToHardcover:
 
     def test_book_not_found(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = None
         ok, msg = service.push_dates_to_hardcover(1)
         assert ok is False
@@ -145,9 +146,7 @@ class TestPushDatesToHardcover:
 
     def test_no_local_dates(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = _make_book()
         ok, msg = service.push_dates_to_hardcover(1)
         assert ok is False
@@ -155,9 +154,7 @@ class TestPushDatesToHardcover:
 
     def test_creates_read_when_no_reads_exist(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         book = _make_book(started_at="2025-01-01")
         mock_db.get_book_by_id.return_value = book
         mock_hc_client.find_user_book.return_value = {
@@ -176,9 +173,7 @@ class TestPushDatesToHardcover:
 
     def test_create_read_failure(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = _make_book(started_at="2025-01-01")
         mock_hc_client.find_user_book.return_value = {
             "id": 10,
@@ -193,9 +188,7 @@ class TestPushDatesToHardcover:
     def test_updates_existing_read_missing_dates(self, service, mock_db, mock_hc_client):
         """Default mode: only fills in missing HC dates."""
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = _make_book(started_at="2025-01-01", finished_at="2025-02-01")
         mock_hc_client.find_user_book.return_value = {
             "id": 10,
@@ -213,9 +206,7 @@ class TestPushDatesToHardcover:
 
     def test_skips_when_dates_already_match(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = _make_book(started_at="2025-01-01")
         mock_hc_client.find_user_book.return_value = {
             "id": 10,
@@ -227,10 +218,8 @@ class TestPushDatesToHardcover:
 
     def test_force_overwrites_existing_dates(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
-        mock_db.get_book_by_id.return_value = _make_book(started_at="2025-03-01", finished_at="2025-04-01")
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
+        mock_db.get_book_by_id.return_value = _make_book(status="completed", started_at="2025-03-01", finished_at="2025-04-01")
         mock_hc_client.find_user_book.return_value = {
             "id": 10,
             "user_book_reads": [{"id": 7, "started_at": "2025-01-01", "finished_at": "2025-02-01"}],
@@ -247,9 +236,7 @@ class TestPushDatesToHardcover:
 
     def test_hardcover_rejects_update(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = _make_book(started_at="2025-01-01")
         mock_hc_client.find_user_book.return_value = {
             "id": 10,
@@ -269,9 +256,7 @@ class TestPushDatesToHardcover:
 
     def test_user_book_not_found(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = _make_book(started_at="2025-01-01")
         mock_hc_client.find_user_book.return_value = None
         ok, msg = service.push_dates_to_hardcover(1)
@@ -295,9 +280,7 @@ class TestPullDatesFromHardcover:
 
     def test_no_hc_reads(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = _make_book()
         mock_hc_client.find_user_book.return_value = {"user_book_reads": []}
         ok, msg, dates = service.pull_dates_from_hardcover(1)
@@ -307,9 +290,7 @@ class TestPullDatesFromHardcover:
     def test_truncates_iso_timestamps_to_date(self, service, mock_db, mock_hc_client):
         """HC may return full ISO timestamps; service should truncate to YYYY-MM-DD."""
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         book = _make_book()
         mock_db.get_book_by_id.return_value = book
         mock_hc_client.find_user_book.return_value = {
@@ -327,9 +308,7 @@ class TestPullDatesFromHardcover:
 
     def test_no_dates_on_hardcover(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = _make_book()
         mock_hc_client.find_user_book.return_value = {
             "user_book_reads": [{"started_at": None, "finished_at": None}],
@@ -340,9 +319,7 @@ class TestPullDatesFromHardcover:
 
     def test_local_dates_already_match(self, service, mock_db, mock_hc_client):
         mock_hc_client.is_configured.return_value = True
-        hc_details = MagicMock()
-        hc_details.hardcover_book_id = "42"
-        mock_db.get_hardcover_details.return_value = hc_details
+        mock_db.get_hardcover_details.return_value = HardcoverDetails(hardcover_book_id="42")
         mock_db.get_book_by_id.return_value = _make_book(started_at="2025-01-01")
         mock_hc_client.find_user_book.return_value = {
             "user_book_reads": [{"started_at": "2025-01-01", "finished_at": None}],
@@ -436,9 +413,12 @@ class TestPushCompletionToClients:
 
         client_b = MagicMock()
         client_b.is_configured.return_value = True
-        client_b.update_progress.return_value = None
+        client_b.update_progress.return_value = SyncResult(1.0, True)
+        rejected = MagicMock()
+        rejected.is_configured.return_value = True
+        rejected.update_progress.return_value = SyncResult(success=False)
 
-        container.sync_clients.return_value = {"storyteller": client_a, "bookfusion": client_b}
+        container.sync_clients.return_value = {"storyteller": client_a, "bookfusion": client_b, "grimmory": rejected}
 
         service._push_completion_to_clients(book, container)
 
@@ -446,6 +426,7 @@ class TestPushCompletionToClients:
         client_b.update_progress.assert_called_once()
         # State saved only for the successful client
         assert mock_db.save_state.call_count == 1
+        assert mock_db.save_state.call_args.args[0].client_name == "bookfusion"
 
 
 # ===========================================================================

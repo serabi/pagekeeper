@@ -45,6 +45,7 @@ class SyncResult:
     location: float | None = None
     success: bool = False
     updated_state: dict = field(default_factory=dict)
+    state_saved: bool = False
 
 
 class SyncClient:

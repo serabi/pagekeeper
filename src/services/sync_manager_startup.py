@@ -50,10 +50,3 @@ class SyncManagerStartup:
                 self.migration_service.migrate_legacy_data()
             except Exception as exc:
                 logger.warning("Legacy migration failed (non-fatal): %s", sanitize_exception(exc))
-
-        hc_client = self.sync_clients.get("Hardcover") if self.sync_clients else None
-        if hc_client and getattr(hc_client, "hardcover_service", None):
-            try:
-                hc_client.hardcover_service.backfill_hardcover_states()
-            except Exception as exc:
-                logger.warning("Hardcover state backfill failed (non-fatal): %s", sanitize_exception(exc))

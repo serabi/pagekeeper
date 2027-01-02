@@ -83,6 +83,20 @@ def test_repeat_audio_progress_keeps_live_dates_and_reaches_full_duration(hardco
     }
 
 
+def test_lost_completion_response_is_confirmed_by_the_matching_finished_read(hardcover):
+    read = {
+        "id": 31, "started_at": "2026-12-10", "finished_at": "2026-12-30",
+        "edition_id": 9, "progress_pages": 320,
+    }
+    hardcover.post_json_with_retries.return_value = response({"user_book_reads": [read]})
+    result = hardcover.update_progress(
+        10, 320, edition_id="9", current_percentage=1, is_finished=True,
+        started_at="2026-12-10", finished_at="2026-12-30", expected_read_id=31,
+    )
+    assert result == {"success": True, "read_id": 31}
+    assert hardcover.post_json_with_retries.call_count == 1
+
+
 def test_edition_lookup_distinguishes_outage_from_no_editions(hardcover):
     hardcover.post_json_with_retries.side_effect = [
         response(None), response({"books_by_pk": {
@@ -91,3 +105,11 @@ def test_edition_lookup_distinguishes_outage_from_no_editions(hardcover):
     ]
     assert hardcover.get_all_editions(20) is None
     assert hardcover.get_all_editions(20) == {}
+
+
+def test_cannot_advance_a_different_open_read(hardcover):
+    read = {"id": 34, "started_at": "2026-12-10", "finished_at": None}
+    hardcover.post_json_with_retries.return_value = response({"user_book_reads": [read]})
+    result = hardcover.update_progress(10, 70, current_percentage=0.35, expected_read_id=33)
+    assert result["protected"]
+    assert hardcover.post_json_with_retries.call_count == 1

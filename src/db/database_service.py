@@ -437,8 +437,8 @@ class DatabaseService:
         except Exception as exc:
             logger.warning("Failed to ensure KoSync document for book %s: %s", book.id, exc)
 
-    def save_hardcover_details(self, details):
-        result = self._hardcover.save_hardcover_details(details)
+    def save_hardcover_details(self, details, *, replace=False):
+        result = self._hardcover.save_hardcover_details(details, replace=replace)
         # Auto-link: if a TBR item has this hardcover_book_id, set its book_id
         if details.hardcover_book_id and details.book_id:
             try:
