@@ -4,8 +4,6 @@
 
 <img src="static/icon-180.png" alt="PageKeeper" width="128">
 
-**Track your reading history across every app and every book format!**
-
 [![License](https://img.shields.io/github/license/serabi/pagekeeper?cacheSeconds=3600)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/serabi/pagekeeper)](https://github.com/serabi/pagekeeper/releases)
 [![Snyk Security](https://snyk.io/test/github/serabi/pagekeeper/badge.svg)](https://snyk.io/test/github/serabi/pagekeeper)
@@ -15,23 +13,48 @@
 
 ---
 
-## What is PageKeeper?
+PageKeeper is a self-hosted reading journal for ebooks and audiobooks. Keep track of what you're reading, when you finished it and the notes you made along the way.
 
-PageKeeper tracks your reading across ebooks and audiobooks. See what you're reading, when you started and finished each book, and the notes you made along the way. You host it on your own server.
+If you listen on your commute and read at home, pair your audiobook with its EPUB. PageKeeper matches the narration to the text so you can pick up at the same passage on your e-reader.
 
-When you pair an audiobook with an ebook, PageKeeper maps the narration to the text. Pause an audiobook on your commute and pick up at the same passage on your e-reader.
+The Dashboard shows your five most recent books in progress above the library. **Reading Activity** shows books in progress from your connected apps. Review a suggested match, find the other format yourself or track just the one you have.
 
-Right now, PageKeeper is managed by one person. Contributions are welcome - you can read more about how to contribute [here](CONTRIBUTING.md).
+## Getting started
 
-### Origin story
+You'll need Docker with Compose v2 or newer. You can [try PageKeeper with a single EPUB](QUICKSTART.md) before connecting any services.
 
-This project started as a fork of [abs-kosync-bridge](https://github.com/cporcellijr/abs-kosync-bridge), a neat project that syncs Audiobookshelf positions across ebooks. Major kudos to [cporcellijr](https://github.com/cporcellijr) for the original idea and implementation.
+**Keep port 4477 on a trusted network.** The dashboard has no sign-in. Anyone with direct access on your LAN can change settings.
 
-The goal of PageKeeper is to be a full fledged reading tracking and journaling system that includes a BookFusion integration. While PageKeeper has greatly diverged from the original project, it would not have existed without abs-kosync-bridge. If you're only looking to sync your audio and ebooks across platforms, and don't care about tracking your reading, you might find abs-kosync-bridge to be a better fit for you!
+Create a folder called `pagekeeper` on the computer that will host it. Inside that folder, create an empty `data` directory and save the following as `docker-compose.yml`. Change the timezone to yours.
 
----
+```yaml
+services:
+  pagekeeper:
+    image: ghcr.io/serabi/pagekeeper:latest
+    restart: unless-stopped
+    environment:
+      - TZ=America/New_York
+    volumes:
+      - ./data:/data
+    ports:
+      - "4477:4477"
+```
 
-### Supported platforms
+On Linux, if the new empty folder belongs to a user other than UID 1000, run `sudo chown 1000 ./data` so PageKeeper can write to it.
+
+Run these commands from the `pagekeeper` directory.
+
+```bash
+docker compose up -d
+docker compose ps
+curl -fsS http://localhost:4477/readyz
+```
+
+The first start can take a minute. Once the container is healthy, the last command should return `{"ready":true,"reason":"ok"}`. Open [the dashboard](http://localhost:4477) on the host. From another device on the same LAN, use the host's address instead, for example `http://192.168.1.20:4477`.
+
+An empty library is normal. Open **Settings** to connect a service, or [mount a folder of EPUBs](QUICKSTART.md#add-a-local-epub). Then choose **Add Book**. The [example Compose file](docker-compose.example.yml) includes optional settings. The [installation guide](FULL-INSTALLATION-GUIDE.md) covers each integration and troubleshooting.
+
+## Supported platforms
 
 | Platform | What it does |
 |---|---|
@@ -43,7 +66,7 @@ The goal of PageKeeper is to be a full fledged reading tracking and journaling s
 | [Hardcover](https://hardcover.app/) | Reading progress, status, ratings and dates |
 | [BookFusion](https://bookfusion.com/) | [Send EPUBs, import highlights and track progress](BOOKFUSION.md), including experimental two-way Audiobookshelf sync |
 
-You can use as few or as many of the above services as you want. None are required to use the app. If there's another platform you'd liek to see integrated, please open an issue or PR. 
+Use the services you already have. If you'd like to see another one supported, please open an issue or a pull request.
 
 ### Tracking with Hardcover
 
@@ -81,30 +104,7 @@ When a position change is detected, PageKeeper converts it to every other format
 
 ---
 
-## Installation
-
-### Quick Start
-
-1. Create a directory for PageKeeper and download the example compose file:
-
-```bash
-mkdir pagekeeper && cd pagekeeper
-mkdir data
-curl -O https://raw.githubusercontent.com/serabi/pagekeeper/main/docker-compose.example.yml
-cp docker-compose.example.yml docker-compose.yml
-```
-
-2. Edit `docker-compose.yml` to set your timezone and configure any volumes you need (see comments in the file).
-
-3. Start PageKeeper:
-
-```bash
-docker compose up -d
-```
-
-4. Open the dashboard at `http://localhost:4477` and configure your integrations in **Settings**.
-
-### Choose a theme
+## Choose a theme
 
 Open **Settings → General → Theme** to switch between nine themes. PageKeeper starts with Catppuccin Macchiato. You can also choose Mocha, Frappé, Latte, VICI Retro, or the light and dark versions of Lilac Dusk and Raspberry Sunrise.
 
@@ -112,7 +112,7 @@ Your choice applies immediately and stays in this browser. You can use a differe
 
 ![General settings with Macchiato selected in the Theme menu](static/settings-macchiato.png)
 
-### Local Whisper on CPU
+## Local Whisper on CPU
 
 On Linux with cgroup v2, the `tiny` model with CPU int8 can transcribe up to four five-minute chunks at once. PageKeeper shares four decoder threads across the workers and saves each finished chunk separately. It uses fewer workers for short audio parts and when CPU or memory is limited.
 
@@ -124,7 +124,7 @@ After a successful local Whisper alignment, PageKeeper keeps a compressed transc
 
 **Re-align Book** downloads the audio again to check its contents. Unchanged parts can skip transcription when the Whisper model and timing settings still match. Select **Delete the saved transcript** to remove that copy. PageKeeper checks for Storyteller or embedded timing data before transcribing again. Deleting a book mapping also removes its saved transcript.
 
-### Dashboard access through a reverse proxy
+## Dashboard access through a reverse proxy
 
 Dashboard administrator access covers settings changes, connection tests, logs, Library Browser, Calibre pairing and BookFusion actions such as uploads, highlight sync and progress linking. A direct local or private network connection has this access.
 
@@ -132,68 +132,11 @@ If your reverse proxy authenticates dashboard administrators, set `PAGEKEEPER_TR
 
 ### Securing API secrets at rest
 
-PageKeeper encrypts API keys, tokens, and passwords (e.g. `HARDCOVER_TOKEN`,
-`BOOKFUSION_API_KEY`, `KOSYNC_KEY`) before storing them in the SQLite database.
-Encryption uses Fernet with a key derived from a master secret that is **never
-written to the database**.
+PageKeeper automatically encrypts saved API keys, tokens and passwords. By default, the encryption key comes from your Flask secret. We recommend [setting a separate encryption key](FULL-INSTALLATION-GUIDE.md#securing-api-secrets-at-rest) and backing it up securely. If you lose the key, you'll need to re-enter your credentials in **Settings**.
 
-The master secret is discovered in this order:
+## Updating
 
-1. `PAGEKEEPER_SETTINGS_ENCRYPTION_KEY` — the recommended, dedicated secret.
-2. The persistent Flask secret (`FLASK_SECRET_KEY`, or the auto-generated
-   `/data/.flask_secret_key` file) as a fallback.
-
-To set a dedicated key, generate a strong value and pass it as an environment
-variable:
-
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-```yaml
-environment:
-  - PAGEKEEPER_SETTINGS_ENCRYPTION_KEY=your-generated-secret
-```
-
-Existing plaintext secrets are migrated to encrypted form automatically on the
-next startup — no manual steps are needed, and the migration is idempotent.
-Before that one-way migration encrypts the first secret, PageKeeper writes a
-timestamped backup of the database next to it
-(`database.db.pre-settings-encryption-YYYYMMDD-HHMMSS-*`). Backups are created
-with owner-only (`0600`) permissions, and older matching backups are tightened
-to `0600` on the next settings migration check. If the backup cannot be
-written the migration is skipped and your plaintext secrets are left untouched,
-so an upgrade never encrypts without leaving a recovery point. The backup is
-only created when there is at least one plaintext secret to migrate.
-
-Database upgrades fail closed when migration history or required schema is
-missing. Pre-Alembic databases are upgraded automatically only when all four
-original baseline tables (`books`, `hardcover_details`, `states`, and `jobs`)
-and their baseline columns are present. Partial or manually altered legacy
-schemas must be restored from backup or repaired before PageKeeper will start;
-they are never stamped as current automatically.
-
-Setting a dedicated `PAGEKEEPER_SETTINGS_ENCRYPTION_KEY` is **strongly
-recommended**: it keeps your encryption key independent of the Flask session
-secret, so rotating or regenerating the session secret never strands your stored
-secrets. The active key source is logged at startup (the source class only,
-never the key value) to help diagnose wrong-key errors.
-
-**Key loss still means re-entering secrets.** If you lose the master secret,
-encrypted secret *values* cannot be decrypted and must be re-entered in
-**Settings**. The pre-encryption backup gives you an upgrade recovery path (the
-pre-migration plaintext), but it is not a substitute for backing the key up
-alongside your `data/` directory. PageKeeper preserves undecryptable secret rows
-rather than overwriting them, and logs which secrets could not be decrypted (by
-name only) so the condition is visible.
-
-**Key rotation:** to rotate the master secret, move the old value to
-`PAGEKEEPER_SETTINGS_ENCRYPTION_KEY_PREVIOUS` and set the new value in
-`PAGEKEEPER_SETTINGS_ENCRYPTION_KEY`. PageKeeper keeps decrypting with the
-previous key while re-encrypting writes under the new key. Remove the previous
-key once all secrets have been re-saved.
-
-### Updating
+Run these commands from your existing PageKeeper directory. Keep your Compose file and back up the entire `data` directory and any separate encryption key before upgrading.
 
 ```bash
 docker compose pull
@@ -205,7 +148,7 @@ docker compose up -d
 By default, `docker-compose.example.yml` uses the `latest` tag. To pin to a specific release:
 
 ```yaml
-image: ghcr.io/serabi/pagekeeper:0.1.17
+image: ghcr.io/serabi/pagekeeper:0.1.18
 ```
 
 Available tags are listed on the [packages page](https://github.com/serabi/pagekeeper/pkgs/container/pagekeeper).
@@ -216,9 +159,9 @@ Available tags are listed on the [packages page](https://github.com/serabi/pagek
 
 The core app — sync, dashboard, reading tracker, database — runs on ARM64 (including Raspberry Pi 4/5) with no changes. Expect **~80–150 MB RAM** for normal use.
 
-The one caveat is **audio↔text alignment via local transcription**. PageKeeper bundles `faster-whisper` for speech-to-text, which depends on `ctranslate2` — a library that can be difficult to build on ARM. If you run into build failures on ARM, use **Storyteller native alignment** instead: if your audiobooks are in [Storyteller](https://storyteller-platform.gitlab.io/storyteller/), PageKeeper can read its pre-computed word-level timelines directly. No local transcription needed.
+The published Docker image includes an ARM64 build with `faster-whisper`. If [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) has already aligned your book, PageKeeper can use those timings and skip transcription.
 
-If you do manage to get `faster-whisper` running on ARM, note that local Whisper transcription is memory-intensive: the `base` model needs **~1 GB RAM**, while `large-v3` can require **4–8 GB**.
+Local Whisper transcription uses more memory than tracking alone. The `base` model needs **~1 GB RAM**, while `large-v3` can require **4–8 GB**.
 
 ---
 
@@ -228,6 +171,14 @@ This app is built with Python 3.13 and Flask, using SQLAlchemy with SQLite for p
 
 This app does rely heavily on AI coding tools. The tools are directed by a human and I do read the code generated, but I do want to be up front that I am not writing most of the code directly. I run Snyk security to help catch security issues, and CodeRabbit.io's free plan on every PR to help catch bugs in the code. I have made every effort to make this app secure and stable, but there may be issues. Please report any issues that you find! 
 
+
+## Origin story
+
+This project started as a fork of [abs-kosync-bridge](https://github.com/cporcellijr/abs-kosync-bridge), a neat project that syncs Audiobookshelf positions across ebooks. Major kudos to [cporcellijr](https://github.com/cporcellijr) for the original idea and implementation.
+
+I wanted a reading journal that could follow me between formats and bring in my BookFusion highlights. If you only need to sync audiobook and ebook positions, the original project may be a better fit.
+
+I maintain PageKeeper on my own. [Contributions are welcome](CONTRIBUTING.md).
 
 ## License
 
