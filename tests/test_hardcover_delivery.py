@@ -1,5 +1,6 @@
 """Local bookshelf, an isolated database and a simulated external Hardcover account."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -97,6 +98,43 @@ def test_completion_failure_is_local_until_retry_after_restart(shelf, tmp_path):
         assert api.update_progress.call_args.kwargs["finished_at"] == restarted.get_book_by_id(book.id).finished_at
     finally:
         restarted.db_manager.close()
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+def test_read_again_waits_for_the_previous_finish_to_reach_every_reader(shelf, automatic):
+    from src.sync_clients.kosync_sync_client import KoSyncSyncClient
+
+    db, book, api, container = shelf
+    book.kosync_doc_id = "book-hash"
+    db.save_book(book)
+    db.save_state(State(book_id=book.id, client_name="manual", percentage=1, last_updated=1))
+    api.get_latest_read.return_value = {"id": 31, "finished_at": "2025-01-10"}
+    api.create_read_with_dates.return_value = 32
+    reader = Mock()
+    clients = {"KoSync": KoSyncSyncClient(reader, None), **container.sync_clients()}
+    container.sync_clients = lambda: clients
+    manager = SyncManager(database_service=db, sync_clients=clients)
+    reread = manager.progress_reset_service.start_reread
+    attempts = []
+
+    def finish_on_reader(document_id, percentage, xpath):
+        if percentage == 1:
+            attempts.append(pool.submit(reread, book.id).result(timeout=5))
+        return True
+
+    reader.update_progress.side_effect = finish_on_reader
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        if automatic:
+            assert container.reading_date_service().auto_complete_finished_books(container)["completed"] == 1
+        else:
+            assert ReadingService(db).update_status(book.id, "completed", container)["success"]
+
+    assert len(attempts) == 1 and not attempts[0]["success"]
+    assert db.get_hardcover_details(book.id).hardcover_user_book_read_id == 31
+    assert reread(book.id)["success"]
+    assert db.get_hardcover_details(book.id).hardcover_user_book_read_id == 32
+    assert db.get_state(book.id, "kosync").percentage == 0
+    assert db.get_state(book.id, "hardcover") is None
 
 
 def test_status_api_completes_the_read_with_its_dates(shelf, web):

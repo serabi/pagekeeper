@@ -39,9 +39,16 @@ _LINK_LOCKS = tuple(threading.RLock() for _ in range(64))
 
 
 @contextmanager
-def hardcover_lock(book_id):
-    with _LINK_LOCKS[book_id % len(_LINK_LOCKS)], hardcover_credentials():
-        yield
+def hardcover_lock(book_id, *, blocking=True):
+    lock = _LINK_LOCKS[book_id % len(_LINK_LOCKS)]
+    if not lock.acquire(blocking=blocking):
+        yield False
+        return
+    try:
+        with hardcover_credentials():
+            yield True
+    finally:
+        lock.release()
 
 
 def progress_mode(book, details):

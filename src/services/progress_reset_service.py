@@ -36,10 +36,13 @@ class ProgressResetService:
         self._pending_clears_lock = pending_clears_lock
 
     def start_reread(self, book_id):
+        busy = {"success": False, "error": "A sync is in progress. Try again when it finishes."}
         if not self._sync_lock.acquire(blocking=False):
-            return {"success": False, "error": "A sync is in progress. Try again when it finishes."}
+            return busy
         try:
-            with hardcover_lock(book_id):
+            with hardcover_lock(book_id, blocking=False) as acquired:
+                if not acquired:
+                    return busy
                 try:
                     linked = self.database_service.begin_reread(book_id, hardcover_status=HC_CURRENTLY_READING)
                 except ValueError as exc:
@@ -51,7 +54,7 @@ class ProgressResetService:
                         client.retry_pending(book_id)
                     if self.database_service.get_hardcover_details(book_id).has_pending_sync:
                         result["hardcover_pending"] = True
-            resets = self._reset_external_clients(book_id, reread=True)
+                resets = self._reset_external_clients(book_id, reread=True)
             failed = [name for name, info in resets.items() if not info["success"]]
             if failed:
                 result["failed_clients"] = failed
