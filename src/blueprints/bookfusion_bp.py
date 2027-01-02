@@ -15,9 +15,7 @@ from src.blueprints.helpers import (
 from src.blueprints.settings_bp import dashboard_admin_allowed
 from src.db.reading_repository import normalize_bookfusion_chapter
 from src.services.bookfusion_library import paired_epub, send_edition, upload_paired_book
-from src.services.calibre_library import CalibreLibrary
 from src.services.library_browser import LibraryError, LibraryPage, get_library_sources, safe_epub_filename
-from src.utils.runtime_config import get_bool
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +49,7 @@ def transfer_error(error):
 def library():
     container = get_container()
     enabled = bookfusion_enabled()
-    sources = get_library_sources(container) if enabled else []
-    if not enabled and get_bool("CALIBRE_ENABLED"):
-        sources = [CalibreLibrary()]
+    sources = get_library_sources(container)
     key = request.args.get("source")
     selected = next((source for source in sources if source.key == key), None)
     if sources and key is None:

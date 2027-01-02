@@ -10,7 +10,24 @@
     const close = byId('bf-close');
     const selected = new Map();
     const completed = new Map();
+    const menu = byId('bf-menu');
+    const menuSend = byId('bf-menu-send');
+    const viewButtons = search.querySelectorAll('.bf-view button');
+    let queued = [];
+    let menuBook;
     let pending;
+
+    function showView() {
+        for (const button of viewButtons) button.setAttribute('aria-pressed', button.dataset.view === library.dataset.view);
+    }
+    showView();
+    for (const button of viewButtons) {
+        button.addEventListener('click', () => {
+            library.dataset.view = button.dataset.view;
+            showView();
+            try { localStorage.setItem('pk-library-view', button.dataset.view); } catch (e) {}
+        });
+    }
 
     const thumbnails = window.IntersectionObserver && new IntersectionObserver(entries => {
         for (const entry of entries) {
@@ -38,14 +55,25 @@
     function updateSelection() {
         if (!review) return;
         byId('bf-count').textContent = selected.size + ' selected';
-        review.disabled = selected.size === 0;
-        byId('bf-clear').hidden = !selected.size;
+        library.querySelector('.bf-selection').hidden = !selected.size;
         for (const input of library.querySelectorAll('input[name=edition]')) {
             const result = completed.get(selectionKey(input));
             input.disabled = Boolean(result);
             input.checked = selected.has(selectionKey(input));
-            input.closest('label').querySelector('.bf-result').textContent = result || '';
+            input.closest('.bf-edition').querySelector('.bf-result').textContent = result || '';
         }
+    }
+
+    function bookFrom(input) {
+        const row = input.closest('.bf-edition');
+        return {
+            key: selectionKey(input),
+            source: input.dataset.source,
+            edition_id: input.value,
+            filename: input.dataset.filename,
+            title: row.querySelector('strong').textContent,
+            file: row.querySelector('.bf-file').textContent
+        };
     }
 
     library.addEventListener('change', event => {
@@ -54,18 +82,14 @@
             search.requestSubmit();
             return;
         }
-        if (input.name !== 'edition' || !review) return;
+        if (input.id === 'bf-jump') {
+            browse(new URL(input.value, location.href));
+            return;
+        }
+        if (input.name !== 'edition') return;
         const key = selectionKey(input);
         if (input.checked) {
-            const row = input.closest('label');
-            selected.set(key, {
-                key,
-                source: input.dataset.source,
-                edition_id: input.value,
-                filename: input.dataset.filename,
-                title: row.querySelector('strong').textContent,
-                file: row.querySelector('.bf-file').textContent
-            });
+            selected.set(key, bookFrom(input));
         } else {
             selected.delete(key);
         }
@@ -92,6 +116,7 @@
             }
             if (pending !== controller) return;
             byId('bf-list').replaceWith(next.getElementById('bf-list'));
+            library.querySelector('.bf-result-heading').replaceWith(next.querySelector('.bf-result-heading'));
             observeThumbnails();
             const form = next.querySelector('.bf-search');
             search.elements.q.value = form.elements.q.value;
@@ -116,18 +141,52 @@
     });
 
     library.addEventListener('click', event => {
-        const link = event.target.closest('#bf-list a:not(.bf-pair)');
+        const link = event.target.closest('#bf-list a, .bf-result-heading a');
         if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        browse(new URL(link.href));
+        if (link.matches('.bf-pair')) openMenu(link, event);
+        else browse(new URL(link.href));
+    });
+
+    function openMenu(link, event) {
+        byId('bf-menu-cover').replaceChildren(link.firstElementChild.cloneNode(true));
+        byId('bf-menu-title').textContent = link.querySelector('strong').textContent;
+        byId('bf-menu-file').textContent = link.dataset.filename;
+        byId('bf-menu-pair').href = link.href;
+        if (menuSend) {
+            menuBook = bookFrom(link.parentElement.querySelector('input'));
+            const result = completed.get(menuBook.key);
+            menuSend.disabled = Boolean(result);
+            menuSend.querySelector('span').textContent = result || 'Send to BookFusion';
+        }
+        menu.showModal();
+        const box = link.querySelector('strong').getBoundingClientRect();
+        // Keyboard clicks have no pointer position.
+        const x = event.detail ? event.clientX : box.left;
+        const y = event.detail ? event.clientY : box.bottom;
+        const left = Math.max(8, Math.min(x, document.documentElement.clientWidth - menu.offsetWidth - 8));
+        const top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8));
+        menu.style.setProperty('--menu-x', left + scrollX + 'px');
+        menu.style.setProperty('--menu-y', top + scrollY + 'px');
+    }
+
+    menu.addEventListener('click', event => {
+        if (event.target === menu) menu.close();
     });
 
     if (!review) return;
 
-    review.addEventListener('click', () => {
+    menuSend.addEventListener('click', () => {
+        menu.close();
+        openReview([menuBook]);
+    });
+    review.addEventListener('click', () => openReview([...selected.values()]));
+
+    function openReview(books) {
+        queued = books;
         const queue = byId('bf-queue');
         queue.replaceChildren();
-        for (const book of selected.values()) {
+        for (const book of queued) {
             const item = document.createElement('li');
             const file = document.createElement('span');
             file.textContent = book.file;
@@ -137,10 +196,10 @@
         }
         byId('bf-summary').textContent = 'Only these EPUBs will be sent. Reading progress stays separate.';
         close.textContent = 'Cancel';
-        send.textContent = selected.size === 1 ? 'Send 1 book' : 'Send ' + selected.size + ' books';
+        send.textContent = queued.length === 1 ? 'Send 1 book' : 'Send ' + queued.length + ' books';
         send.hidden = false;
         transfer.showModal();
-    });
+    }
 
     transfer.addEventListener('cancel', event => {
         if (send.disabled) event.preventDefault();
@@ -162,7 +221,7 @@
     send.addEventListener('click', async () => {
         close.disabled = send.disabled = true;
         const summary = byId('bf-summary');
-        const books = [...selected.values()];
+        const books = queued;
         for (const [index, book] of books.entries()) {
             summary.textContent = 'Sending ' + (index + 1) + ' of ' + books.length + '…';
             book.status.className = '';
@@ -177,12 +236,13 @@
                 book.status.className = 'bf-error';
             }
         }
+        queued = books.filter(book => !completed.has(book.key));
         updateSelection();
         close.disabled = send.disabled = false;
         close.textContent = 'Close';
         send.textContent = 'Retry failed';
-        send.hidden = !selected.size;
-        summary.textContent = selected.size ? selected.size + ' failed. Check the details below.' : 'All selected books are in BookFusion.';
+        send.hidden = !queued.length;
+        summary.textContent = queued.length ? queued.length + ' failed. Check the details below.' : 'All selected books are in BookFusion.';
         close.focus();
     });
 })();
