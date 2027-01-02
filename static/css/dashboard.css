@@ -215,11 +215,20 @@
 
 .hc-modal-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.75rem;
   padding: 1rem 1.5rem;
   border-top: 1px solid var(--color-border-light);
   background: rgba(0, 0, 0, 0.2);
+}
+
+#hc-unlink-btn[hidden] {
+  display: none;
+}
+
+#hc-unlink-btn {
+  margin-right: auto;
 }
 
 .hc-modal-footer button {

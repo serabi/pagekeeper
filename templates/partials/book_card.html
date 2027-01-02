@@ -259,7 +259,7 @@ else 0 %}
                             {% endif %}
 
                             {# Hardcover #}
-                            {% if integrations.hardcover %}
+                            {% if integrations.hardcover or mapping.hardcover_linked %}
                             <div class="service-item progress-item-hc">
                                 <a href="{{ mapping.hardcover_url or 'https://hardcover.app' }}" target="_blank"
                                     rel="noopener noreferrer"
@@ -268,20 +268,22 @@ else 0 %}
                                     <span class="service-icon-wrap">
                                         <img src="/static/hardcover.svg" alt="HC"
                                             class="service-icon {% if not mapping.hardcover_book_id %}grayscale-muted{% endif %}">
-                                        {% if mapping.hardcover_status_mismatch %}
-                                        <span class="hc-mismatch-dot" title="Hardcover status out of sync (push pending)"></span>
+                                        {% if mapping.hardcover_pending or mapping.hardcover_status_mismatch %}
+                                        <span class="hc-mismatch-dot" title="{{ 'Sync pending' if mapping.hardcover_pending else 'Hardcover status differs' }}"></span>
                                         {% endif %}
                                     </span>
                                 </a>
                                 <span class="service-name">Hardcover</span>
                                 <span class="service-value cursor-pointer color-inherit" title="Click to edit Hardcover link"
-                                    data-book-id="{{ mapping.id }}" data-title="{{ mapping.hardcover_title|default('')|escape }}"
+                                    data-book-id="{{ mapping.id }}" data-title="{{ mapping.title }}" data-linked="{{ 'true' if mapping.hardcover_linked else 'false' }}"
                                     onclick="linkHardcover(event)">
                                     {% if mapping.hardcover_book_id %}
-                                    {% if mapping.states.hardcover is defined %}
+                                    {% if mapping.hardcover_pending %}
+                                    Pending
+                                    {% elif mapping.states.hardcover is defined %}
                                     {{ '%.0f' | format(mapping.states.hardcover.percentage|default(0)) }}%
                                     {% else %}
-                                    0%
+                                    --
                                     {% endif %}
                                     {% else %}
                                     <span class="link-icon">+</span>
@@ -373,8 +375,7 @@ else 0 %}
                         <button class="card-menu-item" onclick='dnfBook({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark DNF</button>
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         {% elif mapping.status == 'completed' %}
-                        <button type="button" class="card-menu-item card-menu-warning"
-                            onclick='showConfirmModal("Clear Progress", {{ clear_progress_message|tojson }}, {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
+                        <button type="button" class="card-menu-item" onclick='closeAllMenus(); startReread({{ mapping.id }})'>Read Again</button>
                         {% else %}
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         <button type="button" class="card-menu-item card-menu-warning"

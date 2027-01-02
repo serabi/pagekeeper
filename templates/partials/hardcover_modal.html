@@ -1,0 +1,51 @@
+<div id="hardcover-modal" class="hc-modal" role="dialog" aria-modal="true" aria-labelledby="hc-modal-title" style="display:none;">
+    <div class="hc-modal-backdrop" onclick="closeHardcoverModal()"></div>
+    <div class="hc-modal-content">
+        <div class="hc-modal-header">
+            <h3 id="hc-modal-title">Link to Hardcover</h3>
+            <button class="hc-modal-close" onclick="closeHardcoverModal()" aria-label="Close">
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round">
+                    <path d="M1 1l12 12M13 1L1 13" />
+                </svg>
+            </button>
+        </div>
+        <div class="hc-modal-body">
+            <div id="hc-loading" class="hc-loading" style="display:none;">
+                <div class="hc-loading-spinner"></div>
+                <div class="hc-loading-text">Searching Hardcover...</div>
+            </div>
+            <div id="hc-found" style="display:none;">
+                <div class="hc-book-info">
+                    <div class="hc-book-title" id="hc-title"></div>
+                    <div class="hc-book-author" id="hc-author"></div>
+                </div>
+                <div class="hc-editions-label">Select Edition</div>
+                <div id="hc-editions"></div>
+                <p class="hc-text-muted"><a href="#" onclick="showManualInput(); return false;">Wrong book? Enter URL manually</a></p>
+            </div>
+            <div id="hc-manual" style="display:none;">
+                <div class="hc-title-search-row">
+                    <input type="text" id="hc-title-search" placeholder="Search by title…"
+                        onkeydown="if(event.key==='Enter'){event.preventDefault();searchByTitle();}">
+                    <button class="btn btn-md btn-accent" onclick="searchByTitle()">Search</button>
+                </div>
+                <div id="hc-search-results"></div>
+                <p class="hc-text-muted hc-url-toggle"><a href="#" onclick="toggleUrlFallback(); return false;">Or enter URL/ID directly</a></p>
+                <div id="hc-url-fallback" style="display:none;">
+                    <input type="text" id="hc-input" placeholder="https://hardcover.app/books/...">
+                    <button class="btn btn-md btn-accent" onclick="resolveManualInput()">Resolve</button>
+                </div>
+            </div>
+            <div id="hc-error" style="display:none;">
+                <p id="hc-error-msg" class="hc-text-error"></p>
+                <p class="hc-text-muted"><a href="#" onclick="showManualInput(); return false;">Try entering URL manually</a></p>
+            </div>
+        </div>
+        <div class="hc-modal-footer">
+            <button id="hc-unlink-btn" type="button" class="btn btn-md btn-danger" onclick="unlinkHardcover()" hidden>Unlink</button>
+            <button class="btn btn-md btn-secondary hc-btn-cancel" onclick="closeHardcoverModal()">Cancel</button>
+            <button id="hc-link-btn" class="btn btn-md btn-accent hc-btn-link" onclick="linkSelectedEdition()" disabled>Link Book</button>
+        </div>
+    </div>
+</div>

@@ -27,6 +27,7 @@
   "/api/processing-status",
   "/api/reading/book/",
   "/api/reading/goal/",
+  "/api/reading/journal/",
   "/api/reading/library-search",
   "/api/reading/stats/",
   "/api/reading/tbr",
