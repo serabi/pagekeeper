@@ -1,7 +1,9 @@
 """Send the selected library edition or a paired EPUB to BookFusion."""
 
+import re
+
 from src.db.models import BookfusionBook
-from src.services.grimmory_library import unique_grimmory_epub
+from src.services.grimmory_library import grimmory_sources, unique_grimmory_epub
 from src.services.library_browser import LibraryError, fetch_edition, get_library_sources
 from src.utils import epub_resolver
 from src.utils.managed_epub import MISSING_EPUB, managed_digest
@@ -45,8 +47,34 @@ def upload_paired_book(container, book, filename, content):
     return result, already_linked
 
 
-def paired_epub(container, filename):
-    """Use the paired local file, or one exact match across all configured libraries."""
+def paired_epub(container, book, filename):
+    """Honor saved file identities before considering legacy filename matches."""
+    if managed_digest(filename):
+        return _local_epub(container, filename)
+
+    doc_id = book.kosync_doc_id
+    source_id = None
+    if isinstance(doc_id, str) and doc_id:
+        source_id = container.database_service().get_grimmory_sources_by_book([book.id]).get(book.id)
+
+    if source_id:
+        instance = source_id.partition(":")[0]
+        source = next((s for s in grimmory_sources(container) if s.client.instance_id == instance), None)
+        if not source:
+            raise LibraryError("Reconnect the paired Grimmory library or choose the EPUB in Library Browser.", 409)
+        content = fetch_edition(source, source_id, filename)[1]
+    else:
+        content = _local_epub(container, filename)
+        if content is None:
+            content = unique_grimmory_epub(container, filename)
+    if isinstance(doc_id, str) and re.fullmatch(r"[0-9a-fA-F]{32}", doc_id):
+        parser = container.ebook_parser()
+        if parser.hash_method == "content" and parser.get_kosync_id_from_bytes(filename, content) != doc_id.lower():
+            raise LibraryError("This file does not match the paired EPUB. Check the edition in Library Browser.", 409)
+    return content
+
+
+def _local_epub(container, filename):
     books_dir = container.config.get("BOOKS_DIR") or container.books_dir()
     cache_dir = container.config.get("EPUB_CACHE_DIR") or container.epub_cache_dir()
     try:
@@ -62,4 +90,4 @@ def paired_epub(container, filename):
             raise LibraryError(MISSING_EPUB, 409) from None
         raise LibraryError("Failed to read ebook file", 500) from None
 
-    return unique_grimmory_epub(container, filename)
+    return None
