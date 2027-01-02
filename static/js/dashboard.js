@@ -4,6 +4,17 @@
 var refreshPaused = false;
 
 function initDashboard() {
+    const filters = document.querySelector('.dashboard-filters');
+    document.addEventListener('click', event => {
+        if (filters?.open && !filters.contains(event.target)) filters.open = false;
+    });
+    filters?.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            filters.open = false;
+            filters.querySelector('summary').focus();
+        }
+    });
+
     function refreshDashboard() {
         if (refreshPaused) {
             setTimeout(refreshDashboard, 30000);
@@ -13,13 +24,23 @@ function initDashboard() {
         const visibleCards = new Map(Array.from(document.querySelectorAll('.book-card[data-book-id]'))
             .map(card => [card.dataset.bookId, card]));
         if (!visibleCards.size) return;
-        fetch('/api/status' + '?ids=' + Array.from(visibleCards.keys()).join(','))
+        const recent = new Map(Array.from(document.querySelectorAll('[data-recent-id]'))
+            .map(link => [link.dataset.recentId, link]));
+        const ids = new Set([...visibleCards.keys(), ...recent.keys()]);
+        fetch('/api/status' + '?ids=' + Array.from(ids).join(','))
             .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
             .then(data => {
                 if (!data || !data.mappings) return;
                 data.mappings.forEach(book => {
                     const card = visibleCards.get(String(book.id));
+                    const shortcut = recent.get(String(book.id));
+                    if (shortcut) {
+                        shortcut.querySelector('.progress-percent').textContent = book.unified_progress.toFixed(0) + '%';
+                        shortcut.querySelector('.progress-bar-fill').style.width = book.unified_progress + '%';
+                    }
                     if (!card) return;
+                    const fill = card.querySelector('.progress-bar-fill');
+                    if (fill) fill.style.width = book.unified_progress + '%';
 
                     const progressPercent = card.querySelector('.progress-percent');
                     if (progressPercent) {
@@ -476,7 +497,7 @@ function _dmExecuteFetch(bookId, shouldDelete) {
             if (data.success) {
                 if (data.delete_skipped || data.hardcover_pending || data.hardcover_protected || data.failed_clients?.length) {
                     reloadAfterReadingChange(data);
-                } else if (shouldDelete) {
+                } else if (shouldDelete && !document.querySelector('[data-recent-id="' + CSS.escape(bookId) + '"]')) {
                     const cardElement = document.querySelector('.book-card[data-book-id="' + CSS.escape(bookId) + '"]');
                     if (cardElement) {
                         cardElement.remove();
