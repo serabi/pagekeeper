@@ -237,8 +237,7 @@ class SyncManager:
                         continue
                     # A reader that missed the reset may still report the previous read as finished.
                     if getattr(book, "current_read_start_id", None) and (state.current.get("pct") or 0) >= PROGRESS_COMPLETE_THRESHOLD:
-                        prior = prev_states_by_client.get(client_name.lower())
-                        if not prior or (prior.percentage or 0) <= 0:
+                        if client_name.lower() not in prev_states_by_client:
                             continue
                     config[client_name] = state
                 except Exception as e:

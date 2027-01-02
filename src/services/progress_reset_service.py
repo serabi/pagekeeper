@@ -174,6 +174,11 @@ class ProgressResetService:
                     "message": "Reset to 0%" if result.success else "Failed to reset",
                 }
                 if result.success:
+                    if reread:
+                        self.database_service.save_state(State(
+                            book_id=book.id, abs_id=book.abs_id, client_name=client_name.lower(),
+                            percentage=0.0, last_updated=time.time(), timestamp=result.updated_state.get("ts", 0),
+                        ))
                     record_write(client_name, book.id)
                     logger.info(f"Reset '{client_name}' to 0%")
                 else:

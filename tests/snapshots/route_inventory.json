@@ -448,19 +448,19 @@
     "kind": "api"
   },
   {
-    "rule": "/api/reading/book/<book_ref>/reread",
-    "methods": [
-      "POST"
-    ],
-    "endpoint": "reading.start_reread",
-    "kind": "api"
-  },
-  {
     "rule": "/api/reading/book/<book_ref>/status",
     "methods": [
       "POST"
     ],
     "endpoint": "reading.update_status",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/reading/book/<int:book_id>/reread",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "reading.start_reread",
     "kind": "api"
   },
   {

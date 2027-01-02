@@ -645,9 +645,9 @@ def update_progress(book_ref):
     return jsonify(result)
 
 
-@reading_bp.route("/api/reading/book/<book_ref>/reread", methods=["POST"])
-def start_reread(book_ref):
-    book = get_book_or_404(book_ref)
+@reading_bp.route("/api/reading/book/<int:book_id>/reread", methods=["POST"])
+def start_reread(book_id):
+    book = get_book_or_404(book_id)
     result = get_container().sync_manager().progress_reset_service.start_reread(book.id)
     return jsonify(result), 200 if result["success"] else 409
 
