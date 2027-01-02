@@ -5,6 +5,7 @@ import logging
 from sqlalchemy import func, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import object_session
 
 from .base_repository import BaseRepository
 from .bookfusion_repository import remove_progress_links
@@ -185,17 +186,22 @@ class BookRepository(BaseRepository):
         return self._get_one(Book, or_(Book.ebook_filename == filename, Book.original_ebook_filename == filename))
 
     @staticmethod
-    def _check_saved_pairing(book, existing):
-        if existing.calibre_source_id and (
-            existing.ebook_filename != book.ebook_filename or existing.abs_id != book.abs_id
-        ):
+    def _prepare_book_update(book, existing):
+        audio_changed = (
+            existing.abs_id != book.abs_id
+            or existing.sync_mode != book.sync_mode
+            or existing.grimmory_audio_source_id != book.grimmory_audio_source_id
+        )
+        if existing.calibre_source_id and (existing.ebook_filename != book.ebook_filename or audio_changed):
             raise KoSyncOwnershipConflict("The Calibre pairing changed. Reload the book before saving.")
+        if audio_changed:
+            remove_progress_links(object_session(existing), [existing.id])
 
     def save_book(self, book):
         if not book.id and not book.abs_id:
             return self._save_new(book)
         lookup = Book.id == book.id if book.id else Book.abs_id == book.abs_id
-        return self._upsert(Book, [lookup], book, _BOOK_SAVE_ATTRS, normalize=self._check_saved_pairing)
+        return self._upsert(Book, [lookup], book, _BOOK_SAVE_ATTRS, normalize=self._prepare_book_update)
 
     def save_book_with_kosync_ownership(self, book):
         """Atomically persist a Book and claim its KoSync document.
@@ -236,7 +242,7 @@ class BookRepository(BaseRepository):
                 target = book
                 session.add(target)
             else:
-                self._check_saved_pairing(book, target)
+                self._prepare_book_update(book, target)
                 for attr in _BOOK_SAVE_ATTRS:
                     setattr(target, attr, getattr(book, attr))
 
