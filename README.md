@@ -13,19 +13,17 @@
 
 ---
 
-PageKeeper is a self-hosted reading journal for ebooks and audiobooks. Keep track of what you're reading, when you finished it and the notes you made along the way.
+PageKeeper is a self-hosted reading journal for ebooks and audiobooks that works with various self-hosted, open source, and self-hosted adjacent audiobook and ebook projects. You can use PageKeeper to keep track of what you're reading, when you finished it and notes you took while reading. The biggest goal of PageKeeper is to allow you to switch between audiobooks and ebooks easily. PageKeeper matches the narration of your audiobook to the text of your ebook, so you can pick up at the same passage on your e-reader.
 
-If you listen on your commute and read at home, pair your audiobook with its EPUB. PageKeeper matches the narration to the text so you can pick up at the same passage on your e-reader.
-
-The Dashboard shows your five most recent books in progress above the library. **Reading Activity** shows books in progress from your connected apps. Review a suggested match, find the other format yourself or track just the one you have.
+This is a small project created by one dev. Issues and pull requests are welcome. 
 
 ## Getting started
 
 You'll need Docker with Compose v2 or newer. You can [try PageKeeper with a single EPUB](QUICKSTART.md) before connecting any services.
 
-**Keep port 4477 on a trusted network.** The dashboard has no sign-in. Anyone with direct access on your LAN can change settings.
+**Keep port 4477 on a trusted network.** The dashboard currently has no sign-in so anyone with direct access to the dashboard can make changes. 
 
-Create a folder called `pagekeeper` on the computer that will host it. Inside that folder, create an empty `data` directory and save the following as `docker-compose.yml`. Change the timezone to yours.
+### Sample Docker Compose File 
 
 ```yaml
 services:
@@ -52,7 +50,7 @@ curl -fsS http://localhost:4477/readyz
 
 The first start can take a minute. Once the container is healthy, the last command should return `{"ready":true,"reason":"ok"}`. Open [the dashboard](http://localhost:4477) on the host. From another device on the same LAN, use the host's address instead, for example `http://192.168.1.20:4477`.
 
-An empty library is normal. Open **Settings** to connect a service, or [mount a folder of EPUBs](QUICKSTART.md#add-a-local-epub). Then choose **Add Book**. The [example Compose file](docker-compose.example.yml) includes optional settings. The [installation guide](FULL-INSTALLATION-GUIDE.md) covers each integration and troubleshooting.
+Once the container is running, you can open **Settings** to connect a service, or [mount a folder of EPUBs](QUICKSTART.md#add-a-local-epub). Then choose **Add Book**. The [example Compose file](docker-compose.example.yml) includes optional settings. The [installation guide](FULL-INSTALLATION-GUIDE.md) covers each integration and troubleshooting.
 
 ## Supported platforms
 
@@ -66,7 +64,7 @@ An empty library is normal. Open **Settings** to connect a service, or [mount a 
 | [Hardcover](https://hardcover.app/) | Reading progress, status, ratings and dates |
 | [BookFusion](https://bookfusion.com/) | [Send EPUBs, import highlights and track progress](BOOKFUSION.md), including experimental two-way Audiobookshelf sync |
 
-Use the services you already have. If you'd like to see another one supported, please open an issue or a pull request.
+If you'd like to see another service supported, please open an issue or a pull request! 
 
 ### Tracking with Hardcover
 
@@ -107,8 +105,6 @@ When a position change is detected, PageKeeper converts it to every other format
 ## Choose a theme and font
 
 Open **Settings → General → Theme** to switch between nine themes. PageKeeper starts with Catppuccin Macchiato. You can also choose Mocha, Frappé, Latte, VICI Retro, or the light and dark versions of Lilac Dusk and Raspberry Sunrise.
-
-Under **Body font**, choose **OpenMono Kinky** for monospaced text or **Theme default** to restore the original font. Headings keep their theme’s typeface.
 
 Both choices apply immediately and stay in this browser.
 
@@ -176,11 +172,7 @@ This app does rely heavily on AI coding tools. The tools are directed by a human
 
 ## Origin story
 
-This project started as a fork of [abs-kosync-bridge](https://github.com/cporcellijr/abs-kosync-bridge), a neat project that syncs Audiobookshelf positions across ebooks. Major kudos to [cporcellijr](https://github.com/cporcellijr) for the original idea and implementation.
-
-I wanted a reading journal that could follow me between formats and bring in my BookFusion highlights. If you only need to sync audiobook and ebook positions, the original project may be a better fit.
-
-I maintain PageKeeper on my own. [Contributions are welcome](CONTRIBUTING.md).
+This project started as a fork of [abs-kosync-bridge](https://github.com/cporcellijr/abs-kosync-bridge), a neat project that syncs Audiobookshelf positions across ebooks. Major kudos to [cporcellijr](https://github.com/cporcellijr) for the original idea and implementation. I maintain PageKeeper on my own. [Contributions are welcome](CONTRIBUTING.md).
 
 ## License
 
