@@ -55,6 +55,8 @@ class HardcoverRepository(BaseRepository):
                 "pending_link",
                 "pending_status_id",
                 "pending_progress",
+                "pending_completion",
+                "read_conflict",
                 "reread_after_id",
             ],
         )

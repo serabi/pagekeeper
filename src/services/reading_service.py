@@ -73,7 +73,8 @@ class ReadingService:
         result = self._complete(book, container)
         if not result["success"]:
             return result
-        if perform_delete and (result.get("hardcover_pending") or "Hardcover" in result.get("failed_clients", [])):
+        if perform_delete and (result.get("hardcover_pending") or result.get("hardcover_protected")
+                               or "Hardcover" in result.get("failed_clients", [])):
             return {**result, "delete_skipped": True}
 
         if perform_delete:

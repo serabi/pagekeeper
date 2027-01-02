@@ -56,6 +56,7 @@ def build_book_metadata(book, container, database_service, abs_service, grimmory
         hardcover = None
     if hardcover:
         metadata["hardcover_pending"] = hardcover.has_pending_sync
+        metadata["hardcover_protected"] = hardcover.read_conflict
         metadata["isbn"] = hardcover.isbn
         metadata["asin"] = hardcover.asin
         if hardcover.hardcover_pages and hardcover.hardcover_pages > 0:

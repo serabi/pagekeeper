@@ -202,8 +202,11 @@ def link_hardcover(abs_id):
 
     details = service.link(book, match, mode=mode)
     if request.is_json:
-        return jsonify(success=True, title=match.get("title"), hardcover_pending=details.has_pending_sync)
-    if details.has_pending_sync:
+        return jsonify(success=True, title=match.get("title"), hardcover_pending=details.has_pending_sync,
+                       hardcover_protected=bool(details.read_conflict))
+    if details.read_conflict:
+        flash("The Hardcover read has changed. Its progress was left alone.", "warning")
+    elif details.has_pending_sync:
         flash("Linked locally. PageKeeper will retry the Hardcover sync.", "warning")
     else:
         flash(f"Linked Hardcover: {match.get('title')}", "success")

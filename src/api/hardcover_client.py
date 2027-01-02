@@ -15,6 +15,8 @@ import logging
 import os
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date
 
 from src.api.http_client_base import JsonHttpClientBase
@@ -30,10 +32,28 @@ def normalize_hardcover_token(value: str | None) -> str | None:
     return token or None
 
 
+_delivery_token = ContextVar("hardcover_delivery_token", default=None)
+
+
+def _current_token():
+    token = _delivery_token.get()
+    return normalize_hardcover_token(os.environ.get("HARDCOVER_TOKEN")) if token is None else token or None
+
+
+@contextmanager
+def hardcover_credentials():
+    """Keep verification, mutations and retries on the account that began this delivery."""
+    snapshot = _delivery_token.set(_current_token() or "")
+    try:
+        yield
+    finally:
+        _delivery_token.reset(snapshot)
+
+
 class HardcoverClient(JsonHttpClientBase):
     def __init__(self):
         self.api_url = "https://api.hardcover.app/v1/graphql"
-        self.user_id = None
+        self._account = None
 
         # Rate limiter: 1 req/sec gives comfortable headroom under 60 req/min limit
         self._last_request_time = 0.0
@@ -42,11 +62,11 @@ class HardcoverClient(JsonHttpClientBase):
 
     def reload_from_env(self):
         """Re-read configuration from os.environ so settings changes take effect without restart."""
-        self.user_id = None
+        self._account = None
 
     @property
     def token(self) -> str | None:
-        return normalize_hardcover_token(os.environ.get("HARDCOVER_TOKEN"))
+        return _current_token()
 
     @property
     def headers(self) -> dict:
@@ -131,13 +151,17 @@ class HardcoverClient(JsonHttpClientBase):
         return None
 
     def get_user_id(self) -> int | None:
-        if self.user_id:
-            return self.user_id
-
-        result = self.query("{ me { id } }")
-        if result and result.get("me"):
-            self.user_id = result["me"][0]["id"]
-        return self.user_id
+        with hardcover_credentials():
+            token = self.token
+            account = self._account
+            if account and account[0] == token:
+                return account[1]
+            result = self.query("{ me { id } }")
+            if not result or not result.get("me"):
+                return None
+            user_id = result["me"][0]["id"]
+            self._account = (token, user_id)
+            return user_id
 
     def _extract_cover_url(self, cached_image) -> str | None:
         """Extract a cover image URL from the cached_image jsonb field.
@@ -739,6 +763,7 @@ class HardcoverClient(JsonHttpClientBase):
         started_at: str = None,
         finished_at: str = None,
         expected_read_id: int = None,
+        before_complete=None,
     ) -> dict | None:
         """
         Update reading progress. Returns {"success": bool, "read_id": int} or None.
@@ -752,6 +777,9 @@ class HardcoverClient(JsonHttpClientBase):
         existing = self.get_latest_read(user_book_id)
         if existing is None:
             return None
+        if expected_read_id == 0 and existing and not existing.get("finished_at"):
+            # An unconfirmed insert cannot own a different, open read.
+            return {"success": False, "protected": True, "read_id": existing["id"]}
         if expected_read_id and existing.get("id") != expected_read_id:
             return {"success": False, "protected": True, "read_id": existing.get("id")}
         if existing.get("finished_at"):
@@ -779,6 +807,8 @@ class HardcoverClient(JsonHttpClientBase):
             "startedAt": started,
             "finishedAt": (finished_at or today) if is_finished else None,
         }
+        if is_finished and before_complete:
+            before_complete(existing.get("id"), variables["startedAt"], variables["finishedAt"])
         if existing:
             action = "update_user_book_read"
             query = """

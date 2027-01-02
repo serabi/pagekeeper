@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -379,6 +379,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             edition_id="456",
             is_finished=True,
             current_percentage=0.995,
+            before_complete=ANY,
             started_at=None,
             finished_at=None,
         )
@@ -601,6 +602,7 @@ class TestHardcoverSyncClient(unittest.TestCase):
             edition_id="456",
             is_finished=True,
             current_percentage=1.0,
+            before_complete=ANY,
             started_at="2024-06-01",
             finished_at="2024-07-15",
         )

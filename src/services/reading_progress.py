@@ -64,7 +64,7 @@ def push_reading_progress(database, book, container, percentage, *, completing=F
                     details = database.get_hardcover_details(book.id)
                     if details and details.has_pending_sync:
                         warnings["hardcover_pending"] = True
-                    elif result and result.updated_state.get("protected"):
+                    elif details and details.read_conflict:
                         warnings["hardcover_protected"] = True
                     continue
                 success = result and result.success

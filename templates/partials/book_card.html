@@ -278,7 +278,9 @@ else 0 %}
                                     data-book-id="{{ mapping.id }}" data-title="{{ mapping.title }}" data-linked="{{ 'true' if mapping.hardcover_linked else 'false' }}"
                                     onclick="linkHardcover(event)">
                                     {% if mapping.hardcover_book_id %}
-                                    {% if mapping.hardcover_pending %}
+                                    {% if mapping.hardcover_protected %}
+                                    Check read
+                                    {% elif mapping.hardcover_pending %}
                                     Pending
                                     {% elif mapping.states.hardcover is defined %}
                                     {{ '%.0f' | format(mapping.states.hardcover.percentage|default(0)) }}%

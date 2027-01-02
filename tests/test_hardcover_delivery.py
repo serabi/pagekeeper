@@ -451,3 +451,41 @@ def test_manual_tracking_skips_unmapped_services(shelf):
     assert result == {"success": True, "percentage": 0.15}
     api.update_progress.assert_called_once()
     assert db.get_state(book.id, "hardcover").percentage == 0.15
+
+
+def test_protected_completion_keeps_the_mapping_until_the_read_is_resolved(shelf):
+    db, book, api, container = shelf
+    api.update_progress.return_value = {"success": False, "protected": True, "read_id": 99}
+    result = ReadingService(db).mark_complete_with_sync(book.id, container, perform_delete=True)
+    assert result["delete_skipped"] and result["hardcover_protected"]
+    assert db.get_book_by_id(book.id).status == "completed"
+    assert db.get_hardcover_details(book.id).read_conflict
+    assert not db.get_hardcover_details(book.id).has_pending_sync
+
+
+def test_edition_edit_keeps_the_bound_read_when_hardcover_has_moved_on(shelf, web):
+    db, book, api, container = shelf
+    ReadingService(db).set_progress(book.id, 0.25, container)
+    api.find_user_book.return_value["user_book_reads"] = [{"id": 99, "started_at": "2026-12-01", "finished_at": None}]
+    api.get_book_editions.return_value = [{"id": 19, "pages": 400}]
+    api.update_progress.return_value = {"success": False, "protected": True, "read_id": 99}
+    result = web.post(f"/link-hardcover/{book.id}", json={"book_id": 21, "edition_id": 19})
+    assert api.update_progress.call_args.kwargs["expected_read_id"] == 31
+    assert result.json["hardcover_protected"]
+    assert db.get_hardcover_details(book.id).hardcover_user_book_read_id == 31
+
+
+def test_status_only_reread_cannot_replace_the_previous_finish(shelf, web):
+    db, book, api, container = shelf
+    reading = ReadingService(db)
+    reading.mark_complete_with_sync(book.id, container)
+    web.post(f"/link-hardcover/{book.id}", json={"book_id": 21, "edition_id": None})
+    assert web.post(f"/api/reading/book/{book.id}/reread").status_code == 200
+    reading.mark_complete_with_sync(book.id, container)
+    api.find_user_book.return_value["user_book_reads"] = [
+        {"id": 31, "started_at": "2025-01-03", "finished_at": "2025-01-10"},
+    ]
+    result = web.post(f"/api/reading/book/{book.id}/dates/sync-hardcover", json={"clear_missing": True})
+    api.update_read_dates.assert_not_called()
+    assert result.status_code == 400
+    api.create_read_with_dates.assert_not_called()

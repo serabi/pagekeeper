@@ -302,6 +302,8 @@ class HardcoverDetails(Base):
     pending_link = Column(sa.Boolean)
     pending_status_id = Column(Integer)
     pending_progress = Column(Float)
+    pending_completion = Column(sa.JSON(none_as_null=True))
+    read_conflict = Column(sa.Boolean)
     reread_after_id = Column(Integer)
 
     @property
