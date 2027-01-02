@@ -20,6 +20,16 @@ def silent_wav(seconds):
     return content.getvalue()
 
 
+def test_local_whisper_decodes_audio_chunk(tmp_path):
+    from faster_whisper.audio import decode_audio
+
+    chunk = tmp_path / "chunk.wav"
+    chunk.write_bytes(silent_wav(1))
+    samples = decode_audio(str(chunk))
+    assert samples.shape == (16000,)
+    assert not samples.any()
+
+
 @pytest.fixture
 def audio_pipeline(tmp_path, monkeypatch):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
