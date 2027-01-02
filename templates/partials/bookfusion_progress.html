@@ -1,0 +1,42 @@
+<div id="bf-progress" data-book-id="{{ book.id }}">
+    <div class="r-service-row">
+        <img src="/static/bookfusion-logo.svg" alt="" class="r-service-row-icon">
+        <span class="r-service-row-name">BookFusion progress</span>
+        {% if bookfusion_progress_link %}
+        {% if service_states.bookfusion is defined and not bookfusion_progress_changed %}
+        <span class="r-service-row-value">{{ '%.1f' | format(service_states.bookfusion.percentage) }}%</span>
+        {% endif %}
+        <button type="button" class="r-service-row-action" id="bf-unlink">Unlink</button>
+        {% else %}
+        <button type="button" class="r-service-row-link-action" id="bf-show-search" aria-expanded="false" aria-controls="bf-editions">Link EPUB</button>
+        {% endif %}
+    </div>
+    {% if bookfusion_progress_link %}
+    <div class="bf-progress-info">
+        <strong>{{ bookfusion_progress_link.title }}</strong>
+        {% if bookfusion_progress_changed %}
+        <div>The paired files changed. Unlink this edition and choose the matching EPUB.</div>
+        {% elif bookfusion_progress_link.last_error %}
+        <div>{{ bookfusion_progress_link.last_error }}</div>
+        {% elif not services_enabled.abs %}
+        <div>Connect Audiobookshelf in Settings to sync progress.</div>
+        {% elif book.status not in ('active', 'not_started') %}
+        <div>Sync paused until you resume this book.</div>
+        {% elif not alignment_info %}
+        <div>Waiting for audio alignment.</div>
+        {% elif service_states.bookfusion is not defined %}
+        <div>Ready for the next sync. Use Sync Now to check both positions.</div>
+        {% endif %}
+    </div>
+    {% else %}
+    <div class="bf-progress-info" id="bf-editions" hidden>
+        <label for="bf-query">Find the same edition as <strong>{{ book.ebook_filename }}</strong> in your BookFusion library.</label>
+        <form id="bf-search">
+            <input id="bf-query" type="search" value="{{ book.title }}" required maxlength="500" aria-label="BookFusion title">
+            <button class="btn btn-sm" type="submit">Search</button>
+        </form>
+        <div id="bf-results"></div>
+    </div>
+    {% endif %}
+    <div class="bf-progress-info" role="status" id="bf-progress-status"></div>
+</div>

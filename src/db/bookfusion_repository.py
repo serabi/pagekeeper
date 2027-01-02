@@ -7,7 +7,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from .base_repository import BaseRepository
-from .models import BookfusionBook, BookfusionHighlight
+from .models import Book, BookfusionBook, BookfusionHighlight, BookFusionProgressLink, State
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +17,45 @@ def _alternate_book_id(book_id: str) -> str:
 
 
 class BookFusionRepository(BaseRepository):
+    def get_bookfusion_progress_link(self, book_id):
+        return self._get_one(BookFusionProgressLink, BookFusionProgressLink.book_id == book_id)
+
+    def get_bookfusion_progress_book_ids(self, book_ids):
+        with self.get_session() as session:
+            key = BookFusionProgressLink.book_id
+            return {row[0] for row in session.query(key).filter(key.in_(book_ids))}
+
+    def get_bookfusion_progress_candidates(self, book_id=None):
+        with self.get_session() as session:
+            query = session.query(BookFusionProgressLink).join(Book).filter(
+                Book.status.in_(("active", "not_started")), Book.sync_mode == "audiobook",
+            )
+            if book_id is not None:
+                query = query.filter(Book.id == book_id)
+            return self._query_and_expunge(session, query)
+
+    def set_bookfusion_progress_error(self, link, message):
+        if link.last_error == message:
+            return
+        with self.get_session() as session:
+            session.query(BookFusionProgressLink).filter_by(
+                book_id=link.book_id, user_book_id=link.user_book_id, ebook_sha256=link.ebook_sha256,
+            ).update({"last_error": message})
+
+    def link_bookfusion_progress(self, book, user_book_id, title, ebook_sha256):
+        link = BookFusionProgressLink(
+            book_id=book.id, user_book_id=user_book_id, title=title,
+            abs_id=book.abs_id, ebook_filename=book.ebook_filename, ebook_sha256=ebook_sha256,
+        )
+        with self.get_session() as session:
+            session.add(link)
+            session.query(State).filter_by(book_id=book.id, client_name="bookfusion").delete()
+
+    def unlink_bookfusion_progress(self, book_id):
+        with self.get_session() as session:
+            session.query(BookFusionProgressLink).filter_by(book_id=book_id).delete()
+            session.query(State).filter_by(book_id=book_id, client_name="bookfusion").delete()
+
     # ── BookFusion Highlights ──
 
     def save_bookfusion_highlights(self, highlights):

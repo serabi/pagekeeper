@@ -32,6 +32,54 @@
     "kind": "api"
   },
   {
+    "rule": "/api/bookfusion/progress/<int:book_id>/link",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.link",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/<int:book_id>/unlink",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.unlink",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/device",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.device",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/disconnect",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.disconnect",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/poll",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.poll",
+    "kind": "api"
+  },
+  {
+    "rule": "/api/bookfusion/progress/search",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion_progress.search",
+    "kind": "api"
+  },
+  {
     "rule": "/api/bookfusion/save-journal",
     "methods": [
       "POST"

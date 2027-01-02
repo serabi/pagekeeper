@@ -19,7 +19,7 @@ def get_local_epub(ebook_filename, books_dir, epub_cache_dir, grimmory_client=No
         books_dir: Base directory to search for books on filesystem
         epub_cache_dir: Directory for cached EPUB downloads
         grimmory_client: Grimmory API client to try downloading from
-        require_unique: Refuse ambiguous filesystem names before an external upload
+        require_unique: Require one unambiguous file across the filesystem and cache
     """
     books_search_dir = Path(books_dir) if books_dir else Path("/books")
     epub_cache_dir = Path(epub_cache_dir) if epub_cache_dir else Path("/tmp/epub_cache")
@@ -36,8 +36,17 @@ def get_local_epub(ebook_filename, books_dir, epub_cache_dir, grimmory_client=No
     safe_matches = [
         path for path in filesystem_matches if path.is_file() and is_safe_path_within(path, resolved_search_dir)
     ]
-    if require_unique and len(safe_matches) > 1:
-        raise ValueError("Ambiguous EPUB filename")
+    cached_path = epub_cache_dir / ebook_filename
+    if require_unique:
+        candidates = {path.resolve() for path in safe_matches}
+        if cached_path.is_file() and is_safe_path_within(cached_path, epub_cache_dir):
+            candidates.add(cached_path.resolve())
+        if len(candidates) > 1:
+            raise ValueError("Ambiguous EPUB filename")
+        if candidates:
+            return candidates.pop()
+        if not grimmory_client:
+            return None
     if safe_matches:
         logger.info("Found EPUB on filesystem: %s", safe_matches[0])
         return safe_matches[0]
@@ -47,7 +56,6 @@ def get_local_epub(ebook_filename, books_dir, epub_cache_dir, grimmory_client=No
     # Check persistent EPUB cache
     epub_cache_dir.mkdir(parents=True, exist_ok=True)
     cache_root = epub_cache_dir.resolve()
-    cached_path = epub_cache_dir / ebook_filename
     # Prevent path traversal via untrusted filenames (e.g., ../../etc/passwd)
     if not is_safe_path_within(cached_path, cache_root):
         logger.error(f"Invalid filename detected: {sanitize_log_data(ebook_filename)}")

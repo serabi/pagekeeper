@@ -175,17 +175,18 @@ class EbookParser:
     # Text extraction and caching
     # =========================================================================
 
-    def extract_text_and_map(self, filepath, progress_callback=None):
+    def extract_text_and_map(self, filepath, progress_callback=None, *, content_digest=None):
         """
         Parse EPUB into full text + spine map. Results are cached.
         Uses BeautifulSoup for text extraction.
         """
         filepath = Path(filepath)
-        if not filepath.exists():
+        if content_digest is None and not filepath.exists():
             filepath = self.resolve_book_path(filepath.name)
         str_path = str(filepath)
+        cache_key = (str_path, content_digest) if content_digest else str_path
 
-        cached = self.cache.get(str_path)
+        cached = self.cache.get(cache_key)
         if cached:
             if progress_callback:
                 progress_callback(1.0)
@@ -228,7 +229,7 @@ class EbookParser:
                     current_idx = end + 1
 
             combined_text = " ".join(full_text_parts)
-            self.cache.put(str_path, {"text": combined_text, "map": spine_map})
+            self.cache.put(cache_key, {"text": combined_text, "map": spine_map})
             return combined_text, spine_map
 
         except Exception as e:

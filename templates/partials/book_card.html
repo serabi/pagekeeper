@@ -296,7 +296,9 @@ else 0 %}
                                 <img src="/static/bookfusion-logo.svg" alt="BF" class="service-icon {% if not mapping.bookfusion_linked %}grayscale-muted{% endif %}">
                                 <span class="service-name">BookFusion</span>
                                 <span class="service-value color-inherit">
-                                    {% if mapping.bookfusion_linked %}Linked{% else %}<span class="link-icon">+</span>{% endif %}
+                                    {% if mapping.bookfusion_progress_linked and mapping.states.bookfusion is defined %}
+                                    {{ '%.0f' | format(mapping.states.bookfusion.percentage|default(0)) }}%
+                                    {% elif mapping.bookfusion_linked %}Linked{% else %}<span class="link-icon">+</span>{% endif %}
                                 </span>
                             </div>
                             {% endif %}
@@ -304,6 +306,7 @@ else 0 %}
                         {% endif %}
 
                         <div class="card-menu-divider"></div>
+                        {% set clear_progress_message = "Clear progress and unlink BookFusion? Your position in BookFusion will stay unchanged." if mapping.bookfusion_progress_linked else "Clear all reading progress for this book across all synced platforms?" %}
                         {# Direct actions (always in main view) #}
                         {% if mapping.status == 'active' %}
                         <button class="card-menu-item" onclick='syncNow({{ mapping.id }}, this)'>Sync Now</button>
@@ -350,7 +353,7 @@ else 0 %}
                         <button class="card-menu-item" onclick='dnfBook({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark DNF</button>
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         <button type="button" class="card-menu-item card-menu-warning"
-                            onclick='showConfirmModal("Clear Progress", "Clear all reading progress for this book across all synced platforms?", {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
+                            onclick='showConfirmModal("Clear Progress", {{ clear_progress_message|tojson }}, {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
                         {% elif mapping.status == 'paused' %}
                         <button class="card-menu-item" onclick='resumeBook({{ mapping.id }}, this)'>Resume</button>
                         <button class="card-menu-item" onclick='dnfBook({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark DNF</button>
@@ -363,11 +366,11 @@ else 0 %}
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         {% elif mapping.status == 'completed' %}
                         <button type="button" class="card-menu-item card-menu-warning"
-                            onclick='showConfirmModal("Clear Progress", "Clear all reading progress for this book across all synced platforms?", {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
+                            onclick='showConfirmModal("Clear Progress", {{ clear_progress_message|tojson }}, {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
                         {% else %}
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         <button type="button" class="card-menu-item card-menu-warning"
-                            onclick='showConfirmModal("Clear Progress", "Clear all reading progress for this book across all synced platforms?", {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
+                            onclick='showConfirmModal("Clear Progress", {{ clear_progress_message|tojson }}, {{ ("/clear-progress/" ~ mapping.id)|tojson }}, "warning")'>Clear Progress</button>
                         {% endif %}
 
                         <div class="card-menu-divider"></div>

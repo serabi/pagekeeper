@@ -199,7 +199,7 @@
         {# ── Overview Tab ── #}
         <div class="r-tab-panel" data-tab="overview" style="{% if active_tab != 'overview' %}display: none;{% endif %}">
             {# Services — dashboard order: ABS, KoSync, Storyteller, Grimmory, Hardcover, BookFusion #}
-            {% set any_service = integrations.abs or integrations.kosync or integrations.storyteller or integrations.grimmory or integrations.hardcover or integrations.bookfusion or services_enabled.storyteller or services_enabled.grimmory or services_enabled.hardcover or services_enabled.bookfusion or (services_enabled.abs and not integrations.abs and book.book_type == 'ebook-only') %}
+            {% set any_service = integrations.abs or integrations.kosync or integrations.storyteller or integrations.grimmory or integrations.hardcover or integrations.bookfusion or services_enabled.storyteller or services_enabled.grimmory or services_enabled.hardcover or services_enabled.bookfusion or bookfusion_progress_available or (services_enabled.abs and not integrations.abs and book.book_type == 'ebook-only') %}
             {% if any_service %}
             <div class="r-detail-section">
                 <div class="r-services-list">
@@ -304,11 +304,14 @@
                     {% endif %}
 
                     {# ── BookFusion ── #}
+                    {% if bookfusion_progress_available %}
+                    {% include 'partials/bookfusion_progress.html' %}
+                    {% endif %}
                     {% if services_enabled.bookfusion %}
                     {% if integrations.bookfusion %}
                     <div class="r-service-row">
                         <img src="/static/bookfusion-logo.svg" alt="BF" class="r-service-row-icon">
-                        <span class="r-service-row-name">BookFusion</span>
+                        <span class="r-service-row-name">BookFusion highlights</span>
                         <span class="r-service-row-value">Linked</span>
                         {% if bookfusion_refresh_eligible %}
                         <button type="button" class="r-service-row-action" id="bf-refresh-btn">Refresh</button>
@@ -1107,7 +1110,7 @@
                 if (btn) { btn.disabled = true; btn.textContent = '...'; }
                 fetch('/api/sync-now/' + encodeURIComponent(_rdAbsId), { method: 'POST', headers: {'Content-Type': 'application/json'} })
                 .then(function(r) { return r.json(); })
-                .then(function(d) { if (d.success) { location.reload(); } else { if (btn) { btn.textContent = 'Err'; btn.disabled = false; } } })
+                .then(function(d) { if (d.success) { location.reload(); } else { if (btn) { btn.textContent = 'Sync Now'; btn.disabled = false; } PKModal.alert({ title: 'Sync unavailable', message: d.error || 'Please try again.' }); } })
                 .catch(function() { if (btn) { btn.textContent = 'Err'; btn.disabled = false; } });
             } else if (action === 'pause') {
                 fetch('/api/pause/' + encodeURIComponent(_rdAbsId), { method: 'POST', headers: {'Content-Type': 'application/json'} })
@@ -1140,7 +1143,7 @@
             } else if (action === 'complete') {
                 showRdConfirm('Mark Complete', 'Mark "' + _rdTitle + '" as complete? This will set progress to 100% on all synced platforms.', 'complete');
             } else if (action === 'clear') {
-                showRdConfirm('Clear Progress', 'Clear all reading progress for this book across all synced platforms?', 'clear');
+                showRdConfirm('Clear Progress', '{% if bookfusion_progress_link %}Clear progress and unlink BookFusion? Your position in BookFusion will stay unchanged.{% else %}Clear all reading progress for this book across all synced platforms?{% endif %}', 'clear');
             } else if (action === 'delete') {
                 showRdConfirm('Delete Book', 'Permanently delete this book mapping and all cached data?', 'delete');
             }
@@ -1319,5 +1322,6 @@
     </script>
     {% include 'partials/confirm_modal.html' %}
     <script src="/static/js/confirm-modal.js"></script>
+    {% if bookfusion_progress_available %}<script src="/static/js/bookfusion-progress.js"></script>{% endif %}
 </body>
 </html>
