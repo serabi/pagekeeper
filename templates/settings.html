@@ -129,10 +129,29 @@
                 <div class="tab-panel active" id="panel-general" role="tabpanel" aria-labelledby="tab-general" aria-hidden="false">
                     <div class="panel-header">
                         <h2>General</h2>
-                        <p>Logging and system info.</p>
+                        <p>Appearance, timezone and logging.</p>
                     </div>
 
                     <div class="field-grid">
+                        <div class="form-group">
+                            <label for="appearance-theme">Theme</label>
+                            <select id="appearance-theme" aria-describedby="theme-help">
+                                <optgroup label="Catppuccin">
+                                    <option value="mocha">Mocha</option>
+                                    <option value="macchiato">Macchiato</option>
+                                    <option value="frappe">Frappé</option>
+                                    <option value="latte">Latte</option>
+                                </optgroup>
+                                <optgroup label="Organized Glitter">
+                                    <option value="lilac-dusk-dark">Lilac Dusk · Dark</option>
+                                    <option value="lilac-dusk-light">Lilac Dusk · Light</option>
+                                    <option value="raspberry-sunrise-dark">Raspberry Sunrise · Dark</option>
+                                    <option value="raspberry-sunrise-light">Raspberry Sunrise · Light</option>
+                                </optgroup>
+                                <option value="vici">VICI Retro</option>
+                            </select>
+                            <div class="help-text" id="theme-help">Applies immediately in this browser.</div>
+                        </div>
                         <div class="form-group">
                             <label for="timezone">Timezone</label>
                             <input type="text" id="timezone" name="TZ" value="{{ get_val('TZ') }}"
