@@ -20,6 +20,7 @@ from ebooklib import epub
 
 from src.utils.koreader_xpath import KoReaderXPathService
 from src.utils.locator_search import LocatorSearchService
+from src.utils.managed_epub import managed_digest, managed_path
 from src.utils.path_utils import is_safe_path_within
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,8 @@ class EbookParser:
     # =========================================================================
 
     def resolve_book_path(self, filename):
+        if managed_digest(filename):
+            return managed_path(self.epub_cache_dir, filename)
         try:
             safe_name = glob.escape(filename)
             return next(self.books_dir.glob(f"**/{safe_name}"))

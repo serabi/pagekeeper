@@ -12,6 +12,7 @@ from src.db.book_repository import KoSyncOwnershipConflict
 from src.db.models import Book, StorytellerSubmission
 from src.services.kosync_service import ensure_kosync_document
 from src.utils.logging_utils import sanitize_log_data
+from src.utils.managed_epub import REVIEW_EPUB, is_calibre_book
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,9 @@ class BookIntakeService:
         self.attempt_hardcover_automatch = attempt_hardcover_automatch
 
     def import_audio_only(self, *, abs_id, title, duration, author=None, subtitle=None) -> Book:
+        existing = self.database_service.get_book_by_abs_id(abs_id)
+        if is_calibre_book(existing):
+            return existing
         book = Book(
             abs_id=abs_id,
             title=title,
@@ -157,6 +161,8 @@ class BookIntakeService:
         book = self.database_service.get_book_by_ref(abs_id)
         if not book:
             return IntakeResult(error="Book not found", status_code=404)
+        if is_calibre_book(book):
+            return IntakeResult(error=REVIEW_EPUB, status_code=409)
 
         bl_book, bl_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
         if ebook_source_id and not bl_book:
@@ -470,6 +476,8 @@ class BookIntakeService:
 
         current_book = self.database_service.get_book_by_ref(abs_id)
         existing_book = self.database_service.get_book_by_kosync_id(kosync_doc_id)
+        if is_calibre_book(current_book) or is_calibre_book(existing_book):
+            return IntakeResult(error=REVIEW_EPUB, status_code=409)
         if not isinstance(getattr(existing_book, "id", None), int):
             existing_book = None
         merge_book = (

@@ -25,6 +25,7 @@ class CalibreBook:
     title: str
     authors: str
     path: str
+    uuid: str
     thumbnail_version: str = ""
 
 
@@ -209,6 +210,7 @@ class CalibreCatalog:
                 title,
                 authors,
                 f"/get/epub/{number}/{quote(self.library, safe='')}",
+                uuid,
                 thumbnail_version,
             )
 

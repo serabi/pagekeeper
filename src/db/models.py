@@ -101,6 +101,8 @@ class Book(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     abs_id = Column(String(255), unique=True, nullable=True, index=True)
     title = Column(String(500))
+    calibre_source_id = Column(String(160), nullable=True, unique=True, index=True)
+    calibre_filename = Column(String(500), nullable=True)
     ebook_filename = Column(String(500), index=True)
     original_ebook_filename = Column(String(500))
     kosync_doc_id = Column(String(255), index=True)
