@@ -237,6 +237,8 @@ See [Calibre setup, sending and edition changes](BOOKFUSION.md#send-an-epub-from
 
 An ebook library manager. PageKeeper can fetch ebook metadata and files through Grimmory's API, removing the need for a direct volume mount.
 
+To read on a Kobo, follow the [Kobo setup](KOBO.md).
+
 Configure in **Settings > Grimmory**:
 
 | Field | Description |
@@ -717,7 +719,7 @@ The server starts at `http://localhost:4477` with the database at `data/database
 
 ### Running Tests
 
-Tests require Docker (for `epubcfi` and `ffmpeg` dependencies):
+Tests require Docker (for the `ffmpeg` dependency):
 
 ```bash
 ./run-tests.sh                              # Full suite
