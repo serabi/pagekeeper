@@ -60,9 +60,9 @@ An empty library is normal. Open **Settings** to connect a service, or [mount a 
 |---|---|
 | [Audiobookshelf](https://www.audiobookshelf.org/) | Main audiobook server |
 | [KOReader](https://koreader.rocks/) (via KoSync) | E-ink reader progress (Boox, Kobo, jailbroken Kindle, etc.) |
-| [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) | Audiobook companion app with synced EPUB3 support |
+| [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) | Two-way progress sync, book uploads and read-aloud alignment on v3, with v2 compatibility |
 | [Calibre Desktop](BOOKFUSION.md#send-an-epub-from-calibre-desktop) | Browse EPUBs, track a book, pair it with an audiobook or send it to BookFusion |
-| [Grimmory](https://github.com/grimmory) | Ebook library and shelf manager |
+| [Grimmory](https://github.com/grimmory-tools/grimmory) | Ebook library and shelf manager, with [Kobo sync](KOBO.md) |
 | [Hardcover](https://hardcover.app/) | Reading progress, status, ratings and dates |
 | [BookFusion](https://bookfusion.com/) | [Send EPUBs, import highlights and track progress](BOOKFUSION.md), including experimental two-way Audiobookshelf sync |
 
@@ -150,7 +150,7 @@ docker compose up -d
 By default, `docker-compose.example.yml` uses the `latest` tag. To pin to a specific release:
 
 ```yaml
-image: ghcr.io/serabi/pagekeeper:0.1.20
+image: ghcr.io/serabi/pagekeeper:0.1.21
 ```
 
 Available tags are listed on the [packages page](https://github.com/serabi/pagekeeper/pkgs/container/pagekeeper).
@@ -161,7 +161,7 @@ Available tags are listed on the [packages page](https://github.com/serabi/pagek
 
 The core app — sync, dashboard, reading tracker, database — runs on ARM64 (including Raspberry Pi 4/5) with no changes. Expect **~80–150 MB RAM** for normal use.
 
-The published Docker image includes an ARM64 build with `faster-whisper`. If [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) has already aligned your book, PageKeeper can use those timings and skip transcription.
+The published Docker image includes an ARM64 build with `faster-whisper`. If [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) has already aligned your book, PageKeeper can reuse those timings. [Storyteller v3 setup](FULL-INSTALLATION-GUIDE.md#storyteller) requires only a server URL and account for direct uploads and alignment.
 
 Local Whisper transcription uses more memory than tracking alone. The `base` model needs **~1 GB RAM**, while `large-v3` can require **4–8 GB**.
 

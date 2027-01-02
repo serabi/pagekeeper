@@ -844,9 +844,8 @@ html[data-theme="vici"] .shelf-toolbar h2 {
   letter-spacing: -0.04em;
 }
 
-html[data-theme="vici"] .shelf-toolbar::before {
+.shelf-brand {
   display: none;
-  outline-color: #5a3826;
 }
 
 html[data-theme="vici"] #dashboard-search,
@@ -915,10 +914,12 @@ html[data-theme="vici"] #all-books-grid .book-author {
     gap: 13px;
   }
 
-  html[data-theme="vici"] .shelf-toolbar::before {
+  html[data-theme="vici"] .shelf-brand {
+    --book-paper: var(--vici-cream);
     display: block;
+    color: #be2923;
     width: 30px;
-    margin-left: 6px;
+    height: 33px;
   }
 
   html[data-theme="vici"] .shelf-toolbar h2 {

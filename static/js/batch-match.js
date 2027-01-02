@@ -54,6 +54,8 @@ function updateBatchActionState() {
     var hasAudiobook = Boolean(selectionState.audiobook);
     var hasEbook = Boolean(selectionState.ebook);
     var hasStoryteller = Boolean(selectionState.storyteller);
+    var selectedStoryteller = document.querySelector('.st-card.selected');
+    document.getElementById('selected_storyteller_title').value = selectedStoryteller?.dataset.title || '';
     var hasLinkedSource = hasEbook || hasStoryteller;
     var hasAnything = hasAudiobook || hasLinkedSource;
 
@@ -95,7 +97,7 @@ function updateBatchActionState() {
     }
 
     if (hasStoryteller) {
-        statusLabel.textContent = 'Queue will use Storyteller as the linked source.';
+        statusLabel.textContent = 'PageKeeper will save the original EPUB from Storyteller when available.';
         return;
     }
 

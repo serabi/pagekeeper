@@ -4,6 +4,19 @@
 
     function updateTint() {
         document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.body).backgroundColor;
+
+        const icon = document.querySelector('.sidebar-brand .app-icon');
+        const favicon = document.querySelector('link[rel="icon"]');
+        if (!icon || !favicon) return;
+
+        const style = getComputedStyle(icon);
+        const book = icon.cloneNode(true);
+        book.style.color = style.color;
+        book.style.setProperty('--book-paper', style.getPropertyValue('--book-paper'));
+        book.style.backgroundColor = 'var(--book-paper)';
+        book.setAttribute('viewBox', '-13 -6 96 96');
+        favicon.type = 'image/svg+xml';
+        favicon.href = 'data:image/svg+xml,' + encodeURIComponent(book.outerHTML);
     }
 
     for (const [name, fallback] of Object.entries(defaults)) {

@@ -66,16 +66,8 @@ class ABSEbookSyncClient(SyncClient):
         )
 
     def get_text_from_current_state(self, book: Book, state: ServiceState) -> str | None:
-        cfi = state.current.get("cfi")
-        pct = state.current.get("pct")
         epub = book.ebook_filename
-        if cfi and epub:
-            txt = self.ebook_parser.get_text_around_cfi(epub, cfi)
-            if txt:
-                return txt
-        if pct is not None and epub:
-            return self.ebook_parser.get_text_at_percentage(epub, pct)
-        return None
+        return self.ebook_parser.get_text_at_position(epub, state.current) if epub else None
 
     def update_progress(self, book: Book, request: UpdateProgressRequest) -> SyncResult:
         locator = request.locator_result

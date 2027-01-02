@@ -21,7 +21,7 @@ def test_navigation_shell_exposes_primary_and_utility_destinations(flask_app):
     assert "<span>Reading Activity</span>" in html
     assert '<span class="sidebar-label">Logs</span>' in html
     assert html.index('href="/match"') < html.index('href="/suggestions"')
-    assert "/static/icon.png" in html
+    assert '<svg class="app-icon"' in html
     assert "/static/grimmory-app.png" not in html
 
 

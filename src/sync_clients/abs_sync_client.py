@@ -191,7 +191,7 @@ class ABSSyncClient(SyncClient):
 
     def update_progress(self, book: Book, request: UpdateProgressRequest) -> SyncResult:
         book_title = book.title or "Unknown Book"
-        if request.locator_result.percentage == 0.0:
+        if request.locator_result.percentage == 0.0 and not request.audio_percentage:
             logger.info(f"'{book_title}' Locator percentage is 0.0% — Setting ABS progress to start of book")
             result, final_ts = self._update_abs_progress_with_offset(book.abs_id, 0.0)
             updated_state = {"ts": final_ts, "pct": 0.0}
@@ -200,7 +200,9 @@ class ABSSyncClient(SyncClient):
         # [FIX] Route DB_MANAGED books to AlignmentService, Legacy books to Transcriber
         ts_for_text = None
 
-        if book.transcript_file == TRANSCRIPT_DB_MANAGED and self.alignment_service:
+        if request.audio_percentage is not None and book.duration:
+            ts_for_text = request.audio_percentage * book.duration
+        elif book.transcript_file == TRANSCRIPT_DB_MANAGED and self.alignment_service:
             # New Path: Use Database Alignment
             # We use the match_index (character offset) found by the EbookParser
             char_index = request.locator_result.match_index

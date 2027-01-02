@@ -1,12 +1,18 @@
 """Cover URL resolution waterfall for book display."""
 
 
+def storyteller_cover_url(book_uuid):
+    return f"/covers/storyteller-{book_uuid}.jpg"
+
+
 def resolve_placeholder_logo(book, book_type, grimmory_meta):
     """Determine the placeholder logo based on a book's primary source."""
     if (book.abs_id or "").startswith("bf-"):
         return "/static/bookfusion-logo.svg"
     elif book_type == "ebook-only" and grimmory_meta:
         return "/static/grimmory.png"
+    elif book_type == "ebook-only" and getattr(book, "storyteller_uuid", None):
+        return "/static/Storyteller_Logo.png"
     elif book.abs_id:
         return "/static/audiobookshelf.png"
     return None
@@ -16,7 +22,7 @@ def resolve_book_covers(book, book_type, grimmory_meta=None, hardcover_details=N
     """Resolve cover URLs for a book using the priority waterfall.
 
     Priority chain:
-        custom_cover_url -> Grimmory cover -> KoSync cover -> Hardcover cover
+        custom_cover_url -> Grimmory cover -> KoSync cover -> Hardcover cover -> Storyteller cover
 
     When no custom cover is set and an ABS cover is available, the ABS cover
     becomes the primary ``cover_url`` and the best non-ABS source becomes
@@ -49,6 +55,9 @@ def resolve_book_covers(book, book_type, grimmory_meta=None, hardcover_details=N
     # Hardcover cover fallback
     if not cover_url and hardcover_details:
         cover_url = hardcover_details.hardcover_cover_url
+
+    if not cover_url and isinstance(getattr(book, "storyteller_uuid", None), str) and book.storyteller_uuid:
+        cover_url = storyteller_cover_url(book.storyteller_uuid)
 
     non_abs_cover_url = cover_url
     if not custom_cover_url and abs_cover_url:

@@ -279,7 +279,7 @@
                 <div class="tab-panel" id="panel-storyteller" role="tabpanel" aria-labelledby="tab-storyteller" aria-hidden="true" hidden>
                     <div class="panel-header">
                         <h2>Storyteller</h2>
-                        <p>Storyteller connection and narrated EPUB sync.</p>
+                        <p>Sync reading and listening progress with Storyteller. PageKeeper detects v3 automatically.</p>
                     </div>
 
                     <div class="sub-section">
@@ -291,7 +291,7 @@
                             </div>
                             {{ service_urls('STORYTELLER', get_val('STORYTELLER_API_URL')) }}
                             <div class="form-group">
-                                <label>Username</label>
+                                <label>Username or email</label>
                                 <input type="text" name="STORYTELLER_USER" value="{{ get_val('STORYTELLER_USER') }}">
                             </div>
                             {{ secret_field('Password', 'STORYTELLER_PASSWORD', get_val('STORYTELLER_PASSWORD')) }}
@@ -299,13 +299,13 @@
                                 <label>Assets Directory</label>
                                 <input type="text" name="STORYTELLER_ASSETS_DIR" value="{{ get_val('STORYTELLER_ASSETS_DIR') }}"
                                     placeholder="/storyteller-data">
-                                <div class="help-text">Mount Storyteller's data directory for native wordTimeline alignment. Bypasses Whisper transcription when word-level timing data is available.</div>
+                                <div class="help-text">Optional for v2. Mount the directory containing the assets folder to read word-level timing. Leave blank for v3.</div>
                             </div>
                             <div class="form-group full-width">
                                 <label>Import Directory</label>
                                 <input type="text" name="STORYTELLER_IMPORT_DIR" value="{{ get_val('STORYTELLER_IMPORT_DIR') }}"
                                     placeholder="/storyteller-import">
-                                <div class="help-text">Mount Storyteller's /import directory here. Books submitted for narrated EPUB3 creation will be copied from Audiobookshelf and Grimmory to this path.</div>
+                                <div class="help-text">Leave blank to upload directly to Storyteller, or enter the path to a shared folder that Storyteller watches for imports.</div>
                             </div>
                             <div class="form-group">
                                 <label for="STORYTELLER_FORCE_MODE">Force Storyteller (skip Whisper)</label>
@@ -316,7 +316,7 @@
                                         <span class="slider"></span>
                                     </label>
                                 </div>
-                                <div class="help-text">When enabled, all books are automatically submitted to Storyteller for alignment instead of using Whisper transcription. The Storyteller checkbox on the match page will be pre-checked and cannot be unchecked.</div>
+                                <div class="help-text">Require Storyteller alignment for audiobook and EPUB pairs. PageKeeper uploads unlinked pairs automatically and stops if alignment fails.</div>
                             </div>
                         </div>
                     </div>
@@ -773,7 +773,7 @@
                             <label>Storyteller Import Detect Timeout (seconds)</label>
                             <input type="number" step="1" min="30" name="STORYTELLER_IMPORT_DETECT_TIMEOUT"
                                 value="{{ get_val('STORYTELLER_IMPORT_DETECT_TIMEOUT', '120') }}">
-                            <div class="help-text">How long to wait for Storyteller to detect imported files before giving up. Increase for large audiobooks on slower systems.</div>
+                            <div class="help-text">For watched folders, how long to wait for the initial import before checking again in the background.</div>
                         </div>
                         <div class="form-group">
                             <label>Fuzzy Match Threshold</label>

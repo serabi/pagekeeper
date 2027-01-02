@@ -74,7 +74,7 @@
         if (stHelperText) {
             stHelperText.textContent = (mode === 'ebook')
                 ? 'If this book already exists in Storyteller, select it to sync your reading position.'
-                : 'If this book already exists in Storyteller, select it to sync your reading position and use its word-level timings for more precise audio-to-text alignment.';
+                : 'Select an edition to sync progress and reuse its read-aloud timing. If you leave the ebook blank, PageKeeper saves the original EPUB from Storyteller when available.';
         }
         var stSubmitOption = document.querySelector('.storyteller-submit-option');
         var stSubmitDetail = document.querySelector('.storyteller-submit-detail');
@@ -199,6 +199,10 @@
         var ebVal = eb ? eb.value : '';
         var stVal = st ? st.value : '';
         var hasText = ebVal !== '' || stVal !== '';
+        var stInput = document.getElementById('input_storyteller_title');
+        if (stInput) {
+            stInput.value = stVal ? st.closest('.st-option').querySelector('.resource-title').textContent.trim() : '';
+        }
 
         if (isPairingReview) {
             btn.type = 'submit';
@@ -310,7 +314,7 @@
                 document.getElementById('input_action').value = '';
                 status.textContent = ready
                     ? 'Ready to create mapping.'
-                    : 'Select an ebook to complete the mapping.';
+                    : hasStorytellerSection ? 'Select an ebook or Storyteller edition.' : 'Select an ebook to complete the mapping.';
                 status.dataset.state = ready ? 'ready' : 'warning';
             }
         } else if (currentMode === 'audio') {
@@ -346,13 +350,6 @@
         var radio = element.querySelector('input[type="radio"]');
         if (radio) radio.checked = true;
 
-        if (groupName === 'storyteller_uuid') {
-            var titleEl = element.querySelector('.resource-title');
-            var stInput = document.getElementById('input_storyteller_title');
-            if (stInput) {
-                stInput.value = (radio && radio.value) ? (titleEl ? titleEl.textContent.trim() : '') : '';
-            }
-        }
         if (groupName === 'ebook_filename') {
             var sourceInput = document.getElementById('input_ebook_source_id');
             if (sourceInput) sourceInput.value = element.dataset.pairingId || '';

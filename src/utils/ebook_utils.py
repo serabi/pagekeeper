@@ -13,11 +13,13 @@ import os
 import threading
 from collections import OrderedDict
 from pathlib import Path
+from urllib.parse import unquote
 
 import ebooklib
 from bs4 import BeautifulSoup
 from ebooklib import epub
 
+from src.utils.epub_cfi import CfiError, find_chapter, read_cfi, resolve_point
 from src.utils.koreader_xpath import KoReaderXPathService
 from src.utils.locator_search import LocatorSearchService
 from src.utils.managed_epub import managed_digest, managed_path
@@ -239,23 +241,37 @@ class EbookParser:
             logger.error(f"Failed to parse EPUB '{filepath}': {e}")
             return "", []
 
-    def get_text_at_percentage(self, filename, percentage):
-        """Get text snippet at a given percentage through the book."""
+    def get_text_at_position(self, filename, position):
+        """Get the text that starts at a reader's position, from the most precise field available."""
         try:
-            book_path = self.resolve_book_path(filename)
-            full_text, spine_map = self.extract_text_and_map(book_path)
-
+            full_text, spine_map = self.extract_text_and_map(self.resolve_book_path(filename))
             if not full_text:
                 return None
-
-            target_pos = int(len(full_text) * percentage)
-            start = max(0, target_pos - 400)
-            end = min(len(full_text), target_pos + 400)
-
-            return full_text[start:end]
+            start = self._position_offset(full_text, spine_map, position)
+            # Text search locates the beginning of this excerpt, so it must not start before the reader.
+            return None if start is None else full_text[start : start + 400] or full_text[-400:]
         except Exception as e:
-            logger.error(f"Error getting text at percentage: {e}")
+            logger.error(f"Error getting text at position: {e}")
             return None
+
+    @staticmethod
+    def _position_offset(full_text, spine_map, position):
+        if position.get("cfi"):
+            try:
+                index, steps, offset = read_cfi(position["cfi"])
+                return resolve_point(find_chapter(spine_map, index), steps, offset)
+            except CfiError:
+                logger.debug("CFI does not match this EPUB, using a less precise position")
+        href, chapter_pct = position.get("href"), position.get("chapter_pct")
+        if href and chapter_pct is not None:
+            # Readers report paths from the EPUB root. The spine's are relative to the package file.
+            path = "/" + unquote(href.partition("#")[0]).lstrip("/")
+            chapters = [item for item in spine_map if path.endswith("/" + unquote(item["href"]))]
+            if chapters:
+                chapter = max(chapters, key=lambda item: len(item["href"]))
+                return chapter["start"] + int((chapter["end"] - chapter["start"]) * chapter_pct)
+        pct = position.get("pct")
+        return None if pct is None else int(len(full_text) * pct)
 
     # =========================================================================
     # Delegated: KOReader XPath generation/resolution
@@ -322,15 +338,4 @@ class EbookParser:
             return self._locator.resolve_locator_id(full_text, spine_map, href, fragment_id)
         except Exception as e:
             logger.error(f"Error resolving locator ID '{fragment_id}' in '{filename}': {e}")
-            return None
-
-    def get_text_around_cfi(self, filename, cfi, context=50):
-        try:
-            book_path = self.resolve_book_path(filename)
-            full_text, spine_map = self.extract_text_and_map(book_path)
-            if not full_text:
-                return None
-            return self._locator.get_text_around_cfi(full_text, spine_map, cfi, context)
-        except Exception as e:
-            logger.error(f"Error using epubcfi library for '{cfi}': {e}")
             return None

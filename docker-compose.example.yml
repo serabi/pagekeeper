@@ -33,8 +33,8 @@ services:
       # === OPTIONAL ===
       # - /path/to/ebooks:/books:ro     # Local EPUBs for Add Book
       # === STORYTELLER (OPTIONAL) ===
-      # - /path/to/storyteller/processing:/storyteller-data:ro   # Storyteller's processing dir (for word-level alignment)
-      # - /path/to/storyteller/import:/storyteller-import:rw     # Storyteller's import dir (for submitting books)
+      # - /path/to/storyteller/processing:/storyteller-data:ro   # v2 word timing only. Leave unmounted for v3.
+      # - /path/to/storyteller/import:/storyteller-import:rw     # Optional watched folder. Leave unmounted for direct uploads.
 
     ports:
       - "4477:4477"   # Admin Dashboard (Keep Internal/LAN)
