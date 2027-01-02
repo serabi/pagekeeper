@@ -6,7 +6,7 @@
     const notice = document.getElementById('calibre-relink');
 
     function updateAction() {
-        button.removeAttribute('aria-disabled');
+        if (button.hasAttribute('aria-disabled')) return;
         const pairing = Boolean(form.elements.audiobook_id?.value);
         const sending = form.elements.send_bookfusion?.checked;
         if (notice) notice.hidden = !pairing;
@@ -28,6 +28,9 @@
         button.textContent = 'Saving…';
     });
     form.addEventListener('change', updateAction);
-    window.addEventListener('pageshow', updateAction);
+    window.addEventListener('pageshow', () => {
+        button.removeAttribute('aria-disabled');
+        updateAction();
+    });
     updateAction();
 })();
