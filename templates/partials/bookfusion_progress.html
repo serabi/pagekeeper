@@ -48,7 +48,7 @@
     </div>
     {% endif %}
     {% if bookfusion_progress_available and bookfusion_upload_eligible and not integrations.bookfusion %}
-    <div class="bp-conn-note">Not in BookFusion yet? <button type="button" class="bp-link" data-action="send-to-bookfusion">Send this EPUB</button></div>
+    <div class="bp-conn-note">{% if not bookfusion_progress_link %}Not in BookFusion yet? {% endif %}<button type="button" class="bp-link" data-action="send-to-bookfusion">Send this EPUB</button></div>
     {% endif %}
     <p class="bp-feedback" role="status" id="bf-progress-status"></p>
 </div>
