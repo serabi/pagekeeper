@@ -104,11 +104,13 @@ When a position change is detected, PageKeeper converts it to every other format
 
 ---
 
-## Choose a theme
+## Choose a theme and font
 
 Open **Settings → General → Theme** to switch between nine themes. PageKeeper starts with Catppuccin Macchiato. You can also choose Mocha, Frappé, Latte, VICI Retro, or the light and dark versions of Lilac Dusk and Raspberry Sunrise.
 
-Your choice applies immediately and stays in this browser. You can use a different theme on each device.
+Under **Body font**, choose **OpenMono Kinky** for monospaced text or **Theme default** to restore the original font. Headings keep their theme’s typeface.
+
+Both choices apply immediately and stay in this browser.
 
 ![General settings with Macchiato selected in the Theme menu](static/settings-macchiato.png)
 
