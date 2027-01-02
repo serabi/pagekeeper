@@ -4,29 +4,29 @@ Verifies compatibility with kosync-dotnet behavior.
 """
 
 import os
-import shutil
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
-# Set test environment
-TEST_DIR = "/tmp/test_kosync"
-os.environ["DATA_DIR"] = TEST_DIR
-os.environ["KOSYNC_USER"] = "testuser"
-os.environ["KOSYNC_KEY"] = "testpass"
-
-
-# Ensure test directory exists
-if os.path.exists(TEST_DIR):
-    shutil.rmtree(TEST_DIR)
-os.makedirs(TEST_DIR, exist_ok=True)
-
-# Initialize DB service with test path
 from src.db.database_service import DatabaseService
 from src.db.models import Book, KosyncDocument, State
+
+_test_context = ExitStack()
+TEST_DIR: str
+
+
+def setUpModule():
+    global TEST_DIR
+    TEST_DIR = _test_context.enter_context(tempfile.TemporaryDirectory(prefix="test_kosync_"))
+    _test_context.enter_context(patch.dict(os.environ, DATA_DIR=TEST_DIR, KOSYNC_USER="testuser", KOSYNC_KEY="testpass"))
+
+
+def tearDownModule():
+    _test_context.close()
 
 
 class TestKosyncDocument(unittest.TestCase):
@@ -37,6 +37,7 @@ class TestKosyncDocument(unittest.TestCase):
         """Set up test database."""
         cls.db_path = os.path.join(TEST_DIR, "test.db")
         cls.db_service = DatabaseService(cls.db_path)
+        cls.addClassCleanup(cls.db_service.db_manager.close)
 
     def setUp(self):
         """Clean tables before each test."""
@@ -370,6 +371,7 @@ class TestKosyncEndpoints(unittest.TestCase):
         from src import web_server
 
         cls.database_service = DatabaseService(cls.db_path)
+        cls.addClassCleanup(cls.database_service.db_manager.close)
         # Use MockContainer to avoid epubcfi import chain
         cls.mock_container = _KosyncMockContainer()
         # create_app bootstraps settings into os.environ; snapshot and restore
@@ -838,6 +840,7 @@ class TestCleanupCacheTraversal(unittest.TestCase):
         from src import web_server
 
         cls.database_service = DatabaseService(cls.db_path)
+        cls.addClassCleanup(cls.database_service.db_manager.close)
         cls.mock_container = _KosyncMockContainer()
         # create_app bootstraps settings into os.environ; snapshot and restore
         # so feature flags (e.g. GRIMMORY_ENABLED) do not leak into later tests.
