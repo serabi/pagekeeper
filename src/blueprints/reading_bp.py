@@ -648,7 +648,10 @@ def update_progress(book_ref):
 @reading_bp.route("/api/reading/book/<int:book_id>/reread", methods=["POST"])
 def start_reread(book_id):
     book = get_book_or_404(book_id)
-    result = get_container().sync_manager().progress_reset_service.start_reread(book.id)
+    data = request.get_json(silent=True)
+    result = get_container().sync_manager().progress_reset_service.start_reread(
+        book.id, unlink_bookfusion=isinstance(data, dict) and data.get("unlink_bookfusion") is True,
+    )
     return jsonify(result), 200 if result["success"] else 409
 
 

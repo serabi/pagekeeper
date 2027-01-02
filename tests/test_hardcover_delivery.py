@@ -345,9 +345,11 @@ def test_resolve_uses_provider_id_and_asin_for_an_actual_audiobook(shelf, web):
     assert response.json["book_id"] == 24
 
 
-def test_cover_change_and_offline_unlink_preserve_local_history_and_cancel_delivery(shelf, web):
+@pytest.mark.parametrize("reader_state", ["bookfusion", "bookfusion_local"])
+def test_cover_change_and_offline_unlink_preserve_local_history_and_cancel_delivery(shelf, web, reader_state):
     db, book, api, container = shelf
     db.add_reading_journal(book.id, event="started")
+    db.save_state(State(book_id=book.id, client_name=reader_state, percentage=0.4, last_updated=1))
     db.save_state(State(book_id=book.id, client_name="hardcover", percentage=0.1))
     api.update_progress.return_value = None
     ReadingService(db).set_progress(book.id, 0.6, container)
@@ -366,6 +368,7 @@ def test_cover_change_and_offline_unlink_preserve_local_history_and_cancel_deliv
     assert db.get_hardcover_details(book.id) is None
     assert db.get_state(book.id, "hardcover") is None
     assert db.get_state(book.id, "manual").percentage == 0.6
+    assert db.get_state(book.id, reader_state).percentage == 0.4
     assert db.get_reading_journals(book.id)[0].event == "started"
     assert db.get_book_by_id(book.id).custom_cover_url == cover
     api.update_progress.assert_called_once()
@@ -382,6 +385,27 @@ def test_explicit_audio_and_status_only_links_override_default_ebook_format(shel
     ReadingService(db).set_progress(book.id, 0.6, container)
     api.update_progress.assert_called_once()
     assert not db.get_hardcover_details(book.id).has_pending_sync
+
+
+def test_reread_requires_confirmation_to_detach_bookfusion_and_preserves_history(shelf, web):
+    db, book, api, container = shelf
+    book.ebook_filename = "lighthouse.epub"
+    db.save_book(book)
+    db.link_bookfusion_progress(book, "73", book.title, "a" * 64)
+    db.save_state(State(book_id=book.id, client_name="bookfusion", percentage=1, last_updated=1))
+    ReadingService(db).mark_complete_with_sync(book.id, container)
+    api.get_latest_read.return_value = {"id": 31, "finished_at": "2025-01-10"}
+    api.create_read_with_dates.return_value = 32
+
+    url = f"/api/reading/book/{book.id}/reread"
+    assert web.post(url).status_code == 409
+    assert db.get_book_by_id(book.id).status == "completed"
+    assert db.get_bookfusion_progress_link(book.id).user_book_id == "73"
+    assert web.post(url, json={"unlink_bookfusion": True}).json["success"]
+    assert db.get_bookfusion_progress_link(book.id) is None
+    assert not db.get_states_for_book(book.id)
+    assert db.get_hardcover_details(book.id).hardcover_user_book_read_id == 32
+    assert any(entry.event == "finished" for entry in db.get_reading_journals(book.id))
 
 
 def test_reread_after_a_lost_insert_response_reuses_the_new_session(shelf, web):
