@@ -51,7 +51,7 @@
         currentPhase = (mode === 'match') ? 'select-audio' : 'done';
 
         clearSelections('audiobook_id');
-        if (mode === 'audio') clearSelections('ebook_filename');
+        if (mode !== 'ebook') clearSelections('ebook_filename');
         clearSelections('storyteller_uuid');
 
         // Restore storyteller default (skip selected) and clear stale title
