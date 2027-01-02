@@ -172,7 +172,7 @@
                         <button class="r-hero-action-btn" onclick="rdAction('dnf')">Mark DNF</button>
                         <button class="r-hero-action-btn" onclick="rdAction('complete')">Mark Complete</button>
                         {% elif book.status == 'completed' %}
-                        <button class="r-hero-action-btn" onclick="startReread({{ book.id }})">Read Again</button>
+                        <button class="r-hero-action-btn" onclick="startReread({{ book.id }}{% if bookfusion_progress_link %}, true{% endif %})">Read Again</button>
                         {% endif %}
 
                         <button class="r-hero-action-btn r-hero-action-btn--danger" onclick="rdAction('delete')">Delete</button>

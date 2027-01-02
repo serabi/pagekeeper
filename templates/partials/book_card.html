@@ -377,7 +377,7 @@ else 0 %}
                         <button class="card-menu-item" onclick='dnfBook({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark DNF</button>
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         {% elif mapping.status == 'completed' %}
-                        <button type="button" class="card-menu-item" onclick='closeAllMenus(); startReread({{ mapping.id }})'>Read Again</button>
+                        <button type="button" class="card-menu-item" onclick='closeAllMenus(); startReread({{ mapping.id }}{% if mapping.bookfusion_progress_linked %}, true{% endif %})'>Read Again</button>
                         {% else %}
                         <button class="card-menu-item" onclick='markComplete({{ mapping.id }}, {{ mapping.title|tojson }})'>Mark Complete</button>
                         <button type="button" class="card-menu-item card-menu-warning"

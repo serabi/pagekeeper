@@ -41,12 +41,17 @@ class ReadingRepository(BaseRepository):
             session.expunge(obj)
             return obj
 
-    def begin_reread(self, book_id, *, hardcover_status):
+    def begin_reread(self, book_id, *, hardcover_status, unlink_bookfusion=False):
         """Archive the previous dates and start a new read in one transaction."""
         with self.get_session() as session:
             book = session.get(Book, book_id)
             if not book or book.status != "completed":
                 raise ValueError("Only a completed book can be read again.")
+            pairing = session.get(BookFusionProgressLink, book_id)
+            if pairing:
+                if not unlink_bookfusion:
+                    raise ValueError("BookFusion progress is linked. Refresh and confirm unlinking before starting a new read.")
+                session.delete(pairing)
             details = session.query(HardcoverDetails).filter_by(book_id=book_id).first()
             linked = details and details.hardcover_book_id and details.matched_by != "cover_picker"
             if linked:

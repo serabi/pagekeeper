@@ -35,7 +35,7 @@ class ProgressResetService:
         self._pending_clears = pending_clears
         self._pending_clears_lock = pending_clears_lock
 
-    def start_reread(self, book_id):
+    def start_reread(self, book_id, *, unlink_bookfusion=False):
         busy = {"success": False, "error": "A sync is in progress. Try again when it finishes."}
         if not self._sync_lock.acquire(blocking=False):
             return busy
@@ -44,7 +44,9 @@ class ProgressResetService:
                 if not acquired:
                     return busy
                 try:
-                    linked = self.database_service.begin_reread(book_id, hardcover_status=HC_CURRENTLY_READING)
+                    linked = self.database_service.begin_reread(
+                        book_id, hardcover_status=HC_CURRENTLY_READING, unlink_bookfusion=unlink_bookfusion,
+                    )
                 except ValueError as exc:
                     return {"success": False, "error": str(exc)}
                 result = {"success": True, "status": "active", "previous_status": "completed"}

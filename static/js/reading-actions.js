@@ -16,14 +16,20 @@ function reloadAfterReadingChange(data) {
     showReadingDelivery(data, () => location.reload());
 }
 
-function startReread(bookId) {
+function startReread(bookId, unlinkBookFusion = false) {
     PKModal.confirm({
         title: 'Read Again',
-        message: 'Start at 0% and reset connected readers? Your journal and previous Hardcover reads will be kept.',
+        message: unlinkBookFusion
+            ? 'Start at 0% and reset other readers? PageKeeper will unlink BookFusion progress and keep your place there, your journal and previous Hardcover reads.'
+            : 'Start at 0% and reset connected readers? Your journal and previous Hardcover reads will be kept.',
         confirmLabel: 'Read Again',
         onConfirm: async function() {
             try {
-                const response = await fetch('/api/reading/book/' + encodeURIComponent(bookId) + '/reread', { method: 'POST' });
+                const response = await fetch('/api/reading/book/' + encodeURIComponent(bookId) + '/reread', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ unlink_bookfusion: unlinkBookFusion }),
+                });
                 const data = await response.json();
                 if (!data.success) {
                     PKModal.alert({ title: 'Could not start a new read', message: data.error });

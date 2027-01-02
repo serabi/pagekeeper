@@ -50,16 +50,20 @@ You can use as few or as many of the above services as you want. None are requir
 Add your token in Settings and use Test Connection. On a book, choose Hardcover to
 link it by title, URL or ID. Pick an edition with pages or an audio duration, or
 choose no specific edition for status tracking without progress. You can enter a
-percentage on the book page even without a connected reader.
+percentage on the book page even without a connected reader. New positions from
+a paired BookFusion ebook also update Hardcover without an audiobook.
 
 PageKeeper retries pending progress and status changes when sync runs. Edit dates
 locally in the journal, then use the date controls to send or import corrections.
 If you see **Check read**, review the latest session on Hardcover. If its start
 falls after your local finish, check both dates in PageKeeper and sync the dates
 to confirm the correction. A different or finished read stays protected.
+
 Use **Read Again** on a completed book to start at zero and keep previous reads.
-**Unlink** cancels pending changes for that book and leaves your Hardcover history
-and PageKeeper journal intact.
+If BookFusion progress is linked, confirm unlinking it first. Your place in
+BookFusion stays unchanged. **Unlink** in the Hardcover menu cancels pending
+changes for that book and leaves your Hardcover history and PageKeeper journal
+intact.
 
 ---
 
