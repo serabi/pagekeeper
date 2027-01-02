@@ -616,6 +616,16 @@ class SyncManager:
         config = self._fetch_states_parallel(
             book, prev_states_by_client, title_snip, bulk_states_per_client, active_clients
         )
+        # Readers that have not moved since a manual edit can still receive pushes.
+        # Their old positions must not trigger a sync or win leader selection.
+        manual = prev_states_by_client.get("manual")
+        if manual and manual.last_updated:
+            for name in list(config):
+                previous = prev_states_by_client.get(name.lower())
+                if previous and (previous.last_updated or 0) > manual.last_updated:
+                    continue
+                if not self._has_significant_delta(name, config, book):
+                    del config[name]
         if not config:
             return
         # Check for ABS offline condition (only for audiobook mode)
