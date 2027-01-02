@@ -140,6 +140,8 @@ def test_completion_retry_uses_the_dates_actually_sent(linked_book, hardcover):
     http.side_effect = [response({"me": [{"id": 1}]}), response({"user_book_reads": [read]}), TimeoutError()]
     service.push_progress(book, 1)
     sent = http.call_args.kwargs["json_body"]["variables"]
+    with pytest.raises(ValueError, match="confirm"):
+        service.link(book, {"book_id": 21, "edition_id": 11, "pages": 410}, mode="pages")
     read.update(finished_at=sent["finishedAt"], edition_id=9, progress_pages=320)
     http.side_effect = [
         response({"user_book_reads": [read]}),

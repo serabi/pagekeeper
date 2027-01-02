@@ -147,6 +147,12 @@ class ProgressResetService:
             logger.exception("Could not check whether book %s needs alignment", book_id)
             return False
 
+    def record_reread_reset(self, book, client_name, state):
+        self.database_service.save_state(State(
+            book_id=book.id, abs_id=book.abs_id, client_name=client_name.lower(),
+            percentage=0.0, last_updated=time.time(), timestamp=state.get("ts", 0),
+        ))
+
     def _reset_external_clients(self, book_id, *, reread=False):
         """Push 0% progress to all external sync clients for a book.
 
@@ -175,10 +181,7 @@ class ProgressResetService:
                 }
                 if result.success:
                     if reread:
-                        self.database_service.save_state(State(
-                            book_id=book.id, abs_id=book.abs_id, client_name=client_name.lower(),
-                            percentage=0.0, last_updated=time.time(), timestamp=result.updated_state.get("ts", 0),
-                        ))
+                        self.record_reread_reset(book, client_name, result.updated_state)
                     record_write(client_name, book.id)
                     logger.info(f"Reset '{client_name}' to 0%")
                 else:

@@ -94,7 +94,7 @@ class ReadingRepository(BaseRepository):
             session.add_all(zero_states)
             session.execute(update(HardcoverDetails).where(HardcoverDetails.book_id == book_id).values(
                 pending_progress=None, pending_status_id=None, reread_after_id=None,
-                pending_completion=None, read_conflict=False,
+                pending_completion=None,
             ))
             session.execute(
                 update(Book).where(Book.id == book_id).values(

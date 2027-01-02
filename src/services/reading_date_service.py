@@ -74,7 +74,9 @@ class ReadingDateService:
         book = self.database_service.get_book_by_id(book_id)
         if not book:
             raise ValueError("Book not found")
-        if details.reread_after_id is not None or details.pending_link:
+        if details.read_conflict:
+            raise ValueError("Check the latest Hardcover read before syncing dates.")
+        if details.reread_after_id is not None or details.pending_link or details.pending_completion:
             raise ValueError("Wait for the reading session to sync before changing dates.")
         if book.current_read_start_id and not details.hardcover_user_book_read_id:
             raise ValueError("This reread has no linked Hardcover session. Select an edition and sync progress first.")
