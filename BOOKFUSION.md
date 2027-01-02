@@ -136,8 +136,9 @@ before relinking. Paused and completed books do not run scheduled handoffs.
 
 **Unlink** stops progress tracking for one book. **Disconnect progress** in
 Settings removes all local progress links and the saved reader token. Clearing
-a book’s progress also removes its BookFusion link. None of these actions resets
-your place in BookFusion.
+a book’s progress also removes its BookFusion link. **Read Again** asks to
+unlink progress so the old position cannot return on the next sync. None of
+these actions resets your place in BookFusion.
 
 ### Save highlights
 

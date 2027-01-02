@@ -134,7 +134,7 @@ def test_link_grimmory_audiobook_creates_book_without_abs_side_effects():
     assert result.book.grimmory_audio_source_id == "default:10:42"
     assert result.book.sync_mode == "audiobook"
     abs_service.add_to_collection.assert_not_called()
-    hc.assert_not_called()
+    hc.assert_called_once_with(service.container, result.book)
     db.complete_detected_book.assert_called_once_with("default:10:42", "owner-token", source="grimmory")
     db.resolve_detected_book.assert_any_call("default:10:42", source="grimmory")
     db.resolve_detected_book.assert_any_call("ebook-hash", source="kosync")

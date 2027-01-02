@@ -4,6 +4,8 @@ import threading
 import time
 
 from src.db.models import State
+from src.services.hardcover_service import HC_CURRENTLY_READING, hardcover_lock
+from src.services.reading_progress import is_reader_mapped
 from src.sync_clients.sync_client_interface import (
     LocatorResult,
     UpdateProgressRequest,
@@ -32,6 +34,35 @@ class ProgressResetService:
         self._sync_lock = sync_lock
         self._pending_clears = pending_clears
         self._pending_clears_lock = pending_clears_lock
+
+    def start_reread(self, book_id, *, unlink_bookfusion=False):
+        busy = {"success": False, "error": "A sync is in progress. Try again when it finishes."}
+        if not self._sync_lock.acquire(blocking=False):
+            return busy
+        try:
+            with hardcover_lock(book_id, blocking=False) as acquired:
+                if not acquired:
+                    return busy
+                try:
+                    linked = self.database_service.begin_reread(
+                        book_id, hardcover_status=HC_CURRENTLY_READING, unlink_bookfusion=unlink_bookfusion,
+                    )
+                except ValueError as exc:
+                    return {"success": False, "error": str(exc)}
+                result = {"success": True, "status": "active", "previous_status": "completed"}
+                if linked:
+                    client = self.sync_clients.get("Hardcover")
+                    if client:
+                        client.retry_pending(book_id)
+                    if self.database_service.get_hardcover_details(book_id).has_pending_sync:
+                        result["hardcover_pending"] = True
+                resets = self._reset_external_clients(book_id, reread=True)
+            failed = [name for name, info in resets.items() if not info["success"]]
+            if failed:
+                result["failed_clients"] = failed
+            return result
+        finally:
+            self.finish_sync_cycle()
 
     def clear_progress(self, book_id):
         """Reset immediately under the sync lock, or queue the canonical book ID."""
@@ -76,11 +107,13 @@ class ProgressResetService:
                     percentage=0.0, timestamp=now, last_updated=now,
                 )
                 for name, _ in progress_clients_for_book(book, self.sync_clients)
+                if name != "Hardcover"
             ]
-            cleared = self.database_service.reset_book_reading_progress(
-                book.id, states, reprocess=book.sync_mode == "audiobook" and self._needs_alignment_reprocess(book.id),
-            )
-            reset_results = self._reset_external_clients(book.id)
+            with hardcover_lock(book.id):
+                cleared = self.database_service.reset_book_reading_progress(
+                    book.id, states, reprocess=book.sync_mode == "audiobook" and self._needs_alignment_reprocess(book.id),
+                )
+                reset_results = self._reset_external_clients(book.id)
             self._delete_kosync_documents(book)
             return {
                 "book_id": requested_ref,
@@ -119,7 +152,14 @@ class ProgressResetService:
             logger.exception("Could not check whether book %s needs alignment", book_id)
             return False
 
-    def _reset_external_clients(self, book_id):
+    def record_reread_reset(self, book, client_name, state):
+        # A reset establishes a baseline. Only reading activity should supersede a manual correction.
+        self.database_service.save_state(State(
+            book_id=book.id, abs_id=book.abs_id, client_name=client_name.lower(),
+            percentage=0.0, last_updated=0.0, timestamp=state.get("ts", 0),
+        ))
+
+    def _reset_external_clients(self, book_id, *, reread=False):
         """Push 0% progress to all external sync clients for a book.
 
         Returns:
@@ -135,13 +175,19 @@ class ProgressResetService:
         locator = LocatorResult(percentage=0.0)
         request = UpdateProgressRequest(locator_result=locator, txt="", previous_location=None)
         for client_name, client in progress_clients_for_book(book, self.sync_clients):
+            if reread and client_name == "Hardcover":
+                continue
             try:
+                if (reread or client_name in ("ABS", "ABSEbook")) and not is_reader_mapped(book, client_name, client):
+                    continue
                 result = client.update_progress(book, request)
                 reset_results[client_name] = {
                     "success": result.success,
                     "message": "Reset to 0%" if result.success else "Failed to reset",
                 }
                 if result.success:
+                    if reread:
+                        self.record_reread_reset(book, client_name, result.updated_state)
                     record_write(client_name, book.id)
                     logger.info(f"Reset '{client_name}' to 0%")
                 else:

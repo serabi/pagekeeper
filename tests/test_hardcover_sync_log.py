@@ -16,7 +16,6 @@ from src.db.database_service import DatabaseService
 from src.db.models import Book, HardcoverDetails, HardcoverSyncLog
 from src.services.hardcover_log_service import log_hardcover_action
 from src.services.hardcover_service import HardcoverService
-from src.sync_clients.hardcover_sync_client import HardcoverSyncClient
 
 
 class TestHardcoverSyncLogModel(unittest.TestCase):
@@ -332,15 +331,9 @@ class TestHardcoverSyncLogInstrumentation(unittest.TestCase):
 
         self.mock_hc = Mock()
         self.mock_abs = Mock()
-        self.mock_parser = Mock()
         self.mock_hc.is_configured.return_value = True
-
-        self.sync_client = HardcoverSyncClient(
-            hardcover_client=self.mock_hc,
-            ebook_parser=self.mock_parser,
-            abs_client=self.mock_abs,
-            database_service=self.db,
-        )
+        self.mock_hc.get_user_id.return_value = 42
+        self.mock_hc.find_user_book.return_value = None
 
         self.hardcover_service = HardcoverService(
             hardcover_client=self.mock_hc,
@@ -405,7 +398,8 @@ class TestHardcoverSyncLogInstrumentation(unittest.TestCase):
         )
         self.db.save_hardcover_details(details)
 
-        self.mock_hc.update_user_book.return_value = True
+        self.mock_hc.find_user_book.return_value = {"id": 42}
+        self.mock_hc.update_user_book.return_value = {"id": 42, "rating": 4.0}
         result = self.hardcover_service.push_local_rating(self.book, 4.0)
 
         self.assertTrue(result["hardcover_synced"])

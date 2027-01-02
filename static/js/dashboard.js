@@ -257,7 +257,7 @@ function syncNow(bookId, btn) {
         .then(data => {
             if (data.success) {
                 if (data.reload) {
-                    window.location.reload();
+                    reloadAfterReadingChange(data);
                     return;
                 }
                 btn.textContent = "OK";
@@ -296,7 +296,7 @@ function pauseBook(bookId, btn) {
         .then(data => {
             if (data.success) {
                 btn.textContent = "OK";
-                setTimeout(() => window.location.reload(), 1000);
+                reloadAfterReadingChange(data);
             } else {
                 btn.textContent = "Err";
                 setTimeout(() => {
@@ -363,7 +363,7 @@ function resumeBook(bookId, btn) {
         .then(data => {
             if (data.success) {
                 btn.textContent = "OK";
-                setTimeout(() => window.location.reload(), 1000);
+                reloadAfterReadingChange(data);
             } else {
                 btn.textContent = "Err";
                 setTimeout(() => {
@@ -395,7 +395,7 @@ function dnfBook(bookId, title) {
             }).then(function (response) { return response.json(); })
                 .then(function (data) {
                     if (data.success) {
-                        window.location.reload();
+                        reloadAfterReadingChange(data);
                     } else {
                         PKModal.alert({ title: 'Error', message: data.error || 'Unknown error' });
                     }
@@ -474,7 +474,9 @@ function _dmExecuteFetch(bookId, shouldDelete) {
     }).then(response => response.json())
         .then(data => {
             if (data.success) {
-                if (shouldDelete) {
+                if (data.delete_skipped || data.hardcover_pending || data.hardcover_protected || data.failed_clients?.length) {
+                    reloadAfterReadingChange(data);
+                } else if (shouldDelete) {
                     const cardElement = document.querySelector('.book-card[data-book-id="' + CSS.escape(bookId) + '"]');
                     if (cardElement) {
                         cardElement.remove();

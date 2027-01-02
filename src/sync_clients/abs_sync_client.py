@@ -57,13 +57,15 @@ class ABSSyncClient(SyncClient):
         # Use bulk context if available, otherwise fetch individually
         if bulk_context and abs_id in bulk_context:
             item_data = bulk_context[abs_id]
-            abs_ts = item_data.get("currentTime", 0)
+            abs_ts = item_data.get("currentTime")
             # Note: Still need to convert to percentage using transcript
         else:
             response = self.abs_client.get_progress(abs_id)
             abs_ts = response.get("currentTime") if response is not None else None
 
         if abs_ts is None:
+            if getattr(book, "current_read_start_id", None):
+                return None
             logger.info("ABS timestamp is None, probably not started the book yet")
             abs_ts = 0.0
 
@@ -75,7 +77,7 @@ class ABSSyncClient(SyncClient):
 
         # Get previous ABS state values
         prev_abs_ts = prev_state.timestamp if prev_state else 0
-        prev_abs_pct = prev_state.percentage if prev_state else 0
+        prev_abs_pct = (prev_state.percentage or 0) if prev_state else 0
 
         delta = abs(abs_ts - prev_abs_ts) if abs_ts and prev_abs_ts else abs(abs_ts - prev_abs_ts) if abs_ts else 0
 

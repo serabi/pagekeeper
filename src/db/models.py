@@ -121,11 +121,14 @@ class Book(Base):
     author_override = Column(String(500), nullable=True)
     grimmory_audio_source_id = Column(String(255), nullable=True, unique=True, index=True)
 
+    hardcover_auto_match_disabled = Column(sa.Boolean)
+
     # Reading tracker fields
     started_at = Column(String(10), nullable=True)  # YYYY-MM-DD
     finished_at = Column(String(10), nullable=True)  # YYYY-MM-DD
     rating = Column(Float, nullable=True)  # 0-5 (half-star increments)
     read_count = Column(Integer, default=1)
+    current_read_start_id = Column(Integer)
 
     # Relationships (all use book_id FK on child side)
     states = relationship("State", back_populates="book", cascade="all, delete-orphan", foreign_keys="State.book_id")
@@ -293,6 +296,20 @@ class HardcoverDetails(Base):
     hardcover_user_book_read_id = Column(Integer, nullable=True)
     hardcover_status_id = Column(Integer, nullable=True)
     hardcover_audio_edition_id = Column(String(255), nullable=True)
+
+    progress_mode = Column(String(12))  # pages, seconds, none, or automatic when unset
+    hardcover_user_id = Column(Integer)
+    pending_link = Column(sa.Boolean)
+    pending_status_id = Column(Integer)
+    pending_progress = Column(Float)
+    pending_completion = Column(sa.JSON(none_as_null=True))
+    read_conflict = Column(sa.Boolean)
+    reread_after_id = Column(Integer)
+
+    @property
+    def has_pending_sync(self):
+        return bool(self.pending_link or self.pending_status_id or self.pending_progress is not None
+                    or self.reread_after_id is not None)
 
     # Relationship
     book = relationship("Book", back_populates="hardcover_details", foreign_keys=[book_id])

@@ -422,7 +422,7 @@ def reading_detail(book_ref):
     journals = database_service.get_reading_journals(book.id)
 
     # Synthesize started/finished timeline entries from book dates if missing
-    existing_events = {j.event for j in journals}
+    existing_events = {j.event for j in journals if not book.current_read_start_id or j.id >= book.current_read_start_id}
     synthetic = []
     if book.started_at and "started" not in existing_events:
         synthetic.append(_synthetic_journal(book.abs_id, "started", book.started_at))
@@ -512,6 +512,7 @@ def reading_detail(book_ref):
         calibre_number=current_calibre_number(getattr(book, "calibre_source_id", None)),
         calibre_filename=getattr(book, "calibre_filename", None),
         journals=journals,
+        current_read_start_id=book.current_read_start_id,
         bf_highlights=bf_highlights,
         has_bookfusion_link=has_bookfusion_link,
         bookfusion_upload_eligible=bookfusion_upload_eligible,
@@ -639,9 +640,19 @@ def update_progress(book_ref):
     container = get_container()
     result = _get_reading_service().set_progress(book.id, percentage, container)
     if not result["success"]:
-        return jsonify(result), 404
+        return jsonify(result), 404 if result.get("error") == "Book not found" else 400
 
-    return jsonify({"success": True, "percentage": percentage})
+    return jsonify(result)
+
+
+@reading_bp.route("/api/reading/book/<int:book_id>/reread", methods=["POST"])
+def start_reread(book_id):
+    book = get_book_or_404(book_id)
+    data = request.get_json(silent=True)
+    result = get_container().sync_manager().progress_reset_service.start_reread(
+        book.id, unlink_bookfusion=isinstance(data, dict) and data.get("unlink_bookfusion") is True,
+    )
+    return jsonify(result), 200 if result["success"] else 409
 
 
 @reading_bp.route("/api/reading/book/<book_ref>/dates", methods=["POST"])
@@ -747,7 +758,10 @@ def sync_dates_to_hardcover(book_ref):
     """Push local started_at/finished_at to Hardcover, overwriting HC dates."""
     book = get_book_or_404(book_ref)
     container = get_container()
-    synced, message = container.reading_date_service().push_dates_to_hardcover(book.id, force=True)
+    data = request.get_json(silent=True) or {}
+    synced, message = container.reading_date_service().push_dates_to_hardcover(
+        book.id, force=True, clear_missing=data.get("clear_missing") is True,
+    )
     if synced:
         return jsonify({"success": True, "message": message})
     return json_error(message, 400)
@@ -822,8 +836,10 @@ def delete_journal(journal_id):
     # If this was the last started/finished journal, clear the corresponding book field
     cleared_field = None
     if event in ("started", "finished"):
-        remaining = database_service.find_journal_by_event(book_id, event)
-        if not remaining:
+        book = database_service.get_book_by_id(book_id)
+        boundary = book.current_read_start_id or 0
+        remaining = database_service.get_reading_journal_entries_for_book(book_id, event)
+        if journal_id >= boundary and not any(j.id >= boundary for j in remaining):
             cleared_field = "started_at" if event == "started" else "finished_at"
             database_service.update_book_reading_fields(book_id, **{cleared_field: None})
 
@@ -850,13 +866,19 @@ def update_journal(journal_id):
             new_dt = datetime.strptime(date_str, "%Y-%m-%d")
         except ValueError:
             return json_error("Invalid date format (expected YYYY-MM-DD)", 400)
+        book = database_service.get_book_by_id(existing.book_id)
+        current = not book.current_read_start_id or journal_id >= book.current_read_start_id
+        if current:
+            field = "started_at" if existing.event == "started" else "finished_at"
+            try:
+                database_service.update_book_reading_dates(existing.book_id, **{field: date_str})
+            except ValueError as exc:
+                return json_error(str(exc), 400)
         journal = database_service.update_reading_journal(journal_id, created_at=new_dt)
-        # Also update the corresponding book field
-        field = "started_at" if existing.event == "started" else "finished_at"
-        database_service.update_book_reading_fields(existing.book_id, **{field: date_str})
         return jsonify(
             {
                 "success": True,
+                "current_read": current,
                 "journal": {
                     "id": journal.id,
                     "event": journal.event,

@@ -16,6 +16,7 @@ def _make_mock_book(**overrides):
         "status": "active",
         "sync_mode": "audiobook",
         "duration": 3600,
+        "current_read_start_id": None,
         "started_at": "2026-01-01",
         "finished_at": None,
         "rating": None,

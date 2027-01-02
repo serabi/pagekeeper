@@ -21,6 +21,7 @@ def _make_mock_book(**overrides):
     book.id = overrides.get("id", 1)
     book.status = overrides.get("status", "active")
     book.finished_at = overrides.get("finished_at", None)
+    book.current_read_start_id = None
     book.rating = overrides.get("rating", None)
     book.title = overrides.get("title", "Test Book")
     return book
@@ -252,7 +253,9 @@ class TestReadingServiceMarkComplete:
         result = svc.mark_complete_with_sync(1, container)
 
         assert result["success"] is True
-        svc.status_machine.transition.assert_called_once_with(book, "completed", "completion_sync", container=container)
+        svc.status_machine.transition.assert_called_once_with(
+            book, "completed", "completion_sync", container=container, allowed_from=None,
+        )
         db.add_reading_journal.assert_not_called()
         db.update_book_reading_fields.assert_not_called()
 

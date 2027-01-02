@@ -112,6 +112,7 @@ class BookIntakeService:
         if not ebook_filename and not storyteller_uuid and not kosync_doc_id:
             return IntakeResult(error="An ebook or Storyteller selection is required", status_code=400)
 
+        bl_book = None
         if ebook_filename:
             bl_book, bl_client = self._find_grimmory_book(ebook_filename, ebook_source_id)
             if ebook_source_id and not bl_book:
@@ -130,6 +131,7 @@ class BookIntakeService:
         book = Book(
             abs_id=None,
             title=title,
+            author=(bl_book or {}).get("authors") or None,
             ebook_filename=ebook_filename,
             kosync_doc_id=kosync_doc_id,
             status="not_started",
@@ -152,6 +154,7 @@ class BookIntakeService:
             self.database_service.resolve_detected_book(storyteller_uuid, source="storyteller")
         if ebook_filename:
             self._resolve_grimmory_detection(ebook_filename, ebook_source_id)
+        self.attempt_hardcover_automatch(self.container, book)
         return IntakeResult(book=book)
 
     def attach_ebook(self, *, abs_id, ebook_filename, ebook_source_id=None) -> IntakeResult:
@@ -431,6 +434,7 @@ class BookIntakeService:
             self._resolve_grimmory_detection(prepared.ebook_filename, prepared.ebook_source_id)
         except Exception as exc:
             logger.warning("Grimmory audiobook link committed but companion cleanup failed: %s", exc)
+        self.attempt_hardcover_automatch(self.container, book)
         return IntakeResult(book=book)
 
     def _grimmory_audio_target(self, audio_source_id, ebook_book, kosync_doc_id):

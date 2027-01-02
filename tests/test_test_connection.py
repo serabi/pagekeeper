@@ -107,10 +107,11 @@ class TestHardcoverConnection(unittest.TestCase):
         mock_resp.json.return_value = {"data": {"me": {"id": 1, "username": "reader"}}}
         mock_post.return_value = mock_resp
 
-        with patch.dict(os.environ, {"HARDCOVER_TOKEN": "hc_tok"}):
+        with patch.dict(os.environ, {"HARDCOVER_TOKEN": "  bEaReR hc_tok  "}):
             ok, detail = _test_hardcover()
             assert ok
             assert "reader" in detail
+            assert mock_post.call_args.kwargs["headers"]["Authorization"] == "Bearer hc_tok"
 
 
 if __name__ == "__main__":
