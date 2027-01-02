@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>PageKeeper</title>
+  <path fill="#1e1e2e" d="M0 0h128v128H0z"/>
+  <g fill="none" stroke="#f5f3ff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M64 74Q46 60 17 60V96Q45 96 64 108Q83 96 111 96V60Q82 60 64 74V108"/>
+    <path d="M28 37v5m12-14v23m12-35v40m12-25v15m12-24v33m12-26v18m12-11v5"/>
+  </g>
+</svg>
