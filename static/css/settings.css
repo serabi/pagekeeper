@@ -395,6 +395,47 @@ html[data-theme="vici"] .sidebar-tab:focus-visible {
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
 }
 
+#appearance-font option {
+  font-family: var(--font-body);
+  font-size: 16px;
+}
+
+@supports (appearance: base-select) {
+  #appearance-font,
+  #appearance-font::picker(select) {
+    appearance: base-select;
+  }
+
+  #appearance-font::picker(select) {
+    max-height: min(345px, 50dvh);
+    padding: 5px;
+    background: var(--color-bg-raised);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 10px 25px #11111b66;
+  }
+
+  #appearance-font option {
+    padding: 9px 12px;
+    border-radius: var(--radius);
+  }
+
+  #appearance-font option:checked,
+  #appearance-font option:hover,
+  #appearance-font option:focus-visible {
+    background: var(--color-primary-light);
+    color: var(--color-text);
+  }
+
+  #appearance-font option:checked {
+    box-shadow: inset 0 0 0 1px var(--color-primary);
+  }
+
+  #appearance-font option::checkmark {
+    color: var(--color-success);
+  }
+}
+
 .readonly-input {
   opacity: 0.72;
   cursor: not-allowed;
