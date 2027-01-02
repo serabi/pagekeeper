@@ -63,10 +63,12 @@
                 {% endfor %}
             </nav>
             <label class="bf-jump">Jump to
+                {% set start = (page.next_cursor or page.total)|int - page.editions|length %}
+                {% set at_letter = page.letters.get(page.letter) == start|string %}
                 <select id="bf-jump">
-                    {% if not page.letter %}<option value="" disabled selected></option>{% endif %}
+                    {% if not at_letter %}<option value="" disabled selected hidden>{{ page.letter }}</option>{% endif %}
                     {% for letter, cursor in page.letters.items() %}
-                    <option value="{{ url_for('bookfusion.library', source=selected.key, cursor=cursor) }}" {% if letter == page.letter %}selected{% endif %}>{{ letter }}</option>
+                    <option value="{{ url_for('bookfusion.library', source=selected.key, cursor=cursor) }}" {% if at_letter and letter == page.letter %}selected{% endif %}>{{ letter }}</option>
                     {% endfor %}
                 </select>
             </label>
@@ -75,6 +77,7 @@
             <div class="bf-shelf">
                 {% for edition in page.editions %}
                 {% set number = edition.id.split('-')[0] %}
+                {% set duplicate = ('#' ~ number if selected.key == 'calibre' else edition.filename) if titles.count(edition.title) > 1 %}
                 <div class="bf-edition">
                     {% if selected.key == 'calibre' %}
                     {% set pair_url = '/library/calibre/' ~ edition.id %}
@@ -92,14 +95,14 @@
                         <span class="bf-edition-data">
                             <strong>{{ edition.title }}</strong>
                             {% if edition.authors %}<span class="bf-authors">{{ edition.authors }}</span>{% endif %}
-                            {% if titles.count(edition.title) > 1 %}<span class="bf-duplicate">{% if selected.key == 'calibre' %}#{{ number }}{% else %}{{ edition.filename }}{% endif %}</span>{% endif %}
+                            {% if duplicate %}<span class="bf-duplicate">{{ duplicate }}</span>{% endif %}
                             <span class="bf-file" hidden>{% if selected.key == 'calibre' %}{{ selected.label }} #{{ number }}{% else %}{{ selected.label }} · {{ edition.filename }}{% endif %}</span>
                             <span class="bf-result"></span>
                         </span>
                         <svg class="bf-more" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-icon-more"/></svg>
                     </a>
                     {% if can_send %}
-                    <label class="bf-pick" title="Select to send to BookFusion"><input type="checkbox" name="edition" value="{{ edition.id }}" data-source="{{ selected.key }}" data-filename="{{ edition.filename }}" aria-label="Select {{ edition.title }}"></label>
+                    <label class="bf-pick" title="Select to send to BookFusion"><input type="checkbox" name="edition" value="{{ edition.id }}" data-source="{{ selected.key }}" data-filename="{{ edition.filename }}" aria-label="Select {{ edition.title }}{% if duplicate %}, {{ duplicate }}{% endif %}"></label>
                     {% endif %}
                 </div>
                 {% endfor %}
