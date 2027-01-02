@@ -25,7 +25,7 @@ from src.utils.di_container import Container
 def library(tmp_path, monkeypatch):
     api = Flask("local_library")
     events = SimpleNamespace(
-        downloads=[], files=[], finalized=[], duplicate=False, stale=False, check_error=False, more=False, offline=False
+        downloads=[], files=[], finalized=[], duplicate=False, stale=False, upload_error=None, more=False, offline=False
     )
 
     @api.post("/<server>/api/v1/auth/login")
@@ -83,12 +83,14 @@ def library(tmp_path, monkeypatch):
 
     @api.get("/uploads/<digest>")
     def check(digest):
-        if events.check_error:
+        if events.upload_error == "check":
             return {}, 503
         return ({"id": 73}, 200) if events.duplicate else ({}, 404)
 
     @api.post("/uploads/init")
     def initiate():
+        if events.upload_error == "init":
+            return {"url": request.url_root + "storage", "params": []}
         return {"url": request.url_root + "storage", "params": {"key": "local-object"}}
 
     @api.post("/storage")
@@ -99,6 +101,8 @@ def library(tmp_path, monkeypatch):
 
     @api.post("/uploads/finalize")
     def finalize():
+        if events.upload_error == "finalize":
+            return {"error": "could not finalize", "id": 73}
         events.finalized.append((request.form["metadata[title]"], request.form["metadata[author_list][]"]))
         events.duplicate = True
         return {"id": 73}
@@ -182,12 +186,14 @@ def test_unavailable_or_disabled_edition_never_uses_a_different_file(library, mo
     assert events.files == []
 
 
-def test_duplicate_check_outage_does_not_create_a_second_copy(library):
+@pytest.mark.parametrize("stage", ["check", "init", "finalize"])
+def test_unconfirmed_uploads_are_never_reported_as_sent(library, stage):
     web, events, _ = library
-    events.check_error = True
+    events.upload_error = stage
     selected = {"source": "grimmory-2", "edition_id": "2:8:42", "filename": "winter.epub"}
     assert web.post("/api/bookfusion/send", json=selected).status_code == 502
-    assert events.files == []
+    assert len(events.files) == (1 if stage == "finalize" else 0)
+    assert events.finalized == []
 
 
 def test_existing_book_upload_refuses_ambiguous_grimmory_filename(library):

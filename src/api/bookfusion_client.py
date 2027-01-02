@@ -90,6 +90,16 @@ def _calibre_digest(file_bytes: bytes) -> str:
     return h.hexdigest()
 
 
+def _confirmed_upload(payload):
+    if (
+        not isinstance(payload, dict) or payload.get("error") or payload.get("errors")
+        or payload.get("success") is False
+    ):
+        return False
+    key = payload.get("id")
+    return (type(key) is int and key > 0) or (isinstance(key, str) and bool(key.strip()))
+
+
 def _parse_frontmatter_title(frontmatter: str | None) -> str:
     """Extract title from a YAML frontmatter string (e.g. 'title: My Book\\nauthor: ...')."""
     if not frontmatter:
@@ -222,7 +232,7 @@ class BookFusionClient:
                 return None
             resp.raise_for_status()
             payload = resp.json()
-            if payload is None or isinstance(payload, dict) and payload.get("id"):
+            if payload is None or _confirmed_upload(payload):
                 return payload
             raise ValueError("Unrecognized BookFusion upload check")
         except (requests.RequestException, ValueError):
@@ -264,15 +274,23 @@ class BookFusionClient:
                 logger.error("BookFusion upload init failed: HTTP %s", init_resp.status_code)
                 return None
             init_data = init_resp.json()
-        except requests.RequestException as e:
-            logger.error(f"BookFusion upload init error: {e}")
+        except (requests.RequestException, ValueError):
+            logger.error("Could not read BookFusion upload parameters")
             return None
 
         # Step 2: Upload to S3 — POST to pre-signed URL (form params + file)
+        if not isinstance(init_data, dict) or init_data.get("error") or init_data.get("errors"):
+            return None
         s3_url = init_data.get("url")
-        s3_params = init_data.get("params") or {}
-        if not s3_url:
-            logger.error("BookFusion upload init returned no S3 URL")
+        s3_params = init_data.get("params")
+        if (
+            not isinstance(s3_url, str)
+            or not s3_url.startswith(("https://", CALIBRE_API + "/"))
+            or not isinstance(s3_params, dict)
+            or not isinstance(s3_params.get("key"), str)
+            or not s3_params["key"].strip()
+        ):
+            logger.error("BookFusion upload init returned incomplete storage parameters")
             return None
 
         try:
@@ -287,13 +305,14 @@ class BookFusionClient:
                 headers={"Content-Type": s3_ct},
                 data=s3_body,
                 timeout=120,
+                allow_redirects=False,
             )
             if s3_resp.status_code not in (200, 201, 204):
                 logger.error("BookFusion S3 upload failed: HTTP %s", s3_resp.status_code)
                 return None
             logger.info(f"BookFusion S3 upload succeeded: HTTP {s3_resp.status_code}")
-        except requests.RequestException as e:
-            logger.error(f"BookFusion S3 upload error: {e}")
+        except requests.RequestException:
+            logger.error("BookFusion storage upload failed")
             return None
 
         # Step 3: Finalize — POST /uploads/finalize (multipart: key, digest, metadata)
@@ -325,12 +344,15 @@ class BookFusionClient:
             )
             logger.info("BookFusion finalize response: HTTP %s", finalize_resp.status_code)
             if finalize_resp.status_code in (200, 201):
-                logger.info(f"BookFusion upload finalized: {filename}")
-                return finalize_resp.json()
+                result = finalize_resp.json()
+                if _confirmed_upload(result):
+                    return result
+                logger.error("BookFusion did not confirm the uploaded book")
+                return None
             logger.error("BookFusion finalize failed: HTTP %s", finalize_resp.status_code)
             return None
-        except requests.RequestException as e:
-            logger.error(f"BookFusion finalize error: {e}")
+        except (requests.RequestException, ValueError):
+            logger.error("Could not read the BookFusion upload confirmation")
             return None
 
     # ── Library catalog (Calibre API) ──
