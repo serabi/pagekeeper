@@ -144,6 +144,14 @@
     "kind": "api"
   },
   {
+    "rule": "/api/cover-proxy/calibre/<token>",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "covers.proxy_calibre_cover",
+    "kind": "api"
+  },
+  {
     "rule": "/api/cover-proxy/grimmory/<int:book_id>",
     "methods": [
       "GET"
