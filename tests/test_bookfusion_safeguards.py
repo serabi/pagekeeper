@@ -5,12 +5,36 @@ from zipfile import ZipFile
 
 import pytest
 from test_bookfusion_library import library
-from test_bookfusion_progress import ROOT, ebook_only, local_edition, reader, services
+from test_bookfusion_progress import ROOT, ebook_only, linked, local_edition, reader, services
 
 from src.db.database_service import DatabaseService
 from src.db.models import Book, KosyncDocument
 from src.services.reading_service import ReadingService
+from src.sync_manager import _merge_audio_handoffs
 from src.utils.config_loader import ConfigLoader
+
+
+def test_handoff_only_fills_missing_or_lagging_audiobookshelf_progress():
+    audio = {"playing": {"currentTime": 710}, "lagging": {"currentTime": 210}, "done": {"isFinished": True}}
+    _merge_audio_handoffs(audio, {item: {"currentTime": 405} for item in (*audio, "new")})
+    assert audio == {
+        "playing": {"currentTime": 710},
+        "lagging": {"currentTime": 405},
+        "new": {"currentTime": 405},
+        "done": {"isFinished": True},
+    }
+
+
+def test_reopening_the_same_passage_does_not_echo_the_audio_offset(linked, services, monkeypatch):
+    monkeypatch.setenv("ABS_PROGRESS_OFFSET_SECONDS", "30")
+    services.position = {"percentage": 78, "cfi": "epubcfi(/6/4[part2]!/4/2[snow],/3:4,/3:8)"}
+    linked.manager.sync_cycle(linked.book.id)
+    assert services.audio_updates == [435]
+    services.position = {"percentage": 77.9584, "cfi": "epubcfi(/6/4!/4/2/3:4)"}
+    linked.manager.sync_cycle(linked.book.id)
+    assert services.writes == []
+    assert services.audio_updates == [435]
+    assert linked.db.get_bookfusion_progress_link(linked.book.id).last_error is None
 
 
 def test_saved_anonymous_calibre_does_not_inherit_startup_credentials(tmp_path, monkeypatch):
