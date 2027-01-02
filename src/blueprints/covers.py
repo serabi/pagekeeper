@@ -8,7 +8,6 @@ from flask import Blueprint, Response, send_from_directory
 from itsdangerous import BadSignature
 from PIL import Image
 
-from src.api.bookfusion_client import bookfusion_enabled
 from src.api.calibre import CalibreError
 from src.blueprints.helpers import get_container, get_covers_dir, get_database_service
 from src.blueprints.settings_bp import dashboard_admin_allowed
@@ -62,7 +61,7 @@ def serve_cover(filename):
 def proxy_calibre_cover(token):
     if not dashboard_admin_allowed():
         return "", 403
-    if not bookfusion_enabled() or not get_bool("CALIBRE_ENABLED"):
+    if not get_bool("CALIBRE_ENABLED"):
         return "", 404
     try:
         data = CalibreLibrary().thumbnail(token)

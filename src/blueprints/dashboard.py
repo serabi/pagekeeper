@@ -180,7 +180,7 @@ def index():
         # Skip ABS metadata enrichment for ebook-only books (synthetic ID won't resolve)
         if book_type == "ebook-only":
             abs_subtitle = ""
-            abs_author = (bl_meta_enrichment.authors or "") if bl_meta_enrichment else ""
+            abs_author = (bl_meta_enrichment and bl_meta_enrichment.authors) or book.author or ""
         else:
             _abs_meta = abs_metadata_by_id.get(book.abs_id, {})
             abs_subtitle = _abs_meta.get("subtitle", "") or book.subtitle or ""
@@ -212,6 +212,7 @@ def index():
             "abs_subtitle": abs_subtitle,
             "abs_author": display_author,
             "ebook_filename": book.ebook_filename,
+            "calibre_filename": getattr(book, "calibre_filename", None),
             "kosync_doc_id": book.kosync_doc_id,
             "transcript_file": book.transcript_file,
             "status": book.status,

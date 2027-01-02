@@ -13,10 +13,11 @@ from src.blueprints.helpers import (
     get_database_service,
 )
 from src.blueprints.settings_bp import dashboard_admin_allowed
-from src.db.models import BookfusionBook
 from src.db.reading_repository import normalize_bookfusion_chapter
-from src.services.bookfusion_library import paired_epub, send_edition
+from src.services.bookfusion_library import paired_epub, send_edition, upload_paired_book
+from src.services.calibre_library import CalibreLibrary
 from src.services.library_browser import LibraryError, LibraryPage, get_library_sources, safe_epub_filename
+from src.utils.runtime_config import get_bool
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,8 @@ def library():
     container = get_container()
     enabled = bookfusion_enabled()
     sources = get_library_sources(container) if enabled else []
+    if not enabled and get_bool("CALIBRE_ENABLED"):
+        sources = [CalibreLibrary()]
     key = request.args.get("source")
     selected = next((source for source in sources if source.key == key), None)
     if sources and key is None:
@@ -106,31 +109,12 @@ def upload_book():
     if not book.ebook_filename and not book.original_ebook_filename:
         return jsonify({"error": "No ebook file associated with this book"}), 400
 
-    ebook_filename = book.original_ebook_filename or book.ebook_filename
+    ebook_filename = book.ebook_filename if book.calibre_source_id else book.original_ebook_filename or book.ebook_filename
     if not safe_epub_filename(ebook_filename):
         return jsonify({"error": "Invalid ebook filename"}), 400
 
     file_bytes = paired_epub(container, ebook_filename)
-    title = book.title or ""
-    authors = book.author or ""
-    result = bf_client.upload_book(ebook_filename, file_bytes, title, authors)
-    if not result or not result.get("id"):
-        raise LibraryError("Upload to BookFusion failed")
-
-    already_linked = bool(db_service.get_bookfusion_book_by_book_id(book.id))
-    if not already_linked:
-        saved = db_service.save_bookfusion_book(
-            BookfusionBook(
-                bookfusion_id=str(result["id"]),
-                title=title,
-                authors=authors,
-                filename=ebook_filename,
-                matched_book_id=book.id,
-            )
-        )
-        if saved is None:
-            raise LibraryError("This EPUB is already linked to a different PageKeeper book.", 409)
-
+    result, already_linked = upload_paired_book(container, book, book.calibre_filename or ebook_filename, file_bytes)
     return jsonify({"success": True, "already_linked": already_linked, "result": result})
 
 

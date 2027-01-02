@@ -401,6 +401,8 @@ def log_ebook_source_configuration(container):
 
     if grimmory_configured:
         logger.info("Grimmory integration enabled - ebooks sourced from API")
+    elif get_bool("CALIBRE_ENABLED"):
+        logger.info("Calibre Content server enabled for ebook selection")
     elif books_volume_exists:
         logger.info("Ebooks directory mounted at %s", container.books_dir())
     else:

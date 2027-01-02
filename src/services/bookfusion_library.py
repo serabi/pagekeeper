@@ -1,8 +1,10 @@
-"""Send an explicit selection to BookFusion without creating a reading record."""
+"""Send the selected library edition or a paired EPUB to BookFusion."""
 
+from src.db.models import BookfusionBook
 from src.services.grimmory_library import unique_grimmory_epub
 from src.services.library_browser import LibraryError, fetch_edition, get_library_sources
 from src.utils import epub_resolver
+from src.utils.managed_epub import MISSING_EPUB, managed_digest
 from src.utils.path_utils import is_safe_path_within
 
 
@@ -20,6 +22,29 @@ def send_edition(container, source_key, edition_id, filename):
     return "already_present" if result.get("already_present") else "sent"
 
 
+def upload_paired_book(container, book, filename, content):
+    """Link catalog metadata for highlights. A reader progress link needs separate confirmation."""
+    title, authors = book.title or "", book.author or ""
+    result = container.bookfusion_client().upload_book(filename, content, title, authors)
+    if not result or not result.get("id"):
+        raise LibraryError("BookFusion could not confirm the upload.")
+    db = container.database_service()
+    already_linked = bool(db.get_bookfusion_book_by_book_id(book.id))
+    if not already_linked or book.calibre_source_id:
+        saved = db.save_bookfusion_book(
+            BookfusionBook(
+                bookfusion_id=str(result["id"]),
+                title=title,
+                authors=authors,
+                filename=filename,
+                matched_book_id=book.id,
+            )
+        )
+        if saved is None:
+            raise LibraryError("This EPUB is already linked to a different PageKeeper book.", 409)
+    return result, already_linked
+
+
 def paired_epub(container, filename):
     """Use the paired local file, or one exact match across all configured libraries."""
     books_dir = container.config.get("BOOKS_DIR") or container.books_dir()
@@ -33,6 +58,8 @@ def paired_epub(container, filename):
     except ValueError:
         raise LibraryError("Multiple local EPUBs have this name. Choose the edition in Library Browser.", 409) from None
     except OSError:
+        if managed_digest(filename):
+            raise LibraryError(MISSING_EPUB, 409) from None
         raise LibraryError("Failed to read ebook file", 500) from None
 
     return unique_grimmory_epub(container, filename)

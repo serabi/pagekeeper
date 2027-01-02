@@ -8,6 +8,7 @@ def register_blueprints(app):
     from src.blueprints.bookfusion_bp import bookfusion_bp
     from src.blueprints.bookfusion_progress import progress_bp
     from src.blueprints.books import books_bp
+    from src.blueprints.calibre import calibre_bp
     from src.blueprints.covers import covers_bp
     from src.blueprints.dashboard import dashboard_bp
     from src.blueprints.logs import logs_bp
@@ -21,6 +22,7 @@ def register_blueprints(app):
     app.register_blueprint(matching_bp)
     app.register_blueprint(settings_bp)
     app.register_blueprint(covers_bp)
+    app.register_blueprint(calibre_bp)
     app.register_blueprint(api_bp)
     app.register_blueprint(abs_bp)
     app.register_blueprint(bookfusion_bp)

@@ -14,6 +14,7 @@ from flask import abort, current_app, request
 
 from src.services import ebook_lookup
 from src.utils.grimmory_labels import grimmory_label
+from src.utils.runtime_config import get_bool
 from src.utils.service_url_helper import get_hardcover_book_url, get_service_web_url  # noqa: F401
 
 logger = logging.getLogger(__name__)
@@ -291,7 +292,7 @@ def get_searchable_ebooks(search_term):
         except Exception as e:
             logger.warning(f"Filesystem search failed: {e}")
 
-    if not results and not EBOOK_DIR.exists() and not any_grimmory_configured():
+    if not results and not EBOOK_DIR.exists() and not any_grimmory_configured() and not get_bool("CALIBRE_ENABLED"):
         logger.warning(
             "No ebooks available: Neither Grimmory integration nor /books volume is configured. "
             "Enable Grimmory (GRIMMORY_SERVER, GRIMMORY_USER, GRIMMORY_PASSWORD) "

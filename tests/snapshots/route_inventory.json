@@ -874,6 +874,38 @@
     "kind": "page"
   },
   {
+    "rule": "/library/calibre/<edition_id>",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "calibre.save",
+    "kind": "page"
+  },
+  {
+    "rule": "/library/calibre/<edition_id>",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "calibre.select",
+    "kind": "page"
+  },
+  {
+    "rule": "/library/calibre/saved/<int:book_id>/check",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "calibre.check_saved",
+    "kind": "page"
+  },
+  {
+    "rule": "/library/calibre/saved/<int:book_id>/send",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "calibre.retry_send",
+    "kind": "page"
+  },
+  {
     "rule": "/link-hardcover/<abs_id>",
     "methods": [
       "POST"

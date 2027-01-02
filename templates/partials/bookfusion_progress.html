@@ -1,4 +1,5 @@
-<div id="bf-progress" data-book-id="{{ book.id }}" data-ebook-only="{{ 'true' if book.book_type == 'ebook-only' else 'false' }}">
+<div id="bf-progress" data-book-id="{{ book.id }}" data-ebook-only="{{ 'true' if book.book_type == 'ebook-only' else 'false' }}"
+    data-ebook="{{ book.ebook_filename }}" data-audio="{{ book.abs_id or '' }}">
     <div class="r-service-row">
         <img src="/static/bookfusion-logo.svg" alt="" class="r-service-row-icon">
         <span class="r-service-row-name">BookFusion progress</span>
@@ -34,7 +35,7 @@
     </div>
     {% elif bookfusion_progress_connected %}
     <div class="bf-progress-info" id="bf-editions" hidden>
-        <label for="bf-query">Find the same edition as <strong>{{ book.ebook_filename }}</strong> in your BookFusion library.</label>
+        <label for="bf-query">Find the same edition as <strong>{{ calibre_filename or book.ebook_filename }}</strong> in your BookFusion library.</label>
         <form id="bf-search">
             <input id="bf-query" type="search" value="{{ book.title }}" required maxlength="500" aria-label="BookFusion title">
             <button class="btn btn-sm" type="submit">Search</button>

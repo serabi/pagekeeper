@@ -14,14 +14,14 @@
     <main class="container bf-library" id="main">
         <header class="page-header">
             <h1>Library Browser</h1>
-            <p>Choose EPUBs to send to BookFusion.</p>
+            <p>{% if get_bool('CALIBRE_ENABLED') %}Track a Calibre EPUB or pair it with an audiobook.{% if can_send %} Select books to send to BookFusion.{% endif %}{% else %}Choose EPUBs to send to BookFusion.{% endif %}</p>
         </header>
-        {% if not enabled %}
+        {% if not enabled and not sources %}
         <p><a href="/settings?tab=bookfusion">Enable BookFusion</a> to send books.</p>
         {% elif not sources %}
         <p><a href="/settings">Connect a library in Settings</a> to browse EPUBs.</p>
         {% else %}
-        {% if not can_send %}
+        {% if enabled and not can_send %}
         <p class="bf-notice"><a href="/settings?tab=bookfusion&focus=bf_upload_key">Add a BookFusion upload key</a> to send books from this library.</p>
         {% endif %}
         <form action="/bookfusion" class="bf-search" role="search">
@@ -61,22 +61,27 @@
             {% endif %}
             <div class="bf-shelf">
                 {% for edition in page.editions %}
-                <label class="bf-edition">
-                    {% if edition.cover_url and selected.key == 'calibre' %}
-                    <span class="bf-cover" aria-hidden="true" data-thumbnail="{{ edition.cover_url }}">EPUB</span>
-                    {% elif edition.cover_url %}
-                    <img alt="" loading="lazy" width="46" height="68" src="{{ edition.cover_url }}">
-                    {% else %}
-                    <span class="bf-cover" aria-hidden="true">EPUB</span>
+                <div class="bf-edition">
+                    <label class="bf-choice">
+                        {% if edition.cover_url and selected.key == 'calibre' %}
+                        <span class="bf-cover" aria-hidden="true" data-thumbnail="{{ edition.cover_url }}">EPUB</span>
+                        {% elif edition.cover_url %}
+                        <img alt="" loading="lazy" width="46" height="68" src="{{ edition.cover_url }}">
+                        {% else %}
+                        <span class="bf-cover" aria-hidden="true">EPUB</span>
+                        {% endif %}
+                        <span class="bf-edition-data">
+                            <strong>{{ edition.title }}</strong>
+                            {% if edition.authors %}<span>{{ edition.authors }}</span>{% endif %}
+                            <span class="bf-file">{% if selected.key == 'calibre' %}{{ selected.label }} #{{ edition.id.split('-')[0] }}{% else %}{{ selected.label }} · {{ edition.filename }}{% endif %}</span>
+                            <span class="bf-result"></span>
+                        </span>
+                        {% if can_send or selected.key != 'calibre' %}<input type="checkbox" name="edition" value="{{ edition.id }}" data-source="{{ selected.key }}" data-filename="{{ edition.filename }}" {% if not can_send %}disabled{% endif %}>{% endif %}
+                    </label>
+                    {% if selected.key == 'calibre' %}
+                    <a class="bf-pair" href="/library/calibre/{{ edition.id }}" aria-label="Pair or track {{ edition.title }}, Calibre {{ edition.id.split('-')[0] }}">Pair or track</a>
                     {% endif %}
-                    <span class="bf-edition-data">
-                        <strong>{{ edition.title }}</strong>
-                        {% if edition.authors %}<span>{{ edition.authors }}</span>{% endif %}
-                        <span class="bf-file">{{ selected.label }} · {{ edition.filename }}</span>
-                        <span class="bf-result"></span>
-                    </span>
-                    <input type="checkbox" name="edition" value="{{ edition.id }}" data-source="{{ selected.key }}" data-filename="{{ edition.filename }}" {% if not can_send %}disabled{% endif %}>
-                </label>
+                </div>
                 {% endfor %}
             </div>
             {% if page.previous_cursor or page.next_cursor %}
