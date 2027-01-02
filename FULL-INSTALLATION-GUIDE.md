@@ -618,7 +618,7 @@ For development without Docker:
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.11.5+
 - `ffmpeg` installed and on PATH
 
 ### Setup
