@@ -115,7 +115,7 @@
             },
             onIdle: showIdleStatus,
             onRetry: function () {
-                button.disabled = true;                status.textContent = 'Connection interrupted. Retrying rescan status...';
+                setScanning(true, 'Connection interrupted. Retrying rescan status...');
             },
             onError: function (error) {
                 setScanning(false, 'Could not confirm rescan status: ' + (error.message || String(error)));
