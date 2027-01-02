@@ -95,8 +95,8 @@
             {{ nav_icon('current') }}<span class="sidebar-label">Reading Activity</span>{% if suggestion_count %}<span class="nav-badge" aria-hidden="true" title="{{ suggestion_count }} source {% if suggestion_count == 1 %}activity{% else %}activities{% endif %}">{{ suggestion_count }}</span>{% endif %}
         </a>
         {% if show_library_browser %}
-        <a href="/bookfusion" class="sidebar-nav-link {% if is_active_path('/bookfusion') %}active{% endif %}" {% if is_active_path('/bookfusion') %}aria-current="page"{% endif %} title="Library Browser">
-            {{ nav_icon('library') }}<span class="sidebar-label">Library Browser</span>
+        <a href="/bookfusion" class="sidebar-nav-link {% if is_active_path('/bookfusion') %}active{% endif %}" {% if is_active_path('/bookfusion') %}aria-current="page"{% endif %} title="Library">
+            {{ nav_icon('library') }}<span class="sidebar-label">Library</span>
         </a>
         {% endif %}
         <a href="/settings" class="sidebar-nav-link {% if is_active_path('/settings') %}active{% endif %}" {% if is_active_path('/settings') %}aria-current="page"{% endif %} title="Settings">
@@ -120,7 +120,7 @@
     <details class="mobile-more">
         <summary class="mobile-nav-link">{{ nav_icon('more') }}<span>More</span></summary>
         <div class="mobile-more-menu">
-            {% if show_library_browser %}<a href="/bookfusion">{{ nav_icon('library') }}<span>Library Browser</span></a>{% endif %}
+            {% if show_library_browser %}<a href="/bookfusion">{{ nav_icon('library') }}<span>Library</span></a>{% endif %}
             <a href="/settings">{{ nav_icon('settings') }}<span>Settings</span></a>
             <a href="/logs">{{ nav_icon('logs') }}<span>Logs</span></a>
             {% if has_any_link %}{{ service_links('mobile-service-links') }}{% endif %}
