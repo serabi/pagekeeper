@@ -29,17 +29,17 @@ else 0 %}
 
     {# Cover image section — clickable link to book detail page #}
     <div class="book-cover-section">
-        <a href="/reading/book/{{ mapping.id }}?from=dashboard" class="book-cover-link">
+        <a href="/reading/book/{{ mapping.id }}?from=dashboard" class="book-cover-link" aria-label="Open {{ mapping.title }}">
             <div class="book-cover-inner">
                 {% if mapping.cover_url %}
-                <img src="{{ mapping.cover_url }}" alt="Cover" class="book-cover" loading="lazy"
+                <img src="{{ mapping.cover_url }}" alt="" class="book-cover" loading="lazy"
                     onerror="{% if mapping.kosync_doc_id %}this.onerror=function(){this.style.display='none'; this.nextElementSibling.classList.remove('hidden');}; this.src='/covers/{{ mapping.kosync_doc_id }}.jpg';{% else %}this.style.display='none'; this.nextElementSibling.classList.remove('hidden');{% endif %}">
                 <div class="book-cover-placeholder hidden">
-                    {% if mapping.placeholder_logo %}<img src="{{ mapping.placeholder_logo }}" alt="" class="book-cover-placeholder-logo">{% endif %}
+                    {% if mapping.placeholder_logo %}<img src="{{ mapping.placeholder_logo }}" alt="" class="book-cover-placeholder-logo">{% else %}<span class="cover-fallback">{{ mapping.title }}</span>{% endif %}
                 </div>
                 {% else %}
                 <div class="book-cover-placeholder">
-                    {% if mapping.placeholder_logo %}<img src="{{ mapping.placeholder_logo }}" alt="" class="book-cover-placeholder-logo">{% endif %}
+                    {% if mapping.placeholder_logo %}<img src="{{ mapping.placeholder_logo }}" alt="" class="book-cover-placeholder-logo">{% else %}<span class="cover-fallback">{{ mapping.title }}</span>{% endif %}
                 </div>
                 {% endif %}
             </div>
