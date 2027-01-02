@@ -136,6 +136,10 @@ html[data-theme="vici"] {
   --radius-lg: 8px;
 }
 
+html[data-font="kinky"] {
+  --font-body: Kinky, monospace;
+}
+
 html:is([data-theme="latte"], [data-theme$="-light"]) {
   --color-error: #ad2545;
   --color-warning: #914500;
