@@ -77,7 +77,7 @@ services:
   pagekeeper:
     image: ghcr.io/serabi/pagekeeper:latest
     # To pin a specific version:
-    # image: ghcr.io/serabi/pagekeeper:0.1.19
+    # image: ghcr.io/serabi/pagekeeper:0.1.20
     container_name: pagekeeper
     restart: unless-stopped
 
