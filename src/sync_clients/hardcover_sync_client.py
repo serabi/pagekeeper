@@ -99,7 +99,7 @@ class HardcoverSyncClient(SyncClient):
                 "status_id": hardcover_details.hardcover_status_id,
             }
 
-        ub = self.hardcover_client.get_user_book(hardcover_details.hardcover_book_id)
+        ub = self.hardcover_client.find_user_book(hardcover_details.hardcover_book_id)
         if not ub:
             return None
 
