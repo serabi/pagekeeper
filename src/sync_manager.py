@@ -44,6 +44,16 @@ if not hasattr(root_logger, "_configured") or not root_logger._configured:
 logger = logging.getLogger(__name__)
 
 
+def _merge_audio_handoffs(audio_states, updates):
+    """Cover a delayed ABS update without undoing playback since the handoff."""
+    for abs_id, update in updates.items():
+        latest = audio_states.get(abs_id) or {}
+        current = latest.get("currentTime")
+        if latest.get("isFinished") or (isinstance(current, (int, float)) and current >= update["currentTime"]):
+            continue
+        audio_states[abs_id] = {**latest, **update}
+
+
 class SyncManager:
     def __init__(
         self,
@@ -448,7 +458,7 @@ class SyncManager:
 
         active_books, bulk_states_per_client = self._prepare_sync_books(target_book_id)
         if audio_updates:
-            bulk_states_per_client.setdefault("ABS", {}).update(audio_updates)
+            _merge_audio_handoffs(bulk_states_per_client.setdefault("ABS", {}), audio_updates)
         if not active_books:
             return
 

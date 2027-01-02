@@ -14,6 +14,14 @@ from src.utils.bookfusion_position import reading_offset, reading_position, veri
 logger = logging.getLogger(__name__)
 
 
+def _same_passage(previous, position, index, text, spine):
+    # BookFusion may recalculate percentages when a reader reopens the same text.
+    cfi = position.get("cfi")
+    if cfi and previous.cfi:
+        return cfi == previous.cfi or reading_offset({"cfi": previous.cfi}, text, spine) == index
+    return cfi == previous.cfi and previous.percentage == float(position["percentage"]) / 100
+
+
 class BookFusionProgressService:
     def __init__(self, reader, abs_client, database_service, ebook_parser, alignment_service):
         self.reader = reader
@@ -130,9 +138,8 @@ class BookFusionProgressService:
         if (
             previous
             and previous.timestamp == current_time
-            and previous.cfi == position.get("cfi")
-            and previous.percentage == percentage
             and book.status == "active"
+            and _same_passage(previous, position, index, text, spine)
         ):
             return None
 
