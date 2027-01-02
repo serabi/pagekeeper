@@ -566,6 +566,35 @@ def test_linking_during_a_local_reread_leaves_the_old_open_session_alone(shelf, 
     assert db.get_hardcover_details(book.id).hardcover_user_book_read_id == 32
 
 
+@pytest.mark.parametrize("duration,current_time", [(None, 360), (1800, 0)])
+def test_audio_without_a_percentage_does_not_block_kosync_after_an_edit(shelf, duration, current_time):
+    from src.sync_clients.abs_sync_client import ABSSyncClient
+    from src.sync_clients.kosync_sync_client import KoSyncSyncClient
+
+    db, _, api, container = shelf
+    book = db.save_book(Book(
+        title="Still processing", abs_id="audio-1", sync_mode="audiobook", kosync_doc_id="book-hash",
+        status="active", duration=duration,
+    ))
+    db.save_hardcover_details(HardcoverDetails(
+        book_id=book.id, hardcover_book_id="22", hardcover_audio_edition_id="6", hardcover_audio_seconds=1800,
+        hardcover_user_book_id=11, hardcover_status_id=2,
+    ))
+    api.find_user_book.return_value["id"] = 11
+    db.save_state(State(book_id=book.id, client_name="abs", timestamp=180, percentage=None, last_updated=1))
+    ReadingService(db).set_progress(book.id, 0.25, container)
+    assert db.get_state(book.id, "hardcover").percentage == 0.25
+    audio = Mock()
+    audio.get_progress.return_value = {"currentTime": current_time}
+    ko = Mock()
+    ko.get_progress.return_value = (0.40, None)
+    clients = {**container.sync_clients(), "ABS": ABSSyncClient(audio, None, None), "KoSync": KoSyncSyncClient(ko, None)}
+    SyncManager(database_service=db, sync_clients=clients).sync_cycle(target_book_id=book.id)
+
+    assert db.get_state(book.id, "hardcover").percentage == 0.40
+    assert api.update_progress.call_args.kwargs["current_percentage"] == 0.40
+
+
 def test_offline_audiobook_does_not_confirm_a_failed_reread_reset(shelf):
     from src.sync_clients.abs_sync_client import ABSSyncClient
 
