@@ -3,7 +3,7 @@
 import hashlib
 import re
 
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, CData, NavigableString, Tag
 
 from src.api.bookfusion_reader import ReaderError
 from src.utils.epub_resolver import get_local_epub
@@ -74,6 +74,38 @@ def _strings(soup, chapter):
             start += len(text) + 1
 
 
+def _cfi_children(parent):
+    """Comments split BeautifulSoup strings, but only elements start a new CFI text chunk."""
+    step = 1
+    units = 0
+    for child in parent.children:
+        if isinstance(child, Tag):
+            yield child, step + 1, 0
+            step += 2
+            units = 0
+        elif type(child) in (NavigableString, CData):
+            yield child, step, units
+            units += len(child.encode("utf-16-le")) // 2
+
+
+def _resolve_step(parent, step, offset):
+    point = None
+    end = 0
+    for child, number, start in _cfi_children(parent):
+        if number > step:
+            break
+        if number != step:
+            continue
+        if isinstance(child, Tag):
+            return child, offset
+        end = start + len(child.encode("utf-16-le")) // 2
+        if child.strip() and (point is None or start <= offset):
+            point = child, max(0, min(offset, end) - start)
+    if point is None or offset > end:
+        raise _invalid()
+    return point
+
+
 def _resolve_point(chapter, steps, offset):
     soup = BeautifulSoup(chapter["content"], "html.parser")
     node = soup.body
@@ -82,19 +114,7 @@ def _resolve_point(chapter, steps, offset):
     for step in steps:
         if not isinstance(node, Tag) or step <= 0:
             raise _invalid()
-        # Even steps select elements, odd steps select the intervening text.
-        number = 1
-        for child in node.children:
-            if isinstance(child, Tag):
-                number += 1
-                if step == number:
-                    break
-                number += 1
-            elif number == step and child.strip():
-                break
-        else:
-            raise _invalid()
-        node = child
+        node, offset = _resolve_step(node, step, offset)
     for string, start, leading, length in _strings(soup, chapter):
         if isinstance(node, Tag) and any(parent is node for parent in string.parents):
             if offset:
@@ -145,8 +165,13 @@ def _point_cfi(chapter, target, index):
         node = string
         steps = []
         while node is not body:
-            preceding = sum(isinstance(s, Tag) for s in node.previous_siblings)
-            steps.append(str(2 * preceding + (2 if isinstance(node, Tag) else 1)))
+            for child, step, prefix in _cfi_children(node.parent):
+                if child is node:
+                    steps.append(str(step))
+                    units += prefix
+                    break
+            else:
+                raise _invalid()
             node = node.parent
         return f"epubcfi(/6/{(index + 1) * 2}!/4/{'/'.join(reversed(steps))}:{units})"
     raise _invalid()
