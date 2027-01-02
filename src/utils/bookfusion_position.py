@@ -142,6 +142,10 @@ def _resolve_point(chapter, steps, offset):
     raise _invalid()
 
 
+def has_page_position(position):
+    return position.get("chapter_index") is not None and position.get("page_position_in_book") is not None
+
+
 def reading_offset(position, text, spine):
     """Prefer the start of a reported CFI. Only estimate when no CFI was supplied."""
     if not text or text.isspace() or not spine:
@@ -151,9 +155,9 @@ def reading_offset(position, text, spine):
         if position.get("chapter_index") not in (None, index):
             raise _invalid()
         return _resolve_point(_chapter(spine, index), steps, offset)
-    index = position.get("chapter_index")
-    page = position.get("page_position_in_book")
-    if index is not None and page is not None:
+    if has_page_position(position):
+        index = position["chapter_index"]
+        page = position["page_position_in_book"]
         if type(index) is not int or type(page) not in (float, int):
             raise _invalid()
         fraction = page * spine[-1]["spine_index"] - index
