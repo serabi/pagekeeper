@@ -116,18 +116,16 @@ def test_adding_audio_cannot_finish_it_from_an_ebook_position(ebook_only, servic
     assert not any(method == "PATCH" for method, _, _ in services.requests)
 
 
-@pytest.mark.parametrize("namesake", ["local", "other-library", "both-available", "changed-file"])
+@pytest.mark.parametrize("namesake", ["local", "other-library", "both-available"])
 def test_upload_respects_the_saved_source_and_content(library, tmp_path, monkeypatch, namesake):
     web, events, db = library
-    doc_id = "0" * 32 if namesake == "changed-file" else "winter"
     book = db.save_book(
-        Book(title="Winter", author="A Writer", abs_id="audio", ebook_filename="winter.epub", kosync_doc_id=doc_id)
+        Book(title="Winter", author="A Writer", abs_id="audio", ebook_filename="winter.epub", kosync_doc_id="winter")
     )
-    if namesake != "changed-file":
-        db.save_kosync_document(KosyncDocument(doc_id, grimmory_id="2:8:42", linked_book_id=book.id))
+    db.save_kosync_document(KosyncDocument("winter", grimmory_id="2:8:42", linked_book_id=book.id))
     if namesake != "both-available":
         monkeypatch.setenv("GRIMMORY_2_ENABLED", "false")
-    if namesake in ("local", "changed-file"):
+    if namesake == "local":
         root = tmp_path / "books"
         root.mkdir(exist_ok=True)
         with ZipFile(root / "winter.epub", "w") as epub:
@@ -140,3 +138,30 @@ def test_upload_respects_the_saved_source_and_content(library, tmp_path, monkeyp
         assert response.status_code == 409
         assert events.files == []
         assert db.get_bookfusion_book_by_book_id(book.id) is None
+
+
+@pytest.mark.parametrize("source", ["device", "filesystem", "linked-edition"])
+def test_upload_checks_the_library_copy_independently_of_device_ids(library, tmp_path, source):
+    web, events, db = library
+    doc_id = None if source == "linked-edition" else "0" * 32
+    book = db.save_book(
+        Book(title="Winter", author="A Writer", abs_id="audio", ebook_filename="winter.epub", kosync_doc_id=doc_id)
+    )
+    if doc_id:
+        doc = KosyncDocument(doc_id, filename=book.ebook_filename, linked_book_id=book.id)
+        if source == "filesystem":
+            doc.source = "filesystem"
+        db.save_kosync_document(doc)
+    else:
+        db.link_bookfusion_progress(book, "73", book.title, "a" * 64)
+    root = tmp_path / "books"
+    root.mkdir(exist_ok=True)
+    with ZipFile(root / book.ebook_filename, "w") as epub:
+        epub.writestr("title.xhtml", "Library copy")
+    response = web.post("/api/bookfusion/upload", json={"abs_id": book.id})
+    if source == "device":
+        assert response.status_code == 200
+        assert events.files == [b"Library copy"]
+    else:
+        assert response.status_code == 409
+        assert events.files == []

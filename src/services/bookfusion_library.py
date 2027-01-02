@@ -1,5 +1,6 @@
 """Send the selected library edition or a paired EPUB to BookFusion."""
 
+import hashlib
 import re
 
 from src.db.models import BookfusionBook
@@ -52,10 +53,11 @@ def paired_epub(container, book, filename):
     if managed_digest(filename):
         return _local_epub(container, filename)
 
+    db = container.database_service()
     doc_id = book.kosync_doc_id
     source_id = None
     if isinstance(doc_id, str) and doc_id:
-        source_id = container.database_service().get_grimmory_sources_by_book([book.id]).get(book.id)
+        source_id = db.get_grimmory_sources_by_book([book.id]).get(book.id)
 
     if source_id:
         instance = source_id.partition(":")[0]
@@ -67,11 +69,27 @@ def paired_epub(container, book, filename):
         content = _local_epub(container, filename)
         if content is None:
             content = unique_grimmory_epub(container, filename)
-    if isinstance(doc_id, str) and re.fullmatch(r"[0-9a-fA-F]{32}", doc_id):
+    link = db.get_bookfusion_progress_link(book.id)
+    if link and link.ebook_filename == filename:
+        if hashlib.sha256(content).hexdigest() != link.ebook_sha256:
+            raise LibraryError("The EPUB has changed. Review the linked BookFusion edition before sending.", 409)
+        return content
+
+    # A manually linked KOReader ID may describe a different copy on the device.
+    if (
+        isinstance(doc_id, str)
+        and re.fullmatch(r"[0-9a-fA-F]{32}", doc_id)
+        and (source_id or _indexed_file(db, book, filename))
+    ):
         parser = container.ebook_parser()
         if parser.hash_method == "content" and parser.get_kosync_id_from_bytes(filename, content) != doc_id.lower():
             raise LibraryError("This file does not match the paired EPUB. Check the edition in Library Browser.", 409)
     return content
+
+
+def _indexed_file(db, book, filename):
+    doc = db.get_kosync_document(book.kosync_doc_id)
+    return doc and doc.source == "filesystem" and doc.filename == filename and doc.linked_book_id in (None, book.id)
 
 
 def _local_epub(container, filename):
