@@ -63,15 +63,12 @@ class KoSyncSyncClient(SyncClient):
 
     def get_text_from_current_state(self, book: Book, state: ServiceState) -> str | None:
         ko_xpath = state.current.get("xpath")
-        ko_pct = state.current.get("pct")
         epub = book.ebook_filename
         if ko_xpath and epub:
             txt = self.ebook_parser.resolve_xpath(epub, ko_xpath)
             if txt:
                 return txt
-        if ko_pct is not None and epub:
-            return self.ebook_parser.get_text_at_percentage(epub, ko_pct)
-        return None
+        return self.ebook_parser.get_text_at_position(epub, state.current) if epub else None
 
     def _sanitize_kosync_xpath(self, xpath: str | None, pct: float) -> str | None:
         # Clear-progress flows intentionally send no XPath.

@@ -83,7 +83,7 @@ Tests run inside an isolated Docker test container with no `/data` volume mounte
 ./run-tests.sh -k "test_progress"
 ```
 
-The test container handles all dependencies (epubcfi, ffmpeg, etc.), so there's nothing extra to install locally.
+The test container handles all dependencies (ffmpeg, etc.), so there's nothing extra to install locally.
 
 To run tests inside an already-running `pagekeeper` container instead (not recommended — that container's `/data` volume may hold a real database), set `PAGEKEEPER_TEST_IN_CONTAINER=1`:
 

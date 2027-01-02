@@ -6,7 +6,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -17,12 +17,6 @@ import pytest
 _project_root = Path(__file__).resolve().parent.parent
 os.environ.setdefault("TEMPLATE_DIR", str(_project_root / "templates"))
 os.environ.setdefault("STATIC_DIR", str(_project_root / "static"))
-
-# Stub native modules only available inside Docker so that test files
-# can import production code without raising ImportError.
-for _mod_name in ("epubcfi",):
-    if _mod_name not in sys.modules:
-        sys.modules[_mod_name] = ModuleType(_mod_name)
 
 
 def _clean_html_stub(value, tags=None, attributes=None, **kwargs):
