@@ -54,9 +54,14 @@ class LibrarySource(Protocol):
 
 
 def get_library_sources(container) -> list[LibrarySource]:
+    from src.services.calibre_library import CalibreLibrary
     from src.services.grimmory_library import grimmory_sources
+    from src.utils.runtime_config import get_bool
 
-    return list(grimmory_sources(container))
+    sources: list[LibrarySource] = list(grimmory_sources(container))
+    if get_bool("CALIBRE_ENABLED"):
+        sources.append(CalibreLibrary())
+    return sources
 
 
 def safe_epub_filename(name):

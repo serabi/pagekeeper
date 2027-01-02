@@ -41,6 +41,7 @@ The goal of PageKeeper is to be a full fledged reading tracking and journaling s
 | [Audiobookshelf](https://www.audiobookshelf.org/) | Main audiobook server |
 | [KOReader](https://koreader.rocks/) (via KoSync) | E-ink reader progress (Boox, Kobo, jailbroken Kindle, etc.) |
 | [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) | Audiobook companion app with synced EPUB3 support |
+| [Calibre Desktop](BOOKFUSION.md#send-an-epub-from-calibre-desktop) | Browse a Content server library and send selected EPUBs to BookFusion |
 | [Grimmory](https://github.com/grimmory) | Ebook library and shelf manager |
 | [Hardcover](https://hardcover.app/) | Book tracking service (write-only) |
 | [BookFusion](https://bookfusion.com/) | eBook reader, includes excellent EPUB3 support (limited integration) |
