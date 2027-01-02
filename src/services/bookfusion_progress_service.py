@@ -2,7 +2,6 @@
 
 import logging
 import math
-import os
 import time
 
 from src.api.bookfusion_reader import ReaderError
@@ -10,6 +9,7 @@ from src.db.models import State
 from src.services.status_machine import StatusMachine
 from src.services.write_tracker import record_write
 from src.utils.bookfusion_position import reading_offset, reading_position, verified_epub
+from src.utils.runtime_config import get_float
 
 logger = logging.getLogger(__name__)
 
@@ -133,27 +133,32 @@ class BookFusionProgressService:
         previous = self.db.get_state(book.id, "bookfusion")
         if (
             previous
-            and previous.timestamp == current_time
+            and previous.timestamp is not None
+            and abs(previous.timestamp - current_time) <= 1
             and book.status == "active"
             and _same_passage(previous, position, index, text, spine)
         ):
             return None
 
-        offset = float(os.environ.get("ABS_PROGRESS_OFFSET_SECONDS", 0))
+        offset = get_float("ABS_PROGRESS_OFFSET_SECONDS", 0)
         target_time = round(ebook_time + offset, 2)
         to_audio = index > 0 and ebook_time > current_time + 1 and target_time > current_time + 1
-        to_reader = current_time > ebook_time + 1
-        if to_reader:
+        outgoing = None
+        aligned_time, aligned_index = ebook_time, index
+        if current_time > ebook_time + 1:
             target = self.alignment.get_char_for_time(book.id, current_time)
-            if target is None or target <= index:
+            if target is None or target < index:
                 raise ReaderError("This position is outside the available EPUB alignment.")
-            outgoing = reading_position(target, text, spine)
+            if target > index:
+                candidate = reading_position(target, text, spine)
+                resolved = reading_offset(candidate, text, spine)
+                if resolved > index:
+                    outgoing = candidate
+                    aligned_time, aligned_index = current_time, resolved
 
         # The dashboard and completion jobs use this fraction. A reader's estimate
         # must not override the passage we actually aligned with the audiobook.
-        if to_reader or position.get("cfi"):
-            aligned_time = current_time if to_reader else ebook_time
-            aligned_index = target if to_reader else index
+        if outgoing or position.get("cfi"):
             percentage = min(1.0, aligned_time / book.duration) if book.duration else aligned_index / len(text)
         else:
             percentage = float(position["percentage"]) / 100
@@ -162,7 +167,7 @@ class BookFusionProgressService:
             book = self._active_book(link)
             if not book:
                 return None
-            if to_audio or to_reader:
+            if to_audio or outgoing:
                 if (
                     self.reader.get_position(link.user_book_id) != position
                     or self._audio_position(book) != current_time
@@ -187,7 +192,7 @@ class BookFusionProgressService:
                     raise ReaderError("Audiobookshelf did not accept the new position.")
                 current_time = target_time
                 record_write("ABS", book.abs_id, {"ts": current_time})
-            elif to_reader:
+            elif outgoing:
                 self.reader.put_position(link.user_book_id, outgoing)
                 position = outgoing
 

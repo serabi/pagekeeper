@@ -8,6 +8,7 @@ from src.db.models import Book, State
 from src.sync_clients.sync_client_interface import ServiceState, SyncClient, SyncResult, UpdateProgressRequest
 from src.utils.ebook_utils import EbookParser
 from src.utils.path_utils import is_safe_path_within
+from src.utils.runtime_config import get_float
 from src.utils.transcriber import AudioTranscriber
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ class ABSSyncClient(SyncClient):
         self.transcriber = transcriber
         self.alignment_service = alignment_service
         self.data_dir = Path(data_dir) if data_dir else Path(os.environ.get("DATA_DIR", "/data"))
-        self.abs_progress_offset = float(os.getenv("ABS_PROGRESS_OFFSET_SECONDS", 0))
+        self.abs_progress_offset = get_float("ABS_PROGRESS_OFFSET_SECONDS", 0)
         self.delta_abs_thresh = float(os.getenv("SYNC_DELTA_ABS_SECONDS", 60))
 
     def is_configured(self) -> bool:
