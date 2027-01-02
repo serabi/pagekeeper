@@ -40,6 +40,14 @@
     "kind": "api"
   },
   {
+    "rule": "/api/bookfusion/send",
+    "methods": [
+      "POST"
+    ],
+    "endpoint": "bookfusion.send_from_library",
+    "kind": "api"
+  },
+  {
     "rule": "/api/bookfusion/sync-book",
     "methods": [
       "POST"
@@ -703,6 +711,14 @@
       "POST"
     ],
     "endpoint": "matching.batch_match",
+    "kind": "page"
+  },
+  {
+    "rule": "/bookfusion",
+    "methods": [
+      "GET"
+    ],
+    "endpoint": "bookfusion.library",
     "kind": "page"
   },
   {

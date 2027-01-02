@@ -17,7 +17,10 @@ PAGE_SIZE = 24
 
 
 def grimmory_sources(container):
-    return [GrimmoryLibrary(client) for client in container.grimmory_client_group().clients if client.is_configured()]
+    group = container.grimmory_client_group()
+    if not group.is_configured():
+        return []
+    return [GrimmoryLibrary(client) for client in group.clients if client.is_configured()]
 
 
 class GrimmoryLibrary:
