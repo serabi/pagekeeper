@@ -63,7 +63,7 @@ def paired_epub(container, book, filename):
         instance = source_id.partition(":")[0]
         source = next((s for s in grimmory_sources(container) if s.client.instance_id == instance), None)
         if not source:
-            raise LibraryError("Reconnect the paired Grimmory library or choose the EPUB in Library Browser.", 409)
+            raise LibraryError("Reconnect the paired Grimmory library or choose the EPUB in Library.", 409)
         content = fetch_edition(source, source_id, filename)[1]
     else:
         content = _local_epub(container, filename)
@@ -83,7 +83,7 @@ def paired_epub(container, book, filename):
     ):
         parser = container.ebook_parser()
         if parser.hash_method == "content" and parser.get_kosync_id_from_bytes(filename, content) != doc_id.lower():
-            raise LibraryError("This file does not match the paired EPUB. Check the edition in Library Browser.", 409)
+            raise LibraryError("This file does not match the paired EPUB. Check the edition in Library.", 409)
     return content
 
 
@@ -102,7 +102,7 @@ def _local_epub(container, filename):
                 raise LibraryError("Could not locate ebook file", 500)
             return path.read_bytes()
     except ValueError:
-        raise LibraryError("Multiple local EPUBs have this name. Choose the edition in Library Browser.", 409) from None
+        raise LibraryError("Multiple local EPUBs have this name. Choose the edition in Library.", 409) from None
     except OSError:
         if managed_digest(filename):
             raise LibraryError(MISSING_EPUB, 409) from None
